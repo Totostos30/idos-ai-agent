@@ -387,7 +387,7 @@ mod wheel_forward {
                     return;
                 }
                 // Низкоуровневый хук вызывается только пока поток качает очередь сообщений.
-                let mut msg: MSG = unsafe { std::mem::zeroed() };
+                let mut msg: MSG = std::mem::zeroed();
                 loop {
                     let r = GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0);
                     if r <= 0 {
