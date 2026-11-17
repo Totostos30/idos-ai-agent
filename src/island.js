@@ -169,10 +169,39 @@ function batInfo() {
 // из-за чего в раскрытой панели виднелась разметка. Пульс двоеточия — .clock .colon.
 function clockNode() {
   const d = new Date();
-  return el("span", { class: "clock" },
+  return el("span", { class: "clock", "data-tick": "clock" },
     String(d.getHours()).padStart(2, "0"),
     el("span", { class: "colon" }, ":"),
     String(d.getMinutes()).padStart(2, "0"));
+}
+
+// Тиковые обновления панели «Сейчас»: правка существующих узлов вместо пересборки DOM,
+// чтобы живой элемент скролла не сносился под колесом (см. фикс прокрутки).
+function tickNow() {
+  if (!isl || isl.dataset.mode !== "panel") return;
+  const d = new Date();
+  const hh = String(d.getHours()).padStart(2, "0"), mm = String(d.getMinutes()).padStart(2, "0");
+  isl.querySelectorAll('[data-tick="clock"]').forEach((n) => {
+    if (n.firstChild && n.firstChild.nodeValue !== hh) n.firstChild.nodeValue = hh;
+    if (n.lastChild && n.lastChild.nodeValue !== mm) n.lastChild.nodeValue = mm;
+  });
+  const date = new Date().toLocaleDateString(locale(), { weekday: "long", day: "numeric", month: "long" });
+  isl.querySelectorAll('[data-tick="date"]').forEach((n) => { if (n.textContent !== date) n.textContent = date; });
+  const m = S.media;
+  if (m && m.active && m.duration) {
+    const pct = Math.min(100, ((m.position || 0) / m.duration) * 100).toFixed(1) + "%";
+    isl.querySelectorAll('[data-tick="prog"]').forEach((n) => { if (n.style.width !== pct) n.style.width = pct; });
+    const posTxt = fmtTime(m.position || 0);
+    isl.querySelectorAll('[data-tick="pos"]').forEach((n) => { if (n.textContent !== posTxt) n.textContent = posTxt; });
+  }
+  isl.querySelectorAll('[data-tick="lyric"]').forEach((n) => { if (n.textContent !== S.lyric) n.textContent = S.lyric; });
+  isl.querySelectorAll('[data-tick="timer"]').forEach((n) => {
+    const row = n.closest("[data-timer-id]");
+    const tm = row && S.timers.get(row.dataset.timerId);
+    if (!tm) return;
+    const txt = tm.state === "done" ? t("Готово") : fmtTime(tm.state === "running" ? timerLeft(tm) : 0);
+    if (n.textContent !== txt) n.textContent = txt;
+  });
 }
 
 // ------------------------------------------------------------------ блоки капсулы и раскладка
@@ -907,7 +936,7 @@ function widgetDescriptors() {
     { key: "w_note", span: 2, make: noteWidget },
     { key: "w_health", span: 1, make: healthWidget },
     { key: "w_clock", span: 1, make: () => el("div", { class: "widget" }, el("div", { class: "big mono" }, clockNode()),
-      el("div", { class: "sub" }, new Date().toLocaleDateString(locale(), { weekday: "long", day: "numeric", month: "long" }))) },
+      el("div", { class: "sub", "data-tick": "date" }, new Date().toLocaleDateString(locale(), { weekday: "long", day: "numeric", month: "long" }))) },
     { key: "w_battery", span: 1, make: () => batInfo() ? el("div", { class: "widget" },
       el("div", { class: "big" }, (batInfo().charging ? "⚡ " : "") + Math.round(batInfo().percent) + "%"),
       el("div", { class: "sub" }, batInfo().charging ? t("Заряжается") : t("Батарея"))) : el("div",{class:"widget"},wHead("battery","Питание"),el("div",{class:"sub"},t(S.status.battery?.no_battery?"Питание от сети · батарея не обнаружена":"Данные питания пока недоступны"))) },
@@ -916,8 +945,8 @@ function widgetDescriptors() {
       if (!list.length) return el("button",{class:"widget hint",onclick:()=>openBar("таймер ")},wHead("timer","Таймеры"),el("div",{class:"sub"},t("Создать таймер")));
       return el("div", { class: "widget" }, list.map((tm) => {
         const left = tm.state === "running" ? timerLeft(tm) : 0;
-        return el("div", { class: "trow " + tm.state },
-          el("div", { class: "big mono" }, tm.state === "done" ? t("Готово") : fmtTime(left)),
+        return el("div", { class: "trow " + tm.state, "data-timer-id": tm.id },
+          el("div", { class: "big mono", "data-tick": "timer" }, tm.state === "done" ? t("Готово") : fmtTime(left)),
           el("div", { class: "sub" }, tm.label || t("Таймер")),
           el("button", { class: "x", onclick: () => { core.try("island.cancel_timer", { timer_id: tm.id }); S.timers.delete(tm.id); render(); } }, "✕"));
       }));
@@ -960,10 +989,10 @@ function panelNow() {
       cover("l"),
       el("div", { class: "meta" },
         el("div", { class: "title" }, m.title || t("Без названия")), el("div", { class: "artist" }, [m.artist, m.app].filter(Boolean).join(" · ")),
-        on("p_lyrics") && S.lyric ? el("div", { class: "lyric" }, S.lyric) : null,
+        on("p_lyrics") && S.lyric ? el("div", { class: "lyric", "data-tick": "lyric" }, S.lyric) : null,
         dur ? el("div", { class: "progress", onclick: (e) => { if (!m.can_seek) return; const r = e.currentTarget.getBoundingClientRect(); core.try("media.control", { action: "seek", position: ((e.clientX - r.left) / r.width) * dur }); } },
-          el("i", { style: { width: Math.min(100, (pos / dur) * 100).toFixed(1) + "%" } })) : null,
-        dur ? el("div", { class: "times mono" }, el("span", {}, fmtTime(pos)), el("span", {}, fmtTime(dur))) : null,
+          el("i", { "data-tick": "prog", style: { width: Math.min(100, (pos / dur) * 100).toFixed(1) + "%" } })) : null,
+        dur ? el("div", { class: "times mono" }, el("span", { "data-tick": "pos" }, fmtTime(pos)), el("span", {}, fmtTime(dur))) : null,
         el("div", { class: "controls" },
           el("button", { class: "icon", disabled: !m.can_prev, onclick: () => core.try("media.control", { action: "previous" }) }, iconNode("prev", 14)),
           el("button", { class: "icon big", onclick: () => core.try("media.control", { action: "play_pause" }) }, iconNode(m.playing ? "pause" : "play", 16)),
@@ -1618,7 +1647,7 @@ export function mountIsland() {
   });
   isl.addEventListener("wheel", (e) => {
     const m = mode();
-    if (m === "panel" || m === "bar" || m === "reply" || m === "confirm") { if (m === "panel") S.lastWheel = Date.now(); return; }
+    if (m === "panel" || m === "bar" || m === "reply" || m === "confirm") return;
     e.preventDefault();
     clearTimeout(S.wheelT);
     S.wheelAcc = (S.wheelAcc || 0) + (e.deltaY < 0 ? 2 : -2);
@@ -1723,7 +1752,7 @@ export function mountIsland() {
     render();
   });
   core.on("media.state", (m) => { const old=S.media.track_id||S.media.title;S.media=m||{active:false};if(!S.media.active){S.musicView="auto";S.lyricsKey=null;S.lyricsData=null;S.lyric="";}else if(old!==(S.media.track_id||S.media.title)){S.lyricsKey=null;loadTrackLyrics();}render(); });
-  core.on("media.position", (p) => { if (S.media) { if(p.track_id&&p.track_id!==S.media.track_id)return;S.media.position = p.position;syncLyric(); if (mode() === "panel" && S.tab === "now" && Date.now() - (S.posDrawn || 0) > 900 && Date.now() - (S.lastWheel || 0) > 1500) { S.posDrawn = Date.now(); render(); } } });
+  core.on("media.position", (p) => { if (S.media) { if(p.track_id&&p.track_id!==S.media.track_id)return;S.media.position = p.position;syncLyric(); if (mode() === "panel" && S.tab === "now") tickNow(); } });
   core.on("media.levels", (d) => {
     S.bands = d.bands || S.bands;
     const avg = S.bands.length ? S.bands.reduce((a, b) => a + (b || 0), 0) / S.bands.length : 0;
@@ -1780,10 +1809,9 @@ export function mountIsland() {
     if (m === "idle" || m === "timer" || m === "rec" || (m === "panel" && S.tab === "now") || ticking) {
       focusTick();
       sleepTick();
-      // Пока пользователь активно крутит колесо в панели, пересборка DOM сносит
-      // элемент скролла прямо под очередью событий колеса — быстрая прокрутка «виснет».
-      // Держим паузу 1.5с после последнего тика; часы догонят на следующем рендере.
-      if (m === "panel" && Date.now() - (S.lastWheel || 0) < 1500) { /* defer */ }
+      // Панель «Сейчас» обновляется тиками (tickNow): DOM не пересобирается,
+      // и живой элемент скролла не сносится под колесом.
+      if (m === "panel" && S.tab === "now") tickNow();
       else render();
     }
     healthTick();
