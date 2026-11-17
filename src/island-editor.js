@@ -31,29 +31,24 @@ export function islandEditor(cfg) {
     });
   };
   const body=el('div'), inspector=el('div',{class:'island-inspector'}), status=el('span',{'aria-live':'polite',class:'mut small'});
-  const nav=el('div',{class:'region-strip',role:'group','aria-label':t('Вид островка')});
+  const nav=el('div',{class:'settings-modes',role:'group','aria-label':t('Вид островка')});
   let cfgRev=0;
   const previewCache=new Map();
-  // Лента превью: живые мини-рендеры каждого региона, горизонтальная прокрутка.
-  const buildStrip=()=>{
-    const sig=cfgRev+'/'+Object.keys(liveData).length;
-    if(nav.dataset.sig===sig)return;
-    nav.dataset.sig=sig;
-    const stamp='/'+cfgRev+'/'+Object.keys(liveData).length;
-    for(const k of [...previewCache.keys()])if(!k.endsWith(stamp))previewCache.delete(k);
-    nav.replaceChildren(...REGIONS.map(([id,label])=>{
-      const key=id+stamp;
-      let dom=previewCache.get(key);
-      if(!dom){dom=renderEditorRegion(cfg,id,liveData);previewCache.set(key,dom);}
-      const wide=!['capsule','header'].includes(id);
-      const shell=el('div',{class:'editor-island '+(['capsule','music','activity'].includes(id)?'compact':'expanded'),inert:true});
-      if(['now','tools','agent'].includes(id)){const head=renderEditorRegion(cfg,'header',{...liveData,previewTab:id});head.inert=true;shell.append(head);}
-      shell.append(dom);
-      const stage=el('div',{class:'rc-scale',style:{width:wide?'467px':'620px',transform:`scale(${wide?0.45:0.34})`}},shell);
-      return el('button',{class:'region-card'+(id===region?' on':''),type:'button','data-region':id,title:t(label),
-        onclick:()=>{if(!busy){region=id;visibleKeys=null;selected=null;draw();}}},
-        el('div',{class:'rc-preview'},stage),el('span',{class:'rc-label'},t(label)));
-    }));
+  // Визуальные превью элементов палитры: живой рендер блока в его пропорциях.
+  const palettePreview=(region,item)=>{
+    const key=region+'/'+item.key+'/'+cfgRev+'/'+Object.keys(liveData).length;
+    let dom=previewCache.get(key);
+    if(!dom){
+      const candidate=structuredClone(cfg);
+      applyValues(candidate,enable(item,true));
+      const grid=renderEditorRegion(candidate,region,liveData);
+      const cell=grid.querySelector(`[data-grid-key="${item.key}"]`)||grid.querySelector('[data-grid-key]');
+      if(cell){cell.style.gridColumn='';cell.style.gridRow='';}
+      dom=el('div',{class:'island-grid region-'+region},cell||el('div',{class:'island-cell'},t(item.label)));
+      previewCache.set(key,dom);
+      for(const k of [...previewCache.keys()])if(!k.endsWith('/'+cfgRev+'/'+Object.keys(liveData).length))previewCache.delete(k);
+    }
+    return dom;
   };
   const save=serializeSaves(async values=>{
     busy=true;box.setAttribute('aria-busy','true');status.textContent=t('Сохранение…');
@@ -247,8 +242,7 @@ export function islandEditor(cfg) {
     const previousScroll=body.querySelector('.editor-scroll');
     if(previousScroll)scrollPositions[renderedRegion]=[previousScroll.scrollLeft,previousScroll.scrollTop];
     renderedRegion=region;
-    buildStrip();
-    nav.querySelectorAll('.region-card').forEach(b=>{const on=b.dataset.region===region;b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));});
+    nav.querySelectorAll('button').forEach(b=>{const on=b.dataset.region===region;b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));});
     const live=renderEditorRegion(cfg,region,liveData);
     const liveNodes=new Map([...(live?.querySelectorAll('[data-grid-key]')||[])].map(n=>[n.dataset.gridKey,n]));
     visibleKeys=new Set(liveNodes.keys());
@@ -267,8 +261,14 @@ export function islandEditor(cfg) {
       if(region==='tools'){node.classList.toggle('icon-only',pos[item.key].w<3);node.classList.toggle('horizontal',pos[item.key].w>=3&&pos[item.key].h<3);}
       grid.append(node);
     }
-    const tray=el('div',{class:'editor-palette'});
-    for(const item of entries(region).filter(i=>!liveNodes.has(i.key)))tray.append(el('button',{class:'btn ghost',type:'button','data-palette-key':item.key,onpointerdown:e=>pointer(e,item.key,false,true),onclick:e=>{if(e.detail===0)move(item.key,{},true);}},iconNode(GLYPHS[item.key]||'app'),t(item.label)));
+    const tray=el('div',{class:'editor-palette ep-strip'});
+    for(const item of entries(region).filter(i=>!liveNodes.has(i.key))){
+      const stage=el('div',{class:'ep-scale'},palettePreview(region,item));
+      tray.append(el('button',{class:'ep-card',type:'button','data-palette-key':item.key,title:t(item.label),
+        onpointerdown:e=>pointer(e,item.key,false,true),
+        onclick:e=>{if(e.detail===0)move(item.key,{},true);}},
+        el('div',{class:'ep-preview'},stage),el('span',{class:'rc-label'},t(item.label))));
+    }
     const shell=el('div',{class:'editor-island '+(['capsule','music','activity'].includes(region)?'compact':'expanded')});
     if(['now','tools','agent'].includes(region)) {
       const header=renderEditorRegion(cfg,'header',{...liveData,previewTab:region});
