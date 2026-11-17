@@ -44,17 +44,19 @@ export function islandEditor(cfg) {
         const cell=wrap&&wrap.querySelector('[data-grid-key]');
         const grid=wrap&&wrap.querySelector('.island-grid');
         if(!box||!wrap||!cell||!grid)continue;
-        // Замер без трансформа: сбрасываем, меряем ячейку относительно грида
-        // (она может быть смещена межстрочным зазором), затем компенсируем сдвигом.
+        // Меряем внутренний элемент (виджет/плеер), а не ячейку: у ячейки свой паддинг
+        // и радиус, они давали зазоры и несовпадающие углы.
+        const inner=cell.firstElementChild||cell;
         wrap.style.transform='none';
-        const gr=grid.getBoundingClientRect(), cr=cell.getBoundingClientRect();
-        const w=cr.width, h=cr.height;
+        const gr=grid.getBoundingClientRect(), ir=inner.getBoundingClientRect();
+        const w=ir.width, h=ir.height;
         if(w<4||h<4)continue;
         const sc=Math.min(190/w,92/h,1);
-        const dx=(cr.left-gr.left)*sc, dy=(cr.top-gr.top)*sc;
+        const dx=(ir.left-gr.left)*sc, dy=(ir.top-gr.top)*sc;
         // +3px — ровно рамка карточки (1.5px x 2): контент занимает область рамки целиком.
         box.style.width=(w*sc+3)+'px';
         box.style.height=(h*sc+3)+'px';
+        box.style.borderRadius=getComputedStyle(inner).borderRadius;
         wrap.style.transform=`translate(${-dx}px, ${-dy}px) scale(${sc})`;
       }
     }));
@@ -69,7 +71,10 @@ export function islandEditor(cfg) {
       const cell=grid.querySelector(`[data-grid-key="${item.key}"]`)||grid.querySelector('[data-grid-key]');
       // Штатный размер блока (minimumSize), прижатый к левому верхнему углу превью:
       // сброс позиции в 1 колонку сжимал виджет в узкую полосу и ломал превью.
-      if(cell){const min=minimumSize(region,item.key);cell.style.gridColumn=`1 / span ${min.w}`;cell.style.gridRow=`1 / span ${min.h}`;}
+      if(cell){const min=minimumSize(region,item.key);cell.style.gridColumn=`1 / span ${min.w}`;cell.style.gridRow=`1 / span ${min.h}`;
+        // Виджет должен заполнить ячейку без собственных полей и двойного скругления:
+        // рамку превью красим по радиусу самого элемента (см. fitPalette).
+        cell.style.padding='0';cell.style.borderRadius='0';cell.style.overflow='visible';}
       // Строки по высоте контента: жёсткие 48px обрезали высокий виджет снизу.
       dom=el('div',{class:'island-grid region-'+region,style:{gridAutoRows:'auto'}},cell||el('div',{class:'island-cell'},t(item.label)));
       previewCache.set(key,dom);
