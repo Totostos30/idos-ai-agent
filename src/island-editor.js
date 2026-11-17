@@ -42,15 +42,20 @@ export function islandEditor(cfg) {
       for(const card of nav.parentElement.parentElement.querySelectorAll('.ep-card')){
         const box=card.querySelector('.ep-preview'), wrap=card.querySelector('.ep-scale');
         const cell=wrap&&wrap.querySelector('[data-grid-key]');
-        if(!box||!wrap||!cell)continue;
-        const w=cell.offsetWidth, h=cell.offsetHeight;
+        const grid=wrap&&wrap.querySelector('.island-grid');
+        if(!box||!wrap||!cell||!grid)continue;
+        // Замер без трансформа: сбрасываем, меряем ячейку относительно грида
+        // (она может быть смещена межстрочным зазором), затем компенсируем сдвигом.
+        wrap.style.transform='none';
+        const gr=grid.getBoundingClientRect(), cr=cell.getBoundingClientRect();
+        const w=cr.width, h=cr.height;
         if(w<4||h<4)continue;
         const sc=Math.min(190/w,92/h,1);
-        // +3px — ровно рамка карточки (1.5px x 2): контент занимает область рамки целиком,
-        // иначе округление уводит содержимое от вертикального центра.
+        const dx=(cr.left-gr.left)*sc, dy=(cr.top-gr.top)*sc;
+        // +3px — ровно рамка карточки (1.5px x 2): контент занимает область рамки целиком.
         box.style.width=(w*sc+3)+'px';
         box.style.height=(h*sc+3)+'px';
-        wrap.style.transform=`scale(${sc})`;
+        wrap.style.transform=`translate(${-dx}px, ${-dy}px) scale(${sc})`;
       }
     }));
   };
