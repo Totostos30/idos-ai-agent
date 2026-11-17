@@ -262,7 +262,7 @@ fn cursor_in_window(app: &AppHandle, window: &WebviewWindow) -> Option<(f64, f64
 /// Отдать управление островку: убрать noactivate и забрать фокус клавиатуры.
 /// Флаг focused НЕ пишем здесь — его ведёт событие Focused окна (реальный фокус ОС),
 /// иначе залипший true блокировал бы повторный захват после клика в другое приложение.
-fn grab_input(app: &AppHandle, window: &WebviewWindow) {
+fn grab_input(window: &WebviewWindow) {
     set_noactivate(window, false);
     let _ = window.set_focus();
 }
@@ -331,7 +331,7 @@ fn hit_loop(app: AppHandle) {
         let (want_input, focused) = with_state(&app, |s| (s.want_input, s.focused));
         if inside && want_input && !focused && last_grab.elapsed() >= Duration::from_secs(1) {
             last_grab = Instant::now();
-            grab_input(&app, &window);
+            grab_input(&window);
         }
         if !inside && focused && want_input {
             release_input(&app, &window);
@@ -360,7 +360,7 @@ fn set_hit_region(app: AppHandle, x: f64, y: f64, width: f64, height: f64) {
 fn island_focus(app: AppHandle, focus: bool) -> Result<(), String> {
     let window = island(&app)?;
     if focus {
-        grab_input(&app, &window);
+        grab_input(&window);
     } else {
         release_input(&app, &window);
     }
@@ -380,7 +380,7 @@ fn island_input(app: AppHandle, want: bool) {
     // Панель может открыться, когда курсор уже внутри (клик по капсуле): перехода
     // inside в хит-лупе не будет — захватываем сразу.
     if want && inside && !focused {
-        grab_input(&app, &window);
+        grab_input(&window);
     } else if !want && focused {
         release_input(&app, &window);
     }
