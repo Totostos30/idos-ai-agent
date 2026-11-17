@@ -43,7 +43,9 @@ export function islandEditor(cfg) {
       applyValues(candidate,enable(item,true));
       const grid=renderEditorRegion(candidate,region,liveData);
       const cell=grid.querySelector(`[data-grid-key="${item.key}"]`)||grid.querySelector('[data-grid-key]');
-      if(cell){cell.style.gridColumn='';cell.style.gridRow='';}
+      // Штатный размер блока (minimumSize), прижатый к левому верхнему углу превью:
+      // сброс позиции в 1 колонку сжимал виджет в узкую полосу и ломал превью.
+      if(cell){const min=minimumSize(region,item.key);cell.style.gridColumn=`1 / span ${min.w}`;cell.style.gridRow=`1 / span ${min.h}`;}
       dom=el('div',{class:'island-grid region-'+region},cell||el('div',{class:'island-cell'},t(item.label)));
       previewCache.set(key,dom);
       for(const k of [...previewCache.keys()])if(!k.endsWith('/'+cfgRev+'/'+Object.keys(liveData).length))previewCache.delete(k);
