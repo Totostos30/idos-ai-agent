@@ -27,7 +27,6 @@ struct Shared {
     spawned: Option<SystemTime>,
     core_error: String,
     hit: (f64, f64, f64, f64),
-    focused: bool,
     island_hidden: bool,
     hotkeys: HashMap<u32, String>,
     select: Value,
@@ -259,21 +258,17 @@ fn hit_loop(app: AppHandle) {
     loop {
         std::thread::sleep(Duration::from_millis(30));
         let Ok(window) = island(&app) else { continue };
-        let (hit, focused, hidden) = with_state(&app, |s| (s.hit, s.focused, s.island_hidden));
-        let raw_inside = if hidden {
-            false
-        } else if focused {
-            // Keep the screen-edge gap click-through even while a text field owns focus.
-            cursor_in_window(&app, &window).is_some_and(|(_, y)| y >= hit.1)
-        } else {
-            cursor_in_window(&app, &window)
-                .is_some_and(|(x, y)| x >= hit.0 && y >= hit.1 && x <= hit.0 + hit.2 && y <= hit.1 + hit.3)
-        };
+        let (hit, hidden) = with_state(&app, |s| (s.hit, s.island_hidden));
+        // Полоска раскрывается одинаково при любом состоянии окна: задержка наведения
+        // (dwell) не обходится фокусом — курсор должен лежать на полоске одну секунду.
+        let raw_inside = !hidden
+            && cursor_in_window(&app, &window)
+                .is_some_and(|(x, y)| x >= hit.0 && y >= hit.1 && x <= hit.0 + hit.2 && y <= hit.1 + hit.3);
         // The collapsed strip is a 12px hit region. Keep the transparent window
         // click-through until the cursor has stayed on that strip for 1 second;
         // otherwise Windows/WebView can deliver hover immediately on activation.
         // A click reveals the strip immediately without changing the hover delay.
-        let strip = !hidden && !focused && hit.2 > 0.0 && hit.3 <= 12.0;
+        let strip = !hidden && hit.2 > 0.0 && hit.3 <= 12.0;
         if !strip || !raw_inside {
             strip_hover_started = None;
             strip_click_revealed = false;
@@ -327,7 +322,6 @@ fn set_hit_region(app: AppHandle, x: f64, y: f64, width: f64, height: f64) {
 #[tauri::command]
 fn island_focus(app: AppHandle, focus: bool) -> Result<(), String> {
     let window = island(&app)?;
-    with_state(&app, |s| s.focused = focus);
     set_noactivate(&window, !focus);
     if focus {
         let _ = window.set_ignore_cursor_events(false);

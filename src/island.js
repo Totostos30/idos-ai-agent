@@ -2,6 +2,7 @@
 // покой, музыка, агент думает/действует/говорит, подтверждение, таймер, запись экрана, командная строка,
 // раскрытая панель с виджетами. Уведомления (карточки) выплывают под капсулой.
 import { core } from "./rpc.js";
+import { clipboardText, timerSnapshot, invalidateBar, barItem } from './island-actions.js';
 import { invoke, listen, el, fmtTime, inTauri, micIcon, setMicState } from "./shell.js";
 import { Mic } from "./voice.js";
 import { createNous } from "./nous.js";
@@ -11,13 +12,25 @@ import { entries, shown, gridRegion } from "./island-layout.js";
 import { panelSize } from "./island-panel.js";
 import { visualizerPath, smoothBands, timerSeconds } from "./island-motion.js";
 import { Fluid } from "./fluid.js";
-import { PARTS, TAB_LIST, TOOL_LIST, partOn, listOn, partValues, RESET_VALUES, applyValues } from "./parts.js";
+import { PARTS, TAB_LIST, TOOL_LIST, partOn, listOn, weatherDestination, partValues, RESET_VALUES, applyValues } from "./parts.js";
 
 // видна ли часть интерфейса (настраивается в панели кнопкой ✎ или в настройках)
 const AUTOMATIC_PARTS = new Set(["music_cover","music_title","music_progress","music_eq","music_controls","lyrics","agent_steps","agent_stop","reply_text","mic_meter"]);
 const on = (key) => key!=='battery_percent' && (AUTOMATIC_PARTS.has(key) || partOn(S.cfg.island, key));
 
 const icon = (name, size = 15) => iconNode(name, size);
+
+// Значения ниже приходят из настроек и из метаданных трека (обложка/акцент): перед записью
+// в CSS-переменную их нужно привести к безопасному виду, иначе строка вроде "url(...)" или
+// "red; background:url(...)" уедет в стиль как есть.
+const cssColor = (value) => {
+  const text = String(value ?? "").trim();
+  return /^#[0-9a-f]{3,8}$/i.test(text) || /^(rgb|rgba|hsl|hsla)\([\d\s.,%/-]+\)$/i.test(text) ? text : "";
+};
+const cssUrl = (value) => {
+  const text = String(value ?? "").trim();
+  return /^(https?:|data:image\/|blob:|file:|\/|\.)/i.test(text) && !/["'()\\\s]/.test(text) ? text : "";
+};
 
 const S = {
   cfg: { island: {}, hotkeys: {} },
@@ -61,7 +74,7 @@ const S = {
 
 const panelScroll=new Map();
 let root, isl, cardsBox, fluid, lip, leaveTimer = null, barTimer = null;
-let clipLoadRequest = 0, clipOpenRequest = 0;
+let clipLoadRequest = 0, clipOpenRequest = 0, barRequest = 0;
 try { S.focus = JSON.parse(localStorage.getItem("idos.focus") || "null"); } catch (e) { /* пусто */ }
 // автоскрытие: полоска → (навели) капсула → (держишь курсор) большая панель
 let quietSince = Date.now(), tuckTimer = null, peeked = false;
@@ -333,6 +346,12 @@ function speedText(b) {
 }
 
 function openCapsuleDetail(key) {
+  if(key==='weather' && weatherDestination(S.cfg.island)==='now') {
+    S.capsuleDetail=null;S.tab='now';S.expanded=true;S.pinned=true;
+    render();
+    isl.querySelector('[data-grid-key="w_weather"], .lay-w_weather')?.scrollIntoView({block:'nearest',behavior:'instant'});
+    return;
+  }
   S.capsuleDetail=key;S.expanded=true;S.pinned=true;render();
 }
 
@@ -389,7 +408,7 @@ const VIEWS = {
       let n = null;
       try { n = CAPS_BLOCKS[k] && CAPS_BLOCKS[k](); } catch (e) { n = null; }
       if (n === null || n === undefined) return [];
-      return (Array.isArray(n) ? n : [n]).map(node => el("span", {class:"island-icon-box"}, node));
+      return (Array.isArray(n) ? n : [n]).map(node => el("span", {class:"island-icon-box", onclick:k==='weather' ? e=>{e.stopPropagation();openCapsuleDetail('weather');} : undefined}, node));
     };
     // лого — слева, часы — всегда по центру, блоки раскладываются по плечам редактором
     return [el("div", { class: "row pill tri" },
@@ -959,7 +978,8 @@ function panelNow() {
   if ((on("p_player") || S.cfg.island.visual_layout?.now) && S.media.active) {
     const m = S.media;
     const pos = m.position || 0, dur = m.duration || 0;
-    blocks.push(el("div", { class: "player", style: m.accent ? { "--accent": m.accent } : {} },
+    const accent = cssColor(m.accent);
+    blocks.push(el("div", { class: "player", style: accent ? { "--accent": accent } : {} },
       cover("l"),
       el("div", { class: "meta" },
         el("div", { class: "title" }, m.title || t("Без названия")), el("div", { class: "artist" }, [m.artist, m.app].filter(Boolean).join(" · ")),
@@ -1076,9 +1096,10 @@ async function toggleClip(itemId) {
 
 // «Копировать»: полный текст записи — в системный буфер пользователя (без вставки в активное окно).
 async function copyClip(item) {
-  const fallback = String(item.preview || item.text || "");
-  const res = await core.try("clipboard.get", { item_id: item.id });
-  const text = res && typeof res.text === "string" ? res.text : fallback;
+  let text;
+  try { text = await clipboardText(core,item.id); }
+  catch(error){toastCard(t('Буфер обмена'),error.message);return;}
+
   try {
     await navigator.clipboard.writeText(text);
   } catch (e) {
@@ -1205,16 +1226,20 @@ function render() {
   isl.dataset.playing = S.media.active && S.media.playing ? "1" : "0";
   // акцент капсулы: цвет трека, если есть, иначе — акцент темы (хардкод #7c8cff
   // перекрывал тему для батареи, щита и всего внутри острова)
-  if (S.media.active && (S.cfg.island.waves?.color||S.media.accent)) isl.style.setProperty("--accent", S.cfg.island.waves?.color||S.media.accent);
+  const mediaAccent = cssColor(S.cfg.island.waves?.color || (S.media.active ? S.media.accent : ""));
+  if (S.media.active && mediaAccent) isl.style.setProperty("--accent", mediaAccent);
   else isl.style.removeProperty("--accent");
-  isl.style.setProperty("--cover", S.media.active && S.media.cover ? "url(" + JSON.stringify(S.media.cover) + ")" : "none");
+  const coverUrl = S.media.active ? cssUrl(S.media.cover) : "";
+  isl.style.setProperty("--cover", coverUrl ? "url(" + JSON.stringify(coverUrl) + ")" : "none");
   isl.classList.toggle("flash", Date.now() - S.flash < 500);
   isl.classList.toggle("away", S.away);
   isl.dataset.music = musicKind();
   isl.dataset.lyric = m === "music" && musicKind() === "wide" && S.cfg.island.lyrics !== false && S.lyric ? "1" : "0";
   root.classList.toggle("hidden", tucked(m));
   root.dataset.playing = isl.dataset.playing;
-  root.style.setProperty("--accent", (S.cfg.island.waves?.color || S.media.active&&S.media.accent || getComputedStyle(document.documentElement).getPropertyValue("--accent")));
+  const themeAccent = cssColor(getComputedStyle(document.documentElement).getPropertyValue("--accent"))
+    || cssColor(S.media.active ? S.media.accent : "");
+  root.style.setProperty("--accent", mediaAccent || themeAccent || "#7c8cff");
   root.style.setProperty("--lip-width", `${Math.max(1, isl.offsetWidth)}px`);
   root.classList.toggle("through", !!S.cfg.island.through_mode && (m === "idle" || m === "music" || m === "timer" || m === "rec"));
   const focusedValue = m === "bar" ? null : undefined;
@@ -1233,12 +1258,13 @@ function render() {
   void focusedValue;
   isl.dataset.panelTab=m==='panel'?S.tab:'';
   if(m==='panel'){
-    const size=panelSize(S.cfg.island.panel_size?.[S.tab]);isl.style.width=size.w+'px';isl.style.height='auto';isl.style.minHeight='0';isl.style.maxHeight=Math.max(120,(innerHeight-20)/(Number(S.cfg.island.scale)||1))+'px';
-    const saved=panelScroll.get(S.tab)||[];
+    const size=panelSize(S.cfg.island.panel_size?.[S.tab]);isl.style.width=size.w+'px';isl.style.height=S.capsuleDetail?'auto':S.cfg.island.panel_size?.[S.tab]?.h?size.h+'px':'auto';isl.style.minHeight='0';isl.style.maxHeight=Math.max(120,(innerHeight-20)/(Number(S.cfg.island.scale)||1))+'px';
+    const saved=S.capsuleDetail?[]:panelScroll.get(S.tab)||[];
     scrollNodes().forEach((n,i)=>{if(saved[i]){n.scrollLeft=saved[i].x;n.scrollTop=saved[i].y;}});
     if(focused){const next=isl.querySelector(`[data-focus-key="${focused}"]`);if(next){next.focus({preventScroll:true});if(selection)next.setSelectionRange(...selection);}}
   }else{isl.style.height='';isl.style.minHeight='';isl.style.maxHeight='';}
-  const waveColor=(S.cfg.island.waves?.color||S.media.active&&S.media.accent||getComputedStyle(isl).getPropertyValue('--accent')).trim();
+  const waveColor=cssColor(S.cfg.island.waves?.color || (S.media.active ? S.media.accent : ""))
+    || cssColor(getComputedStyle(isl).getPropertyValue('--accent')) || "#7c8cff";
   isl.style.setProperty('--music-color',waveColor);
   isl.classList.toggle('music-tinted',m!=='panel'&&!!S.media.active);
 
@@ -1351,15 +1377,20 @@ function closeBar() {
 
 function queryBar() {
   clearTimeout(barTimer);
+  invalidateBar(S.bar);
+  const request=++barRequest;
+  render();
   barTimer = setTimeout(async () => {
     const text = S.bar.text;
     const items = await core.try("commandbar.query", { text });
-    if (S.bar.open && S.bar.text === text && Array.isArray(items)) { S.bar.items = items; render(); }
+    if (request===barRequest && S.bar.open && S.bar.text === text && Array.isArray(items)) { S.bar.items = items; S.bar.resultsText=text; render(); }
   }, 90);
 }
 
 async function runBar(i) {
-  const it = S.bar.items[i];
+  // Wait for the current search; Enter must not dispatch a different action meanwhile.
+  if(S.bar.resultsText!==S.bar.text)return;
+  const it = barItem(S.bar,i);
   if (!it) {
     if (S.bar.text.trim()) { core.try("agent.ask", { text: S.bar.text.trim(), source: "commandbar" }); closeBar(); }
     return;
@@ -1392,7 +1423,7 @@ async function hotkey(name) {
     case "color": S.pinned = false; S.expanded = false; render(); await reportResult("Пипетка", core.call("capture.color", { wait: true, timeout: 30 }, 40000), true); break;
     case "record": await reportResult("Запись экрана", core.call("recorder.toggle", {}), true); break;
     case "paste_plain": core.try("clipboard.paste_plain"); break;
-    case "mic_mute": core.try("voice.stop"); mic.cancel(); break;
+    case "mic_mute": core.try("voice.stop"); mic.cancel(); await reportResult(t('Микрофон'), core.call('status.mic_mute')); break;
     case "stop_agent": stopAll(); break;
     case "chat": invoke("show_main", { tab: "chat" }); break;
     default: break;
@@ -1539,10 +1570,10 @@ export function mountIsland() {
   };
   document.addEventListener("mousemove", (e) => onCursor(e.clientX, e.clientY));
   listen("island-cursor", (p) => { if (Array.isArray(p)) onCursor(p[0], p[1]); else if (p) onCursor(p.x, p.y); });
-  lip.addEventListener("mouseenter", peek);
-  lip.addEventListener("mousemove", peek);
   // Клик по полоске при скрытом островке: капсула раскрывается и ОСТАЁТСЯ открытой
   // (первый клик — «обычный островок»); второй клик по капсуле откроет панель.
+  // Наведение раскрывается только через Rust-dwell (island-hover) — DOM-события
+  // на lip убрали, чтобы фокус окна не обходил секундную задержку.
   lip.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); peek(); S.stick = true; });
   const enter=()=>{S.hover=true;S.hideRequested=false;clearTimeout(leaveTimer);};
   const leave=()=>{
@@ -1600,7 +1631,7 @@ export function mountIsland() {
   listen("hotkey", (name) => hotkey(typeof name === "string" ? name : name && name.name));
   listen("emergency-stop", stopAll);
   listen("island-hover", (inside) => {
-    // Rust releases the strip hit-region only after the 2-second dwell.
+    // Rust releases the strip hit-region only after the 1-second hover dwell.
     if (inside && root.classList.contains("hidden")) peek();
     if(inside)enter();else leave();
   });
@@ -1616,7 +1647,7 @@ export function mountIsland() {
     if (media && !media.error) {S.media=media;loadTrackLyrics();}
     if (status && !status.error) S.status = status;
     if (weather && !weather.error) S.weather = weather;
-    if (Array.isArray(timers)) timers.forEach((t) => S.timers.set(t.id, {state:"running",...t}));
+    if (Array.isArray(timers)) S.timers=timerSnapshot(timers);
     if (rec && !rec.error) S.rec = rec;
     if (router && !router.error) S.router = router.active_label || router.active || "";
     if (calendar && !calendar.error) S.calendar = calendar;
