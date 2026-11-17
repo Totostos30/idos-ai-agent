@@ -114,7 +114,6 @@ DEFAULTS: dict[str, Any] = {
         "auto_hide": True,  # если ничего не происходит — уезжает вверх, остаётся полоска
         "auto_hide_delay": 1,  # idle скрывается через 1 секунду; музыка управляется отдельным таймером 3 секунды
         "auto_hide_music": True,  # сохраняется для совместимости; музыка теперь скрывается всегда через 3 секунды
-        "peek_delay_ms": 2000,  # сколько держать курсор на полоске до появления островка
         "expand_delay_ms": 700,  # сколько держать курсор на островке, чтобы открылось большое окно
         "hide_for_apps": [],
         "hide_in_fullscreen": True,
@@ -225,6 +224,151 @@ DEFAULTS: dict[str, Any] = {
     "audio": {"output_device": "", "input_device": ""},
     "mcp": {"servers": {}},
 }
+
+
+# Paths the RPC layer may not write through settings.set / settings.update.
+# Secrets live in keys.json (DPAPI-protected); integrations hold plaintext credentials.
+PROTECTED_KEYS = ("integrations", "keys", "keys_file")
+# Settings the agent may change while running, but only after the user asks for it directly.
+AUTONOMY_VALUES = ("full", "danger", "all")
+
+
+def _type_name(value: Any) -> str:
+    return type(value).__name__
+
+
+def _matches_default(default: Any, value: Any) -> bool:
+    """A value is acceptable when it is shaped like the default it overrides."""
+    if default is None:
+        return value is None or isinstance(value, (str, int, float, bool, dict, list))
+    if isinstance(default, bool):
+        return isinstance(value, bool)
+    if isinstance(default, (int, float)):
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if isinstance(default, str):
+        return isinstance(value, str)
+    if isinstance(default, list):
+        return isinstance(value, list)
+    if isinstance(default, dict):
+        return isinstance(value, dict)
+    return True
+
+
+# Settings the UI owns and writes directly. Kept out of DEFAULTS on purpose: they are
+# presentation state, and every read site already has its own fallback.
+UI_KEYS: dict[str, Any] = {
+    "theme": {"preset": "dark", "accent": ""},
+}
+
+
+# Subtrees with user-defined keys. Each maps a dotted prefix to (container type, leaf type or None
+# when the value is itself a free-form object such as models.params["x:y"]).
+OPEN_SUBTREES: dict[str, tuple[type, type | None]] = {
+    "hotkeys": (dict, str),
+    "models.params": (dict, dict),
+    "models.custom_providers": (dict, dict),
+    "models.paid_default": (dict, dict),
+    "mcp.servers": (dict, dict),
+    "island.parts": (dict, bool),
+    "island.visual_layout": (dict, dict),
+    "island.panel_size": (dict, dict),
+}
+OPEN_LISTS = ("island.hidden_tabs", "island.hidden_tools", "models.chain", "models.vision_chain",
+              "models.vision_only", "clipboard.skip_apps", "notifications.skip_apps",
+              "island.hide_for_apps")
+
+
+def _open_kind(dotted: str) -> tuple[type, type | None] | None:
+    """(container, leaf type) when `dotted` names an open subtree or lives directly inside one."""
+    for prefix in OPEN_LISTS:
+        if dotted == prefix:
+            return list, None
+        if dotted.startswith(prefix + "."):
+            return None, None  # list elements are validated as a whole
+    for prefix, (container, leaf) in OPEN_SUBTREES.items():
+        if dotted == prefix:
+            return container, leaf
+        if dotted.startswith(prefix + "."):
+            return None, leaf
+    return None
+
+
+def _default_for(dotted: str) -> tuple[Any, bool]:
+    """(default value to compare against, dotted path is a user-defined entry under an open subtree)."""
+    parts = dotted.split(".")
+    head = parts[0]
+    known_roots = dict(DEFAULTS)
+    known_roots.update(UI_KEYS)
+    if head not in known_roots:
+        raise ValueError(f"Неизвестная группа настроек «{head}». Доступны: {', '.join(sorted(known_roots))}")
+    node: Any = known_roots[head]
+    walked = head
+    for part in parts[1:]:
+        walked = f"{walked}.{part}"
+        if not isinstance(node, dict) or part not in node:
+            raise ValueError(f"Неизвестная настройка «{walked}». В этой группе: "
+                             f"{', '.join(sorted(node)) if isinstance(node, dict) else '—'}")
+        node = node[part]
+    return node, False
+
+
+def validate_setting(dotted: str, value: Any) -> None:
+    """Reject writes to unknown or wrongly typed settings before they reach settings.json.
+
+    Raises ValueError with a message safe to show to the user.
+    """
+    if not isinstance(dotted, str) or not dotted.strip():
+        raise ValueError("Пустой ключ настройки")
+    parts = dotted.split(".")
+    if any(not p or p.startswith("_") for p in parts):
+        raise ValueError(f"Недопустимый ключ настройки: {dotted}")
+    if parts[0] in PROTECTED_KEYS:
+        raise ValueError(f"Настройка «{dotted}» не изменяется через RPC")
+    if dotted == "agent.autonomy" and value not in AUTONOMY_VALUES:
+        raise ValueError("agent.autonomy: допустимо full, danger или all")
+    open_kind = _open_kind(dotted)
+    if open_kind is not None:
+        container, leaf = open_kind
+        if container is not None:
+            if not isinstance(value, container):
+                raise ValueError(f"Настройка «{dotted}» ожидает "
+                                 f"{'список' if container is list else 'объект'}, получено {_type_name(value)}")
+            if container is dict and leaf is not None:
+                # A whole-map write must still satisfy the declared leaf type
+                # (island.parts maps a name to a bool, hotkeys maps a name to a string).
+                for name, item in value.items():
+                    if not _matches_default(leaf(), item):
+                        raise ValueError(f"Настройка «{dotted}.{name}» ожидает {_type_name(leaf())}, "
+                                         f"получено {_type_name(item)}")
+        elif leaf is not None and not _matches_default(leaf(), value):
+            raise ValueError(f"Настройка «{dotted}» ожидает {_type_name(leaf())}, получено {_type_name(value)}")
+        return
+    sample, _ = _default_for(dotted)
+    if not _matches_default(sample, value):
+        raise ValueError(f"Настройка «{dotted}» ожидает {_type_name(sample)}, получено {_type_name(value)}")
+
+
+def _secret_leaf(key: str) -> bool:
+    """Leaf names whose values are credentials and must not be echoed back over RPC."""
+    low = key.lower()
+    return low.endswith("_key") or low.endswith("_secret") or low.endswith("_token") or low in ("password", "secret", "token")
+
+
+def redact(value: Any) -> Any:
+    """Copy of a settings subtree with credential-valued leaves masked."""
+    if isinstance(value, dict):
+        return {k: ("•••" if _secret_leaf(str(k)) and isinstance(v, str) and v else redact(v))
+                for k, v in value.items()}
+    if isinstance(value, list):
+        return [redact(v) for v in value]
+    return value
+
+
+def redact_value(dotted: str, value: Any) -> Any:
+    """Mask a single settings value when its own key or any parent key names a credential."""
+    if any(_secret_leaf(part) for part in str(dotted).split(".")) and isinstance(value, str) and value:
+        return "•••"
+    return redact(value)
 
 
 def deep_merge(base: dict, override: dict) -> dict:
@@ -341,6 +485,7 @@ class Settings:
             return copy.deepcopy(node)
 
     def set(self, dotted: str, value: Any, save: bool = True) -> None:
+        validate_setting(dotted, value)
         with self._lock:
             parts = dotted.split(".")
             node = self._user
@@ -359,6 +504,10 @@ class Settings:
                 pass
 
     def update(self, values: dict[str, Any]) -> None:
+        # Validate the whole batch first: a bad key halfway through must not leave
+        # the earlier keys applied in memory while the caller sees an exception.
+        for key, value in values.items():
+            validate_setting(key, value)
         for key, value in values.items():
             self.set(key, value, save=False)
         self.save()
@@ -383,6 +532,10 @@ class Settings:
     def snapshot(self) -> dict:
         with self._lock:
             return copy.deepcopy(self.data)
+
+    def public_snapshot(self) -> dict:
+        """Snapshot for the UI: credentials (web/capture/weather keys, OBS password) are masked."""
+        return redact(self.snapshot())
 
 
 _settings: Settings | None = None

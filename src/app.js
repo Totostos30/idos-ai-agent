@@ -45,7 +45,7 @@ const SETTING_LABELS = {
   "island.theme": "Тема островка", "island.scale": "Масштаб", "island.opacity_collapsed": "Прозрачность в покое",
   "island.opacity_open": "Прозрачность раскрытым", "island.character": "Характер жидкости",
   "island.auto_hide": "Скрываться в покое", "island.auto_hide_delay": "Задержка скрытия, с",
-  "island.auto_hide_music": "Скрывать музыку (устарело)", "island.peek_delay_ms": "Задержка появления, мс",
+  "island.auto_hide_music": "Скрывать музыку (устарело)",
   "island.expand_delay_ms": "Задержка раскрытия, мс", "island.hide_for_apps": "Прятать над приложениями",
   "island.hide_in_fullscreen": "Прятать в полноэкранном", "island.through_mode": "Сквозной режим",
   "island.show_in_capture": "Показываться в скриншотах", "island.monitor": "Монитор", "island.offset_x": "Смещение по X",
@@ -456,6 +456,8 @@ const SECTION_NAMES = {
   browser: "Браузер", alice: "Алиса (Яндекс)",
 };
 let settingsMode = "basic";
+// Маркер маскированного значения из settings.get (config.redact на стороне ядра).
+const MASKED = "•••";
 
 function field(path, value) {
   const save = async (v) => {
@@ -470,7 +472,16 @@ function field(path, value) {
     return inp;
   }
   if (value === null || typeof value === "string") {
-    const inp = el("input", { class: "field" + (path.startsWith("hotkeys.") ? " mono hk" : ""), value: value || "" });
+    // Ядро маскирует ключи/пароли в settings.get: пустое поле с подсказкой вместо «•••»,
+    // чтобы сохранение соседнего поля не записало маску обратно как реальное значение.
+    const masked = value === MASKED;
+    const inp = el("input", { class: "field" + (path.startsWith("hotkeys.") ? " mono hk" : ""),
+      value: masked ? "" : (value || ""), placeholder: masked ? t("задан — введите новое значение") : "",
+      type: masked ? "password" : "text" });
+    if (masked) {
+      inp.addEventListener("change", () => { const v = inp.value.trim(); if (v) save(v); else inp.value = ""; });
+      return inp;
+    }
     if (path.startsWith("hotkeys.")) {
       inp.readOnly = true;
       inp.placeholder = t("нажмите сочетание");
