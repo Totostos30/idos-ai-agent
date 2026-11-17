@@ -48,6 +48,12 @@ export function islandEditor(cfg) {
   // в обёртке с тем же числом колонок и занимает её целиком.
   const fitPalette=()=>{
     requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      // Капсула и заголовок — flex-строки: карточки по естественной ширине элемента,
+      // иначе узкая карточка (1 колонка) разъезжается со своей подписью.
+      if(['capsule','header'].includes(region)){
+        for(const wrap of body.querySelectorAll('.ep-wrap'))wrap.style.width='max-content';
+        return;
+      }
       const stage=body.querySelector('.editor-grid');
       if(!stage||!stage.clientWidth)return;
       const gap=parseFloat(getComputedStyle(stage).columnGap)||8;
