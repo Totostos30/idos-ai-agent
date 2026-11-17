@@ -133,7 +133,7 @@ export class Fluid {
     // music_peak_count из настроек фиксирует количество, если задано вручную.
     const REF_SPACING = 72;
     const peakCount = waves.music_peak_count == null
-      ? Math.max(4, Math.min(32, Math.round(span / REF_SPACING)))
+      ? Math.max(8, Math.min(32, Math.round(span / REF_SPACING)))
       : Math.max(4, Math.min(32, Number(waves.music_peak_count)));
     const n = Math.max(1, peakCount);
     const musicGain = Math.max(0, Math.min(2, Number(waves.music_gain ?? 1)));
