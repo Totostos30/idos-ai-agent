@@ -62,7 +62,10 @@ body.view-island.demo { background: linear-gradient(135deg, #3b4c7a, #8a5a8f 55%
 /* капсула запуска ядра: одна надпись с мягкой пульсацией, волны рисует fluid под капсулой */
 .row.booting { justify-content: center; gap: 8px; padding: 0 18px; }
 .row.booting .label { color: var(--mut); animation: bootPulse 1.6s ease-in-out infinite; }
-.row.booting .label::after { content: "…"; }
+.row.booting .label { position: relative; }
+/* Точки — малый визуальный вес: центр считается по словам «Ядро запускается»,
+   многоточие висит снаружи (absolute) и в выравнивании не участвует. */
+.row.booting .label::after { content: "…"; position: absolute; left: 100%; margin-left: 3px; }
 @keyframes bootPulse { 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) { .row.booting .label { animation: none; } }
 .grow { flex: 1; }
