@@ -10,7 +10,7 @@ import { iconNode } from "./icons.js";
 import { t, locale } from "./i18n.js";
 import { entries, shown, gridRegion } from "./island-layout.js";
 import { panelSize } from "./island-panel.js";
-import { visualizerPath, smoothBands, timerSeconds } from "./island-motion.js";
+import { timerSeconds } from "./island-motion.js";
 import { Fluid } from "./fluid.js";
 import { PARTS, TAB_LIST, TOOL_LIST, partOn, listOn, weatherDestination, partValues, RESET_VALUES, applyValues } from "./parts.js";
 
@@ -125,31 +125,9 @@ function orb(extra = "") {
   return el("span", { class: "orb nous-wrap " + extra }, inst.el);
 }
 
-let waveAnimationStarted=false;
-function animateRings() {
-  if(waveAnimationStarted)return;
-  waveAnimationStarted=true;
-  let last=0;
-  const frame=now=>{
-    requestAnimationFrame(frame);
-    if(now-last<16 || document.hidden)return;
-    const elapsed=last?(now-last)/1000:1/60;last=now;
-    const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
-    document.querySelectorAll('.eq-ring').forEach(box=>{
-      const target=box._bands||[], previous=box._smooth||target;
-      box._smooth=smoothBands(previous,target,elapsed);
-      box.querySelectorAll('path').forEach((path,i)=>path.setAttribute('d',visualizerPath(box._smooth,box.dataset.playing==='true',i,reduced?0:now/1000,box.dataset.style)));
-    });
-  };
-  requestAnimationFrame(frame);
-}
-function eq() {
-  const box=el('span',{class:'eq eq-ring',role:'img','aria-label':t('Эквалайзер')});
-  box.dataset.style=S.cfg.island.waves?.visualizer||'waves';box._bands=[...S.bands];box.dataset.playing=String(!!S.media.playing);animateRings();
-  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 128 48');
-  for(let i=0;i<(box.dataset.style!=='waves'?1:4);i++){const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',visualizerPath(S.bands,S.media.playing,i,matchMedia('(prefers-reduced-motion: reduce)').matches?0:performance.now()/1000,box.dataset.style));svg.append(path);}
-  box.append(svg);return box;
-}
+// SVG-эквалайзеры (eq/eq-ring) удалены — визуализатор будет переделан заново на тех же
+// данных: S.bands приходят из события media.levels, сглаживание — smoothBands() из
+// island-motion.js, формы — visualizerPath().
 
 function syncLyric() {
   const data=S.lyricsData;
@@ -1704,7 +1682,6 @@ export function mountIsland() {
     const bass = S.bands.length ? Math.max(S.bands[0] || 0, S.bands[1] || 0) : 0;
     isl.style.setProperty("--lvl", (S.media.playing ? Math.min(1, avg * 1.3) : 0).toFixed(3));
     isl.style.setProperty("--bass", (S.media.playing ? Math.min(1, bass) : 0).toFixed(3));
-    isl.querySelectorAll('.eq-ring').forEach(box=>{box._bands=S.bands;box.dataset.playing=String(!!S.media.playing);});
   });
   core.on('media.lyrics',d=>{if(d?.track_id&&d.track_id!==S.media.track_id)return;if(d?.lines||d?.plain){S.lyricsData=d;syncLyric();}else S.lyric=d?.line||d?.text||'';if(mode()==='panel'||mode()==='music')render();});
   core.on("recorder.state", (r) => { const was = S.rec.recording; S.rec = r || {}; if (was && !S.rec.recording && S.rec.path) pushCard({ title: t("Запись сохранена"), text: S.rec.path, kind: "ok", icon: "rec" }); render(); });
