@@ -420,7 +420,7 @@ mod wheel_forward {
         }
         let mut found: isize = 0;
         unsafe {
-            EnumChildWindows(top, find_child_cb, &mut found as *mut isize as LPARAM);
+            EnumChildWindows(top, Some(find_child_cb), &mut found as *mut isize as LPARAM);
         }
         if found != 0 {
             let _ = CHILD.set(found);
