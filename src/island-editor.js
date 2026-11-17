@@ -334,7 +334,7 @@ export function islandEditor(cfg) {
   const fields={ 'status.state':'status','weather.state':'weather','sysmon.state':'sysmon','calendar.changed':'calendar','downloads.changed':'downloads','ticker.changed':'ticker','mixer.changed':'mixer','notes.changed':'notes','media.state':'media','status.keyboard':'kbd','status.privacy':'privacy','media.lyrics':'lyricsData' };
   const off=refreshEvents.map(event=>core.on(event,data=>{if(!box.isConnected)return;if(event==='router.status')liveData.router=data.active_label||data.active||'';else liveData[fields[event]]=data;if(!drag&&!busy&&!inspector.contains(document.activeElement))draw();}));
   let mounted=false;
-  const observer=new MutationObserver(()=>{if(box.isConnected)mounted=true;else if(mounted){rowObserver?.disconnect();drag?.cancel?.();document.querySelectorAll('.capsule-drag-ghost,.editor-drag-ghost').forEach(n=>n.remove());off.forEach(fn=>fn());observer.disconnect();}});
+  const observer=new MutationObserver(()=>{if(box.isConnected){if(!mounted)fitPalette();mounted=true;}else if(mounted){rowObserver?.disconnect();drag?.cancel?.();document.querySelectorAll('.capsule-drag-ghost,.editor-drag-ghost').forEach(n=>n.remove());off.forEach(fn=>fn());observer.disconnect();}});
   observer.observe(document.body,{childList:true,subtree:true});
   return box;
 }
