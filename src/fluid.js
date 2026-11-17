@@ -56,7 +56,7 @@ export class Fluid {
   }
 
   quiet(st) {
-    return !this.beads.length && this.reach < 0.05 && this.sag < 0.05 && !(st.playing && st.edge);
+    return !this.beads.length && this.reach < 0.05 && this.sag < 0.05 && !((st.playing && st.edge) || st.booting);
   }
 
   loop(now) {
@@ -65,7 +65,8 @@ export class Fluid {
     const waves = st.waves || {};
     const reducedMotion = waves.respect_reduced_motion !== false && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const dt = Math.min(48, now - this.last) / 16.7;
-    const musicVisible = !reducedMotion && st.playing && st.edge && st.pill ? 1 : 0;
+    // Волны видны при запуске ядра (синтетические) и при музыке (реальные полосы).
+    const musicVisible = !reducedMotion && st.pill && (st.booting || (st.playing && st.edge)) ? 1 : 0;
     if (musicVisible) {
       this.musicVisibility += (1 - this.musicVisibility) * (1 - Math.exp(-dt / 18));
     } else {
@@ -136,8 +137,14 @@ export class Fluid {
     const musicAttack = Math.max(0.05, Math.min(1, Number(waves.music_attack ?? 0.55)));
     const musicRelease = Math.max(0.05, Math.min(1, Number(waves.music_release ?? 0.18)));
     for (let i = 0; i < n; i++) {
+      // Запуск ядра: синтетические «перетекающие» волны (фаза бежит по полосам),
+      // музыка подхватывает реальные полосы без разрыва видимости.
+      const bootingWave = st.booting && !st.playing
+        ? Math.max(0, Math.min(1, 0.42 + 0.34 * Math.sin(t * 2.1 + i * 0.85) * Math.cos(t * 0.9 + i * 0.4) + 0.12 * Math.sin(t * 3.7 - i * 1.3)))
+        : 0;
       const sourceIndex = bands.length ? Math.min(bands.length - 1, Math.floor((i + 0.5) * bands.length / n)) : i;
-      const target = !reducedMotion && st.playing && st.edge ? Math.max(0, Math.min(1.8, (Number(bands[sourceIndex]) || 0) * musicGain)) : 0;
+      const target = !reducedMotion && st.booting && bootingWave ? bootingWave
+        : !reducedMotion && st.playing && st.edge ? Math.max(0, Math.min(1.8, (Number(bands[sourceIndex]) || 0) * musicGain)) : 0;
       this.spikes[i] += (target - this.spikes[i]) * (target > this.spikes[i] ? musicAttack : musicRelease) * dt;
     }
 
@@ -180,7 +187,7 @@ export class Fluid {
     ctx.closePath();
     ctx.fillStyle = st.bg;
     ctx.fill();
-    if (st.playing && st.edge && this.musicVisibility > 0.005) {
+    if ((st.booting || (st.playing && st.edge)) && this.musicVisibility > 0.005) {
       // Кончики шипов окрашены в цвет обложки и светятся.
       const g = ctx.createLinearGradient(0, 0, 0, 16);
       g.addColorStop(0, "rgba(0,0,0,0)");
@@ -215,7 +222,8 @@ export class Fluid {
     const justCollapsed = hiddenNow && !this.wasHidden;
     this.wasHidden = hiddenNow;
     const reducedMotion = waves.respect_reduced_motion !== false && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (waves.full_width_enabled === false || reducedMotion) {
+    // A collapse pulse must not survive reopening or continue after playback stops.
+    if (!hiddenNow || !st.playing || waves.full_width_enabled === false || reducedMotion) {
       this.wideWaveStarted = null;
       this.wideWaveOriginRatio = null;
     }
