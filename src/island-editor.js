@@ -35,6 +35,23 @@ export function islandEditor(cfg) {
   let cfgRev=0;
   const previewCache=new Map();
   // Визуальные превью элементов палитры: живой рендер блока в его пропорциях.
+  // Карточка палитры обязана облегать элемент: меряем реальную ячейку после вставки
+  // и подгоняем рамку и масштаб (крупное сжимается до 190x92, мелкое остаётся 1:1).
+  const fitPalette=()=>{
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      for(const card of nav.parentElement.parentElement.querySelectorAll('.ep-card')){
+        const box=card.querySelector('.ep-preview'), wrap=card.querySelector('.ep-scale');
+        const cell=wrap&&wrap.querySelector('[data-grid-key]');
+        if(!box||!wrap||!cell)continue;
+        const w=cell.offsetWidth+2, h=cell.offsetHeight+2;
+        if(w<4||h<4)continue;
+        const sc=Math.min(190/w,92/h,1);
+        box.style.width=Math.ceil(w*sc)+'px';
+        box.style.height=Math.ceil(h*sc)+'px';
+        wrap.style.transform=`scale(${sc})`;
+      }
+    }));
+  };
   const palettePreview=(region,item)=>{
     const key=region+'/'+item.key+'/'+cfgRev+'/'+Object.keys(liveData).length;
     let dom=previewCache.get(key);
@@ -282,6 +299,7 @@ export function islandEditor(cfg) {
     if(!['capsule','header'].includes(region))resizePanel(shell,cfg.island?.panel_size?.[region],{start:()=>{drag={};},finish:size=>{drag=null;save({['island.panel_size.'+region]:size});},cancel:()=>{drag=null;draw();}});
     body.replaceChildren(el('div',{class:'editor-scroll'},shell),
       el('h4',{},t('Доступные элементы')),el('p',{class:'mut small'},t('Нажмите на элемент в списке, чтобы добавить его, или перетащите на макет. Блок с макета убирается перетаскиванием за его пределы. Потяните за угол — размер. Escape — отмена.')),tray.childNodes.length?tray:el('p',{class:'mut small'},t('Все элементы уже на островке')));
+    fitPalette();
     if(region==='now') {
       const updateRows=()=>{const style=getComputedStyle(grid),row=parseFloat(style.gridTemplateRows);if(row)grid.style.setProperty('--editor-row-step',`${row+(parseFloat(style.rowGap)||0)}px`);};
       rowObserver=new ResizeObserver(updateRows);rowObserver.observe(grid);updateRows();
