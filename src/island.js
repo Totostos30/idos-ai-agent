@@ -1169,9 +1169,10 @@ function updateNear(x, y) {
 function tucked(m) {
   const I = S.cfg.island;
   const editing=isl.contains(document.activeElement?.closest('input,textarea,[contenteditable=true]'));
-  const quiet=!!I.auto_hide&&!S.hover&&!S.expanded&&!S.pinned&&!editing&&!S.bar.open&&['idle','music'].includes(m);
+  const quiet=!!I.auto_hide&&!S.coreStarting&&!S.hover&&!S.expanded&&!S.pinned&&!editing&&!S.bar.open&&['idle','music'].includes(m);
   // Карточки НЕ держат островок: он скрывается, а карточки остаются висеть под полоской
   // и исчезают по своим таймаутам (dropCard), показываясь в полном виде при раскрытии.
+  // Пока ядро запускается (S.coreStarting), капсула «Ядро запускается» не скрывается.
   if(!quiet){quietSince=Date.now();clearTimeout(tuckTimer);tuckTimer=null;return false;}
   if(S.hideRequested)return true;
   const wait=1000;
