@@ -1524,7 +1524,8 @@ export function mountIsland() {
       hidden: root.classList.contains("hidden"),
       waves,
       liquid: (S.cfg.island.character || "liquid") === "liquid" && !root.classList.contains("hidden"),
-      pill: m !== "panel" && m !== "bar" && m !== "confirm" && isl.dataset.lyric !== "1" && musicKind() !== "mini" || m === "idle",
+      // Волны флюида остаются и при показе строки песни (lyrics) — раньше lyrics их глушили.
+      pill: m !== "panel" && m !== "bar" && m !== "confirm" && musicKind() !== "mini" || m === "idle",
       playing: !!(S.media.active && S.media.playing), edge: S.cfg.island.eq_edge !== false && waves.music_enabled !== false, bands: S.bands,
       accent: (waves.color || cs.getPropertyValue("--accent") || "#7c8cff").trim(), bg: cs.backgroundColor,
       rainColor: "rgba(150,190,255,0.9)", away: S.away, rain: S.weather && ["rain", "sleet", "thunder", "snow"].includes(S.weather.kind),
