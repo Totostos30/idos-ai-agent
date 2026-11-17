@@ -52,12 +52,21 @@ export function islandEditor(cfg) {
         const w=ir.width, h=ir.height;
         if(w<4||h<4)continue;
         const sc=Math.min(190/w,92/h,1);
-        const dx=(ir.left-gr.left)*sc, dy=(ir.top-gr.top)*sc;
-        // +3px — ровно рамка карточки (1.5px x 2): контент занимает область рамки целиком.
-        box.style.width=(w*sc+3)+'px';
-        box.style.height=(h*sc+3)+'px';
-        box.style.borderRadius=getComputedStyle(inner).borderRadius;
-        wrap.style.transform=`translate(${-dx}px, ${-dy}px) scale(${sc})`;
+        // Элемент влезает целиком (sc>=1) — трансформ не нужен: рамка ложится на виджет
+        // ровно, без накопленной погрешности translate. Иначе — сдвиг+масштаб.
+        if(sc>=1){
+          box.style.width=(w+3)+'px';
+          box.style.height=(h+3)+'px';
+          box.style.borderRadius=getComputedStyle(inner).borderRadius;
+          wrap.style.transform='none';
+        } else {
+          const dx=(ir.left-gr.left)*sc, dy=(ir.top-gr.top)*sc;
+          // +3px — ровно рамка карточки (1.5px x 2): контент занимает область рамки целиком.
+          box.style.width=(w*sc+3)+'px';
+          box.style.height=(h*sc+3)+'px';
+          box.style.borderRadius=getComputedStyle(inner).borderRadius;
+          wrap.style.transform=`translate(${-dx}px, ${-dy}px) scale(${sc})`;
+        }
       }
     }));
   };
