@@ -25,8 +25,6 @@ export class Fluid {
     this.wideWaveStarted = null;
     this.wideWaveOriginRatio = null;
     this.musicVisibility = 0;
-    this.musicCanvasWidth = 0;
-    this.musicWidthChangedAt = 0;
     this.get = getState;
     this.cursor = null;
     this.reach = 0;
@@ -65,8 +63,9 @@ export class Fluid {
     const waves = st.waves || {};
     const reducedMotion = waves.respect_reduced_motion !== false && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const dt = Math.min(48, now - this.last) / 16.7;
-    // Волны видны при запуске ядра (синтетические) и при музыке (реальные полосы).
-    const musicVisible = !reducedMotion && st.pill && (st.booting || (st.playing && st.edge)) ? 1 : 0;
+    // Волны: запуск ядра (синтетические) и играющая музыка — в ЛЮБОМ режиме
+    // отображения, включая панель-иконки (раньше pill глушил волны в панели).
+    const musicVisible = !reducedMotion && (st.booting || (st.playing && st.edge)) ? 1 : 0;
     if (musicVisible) {
       this.musicVisibility += (1 - this.musicVisibility) * (1 - Math.exp(-dt / 18));
     } else {
@@ -93,16 +92,9 @@ export class Fluid {
 
     const W = this.isl.offsetWidth;
     if (!W) return;
-    if (this.musicCanvasWidth && this.musicCanvasWidth !== W) {
-      this.musicCanvasWidth = W;
-      this.musicWidthChangedAt = now;
-      this.musicVisibility = 0;
-      this.spikes.fill(0);
-    } else if (!this.musicCanvasWidth) {
-      this.musicCanvasWidth = W;
-    }
-    const musicResizing = this.musicWidthChangedAt > 0 && now - this.musicWidthChangedAt < 100;
-    if (musicResizing) this.musicVisibility = 0;
+    // Смена ширины острова (открытие/закрытие панели, сжатие капсулы) НЕ сбрасывает
+    // волны: позиции шипов считаются от текущей ширины каждый кадр и растягиваются
+    // вместе с краем, а нулевание visibility давало дёрганье в такт анимации.
     const dpr = window.devicePixelRatio || 1;
     resizeCanvas(this.cv, W, H, dpr);
     const cs = getComputedStyle(this.isl);
