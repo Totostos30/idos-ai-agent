@@ -122,10 +122,13 @@ button:disabled { opacity: 0.35; cursor: default; }
 .eq { display: inline-flex; align-items: center; gap: 2px; height: 18px; }
 .eq b { width: 3px; height: 18px; border-radius: 2px; background: var(--accent); transform-origin: center; transition: transform 0.09s linear; }
 .eq.mic b { background: #ff5a8a; }
-.player { display: flex; gap: 14px; align-items: center; }
-.player .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.player .title { font-weight: 700; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.player .artist { color: var(--mut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.player { display: flex; gap: 12px; align-items: center; }
+.player .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.player .head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.player .head .title { flex: 0 1 auto; min-width: 0; }
+.player .head .artist { flex: 1 1 auto; min-width: 0; opacity: 0.9; }
+.player .title { font-weight: 700; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.player .artist { color: var(--mut); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .player .lyric { color: var(--fg); opacity: 0.85; font-style: italic; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .progress { height: 5px; border-radius: 3px; background: var(--soft2); margin-top: 6px; cursor: pointer; overflow: hidden; }
 .progress i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
@@ -598,9 +601,12 @@ button:hover > .gmic-wrap .g-spark { transform: rotate(45deg) scale(1.25); }
 .region-header .tab, .tabs .tab { padding:8px 12px; width:auto; white-space:nowrap; flex:none; }
 .region-header .island-cell:first-child { margin-right:4px; }
 .region-header .island-cell:has([title="Настройка островка"]) { margin-left:auto; }
-.player { min-height:160px; align-items:center; gap:16px; }
-.player .meta { gap:8px; }
-.player .controls { justify-content:center; }
+.player { align-items:center; gap:12px; }
+.player .meta { gap:4px; }
+.player .controls { flex:none; gap:6px; margin-top:0; }
+.player .progress { margin-top:2px; }
+.player .times { margin-top:0; font-size:10.5px; }
+.player .lyric { margin-top:-1px; }
 .player .progress { min-height:6px; flex-shrink:0; }
 .player .times { display:flex; justify-content:space-between; width:100%; }
 .lyrics-full { white-space:pre-wrap; line-height:1.7; overflow:auto; text-align:left; color:var(--mut); padding:12px; width:100%; box-sizing:border-box; }
