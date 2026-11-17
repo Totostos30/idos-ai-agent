@@ -367,12 +367,13 @@ mod wheel_forward {
     use super::{island, with_state};
     use std::sync::OnceLock;
     use tauri::AppHandle;
-    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, POINT, WPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, EnumChildWindows, GetClassNameW, GetMessageW, MSLLHOOKSTRUCT,
-        PostMessageW, SetWindowsHookExW, UnhookWindowsHookEx, MSG, WH_MOUSE_LL,
+        PostMessageW, ScreenToClient, SetWindowsHookExW, UnhookWindowsHookEx, MSG, WH_MOUSE_LL,
     };
     const WM_MOUSEWHEEL: u32 = 0x020A;
+    const WM_MOUSEMOVE: u32 = 0x0200;
 
     static APP: OnceLock<AppHandle> = OnceLock::new();
     // Дочернее окно Chromium — ВНУК верхнего окна (Tauri -> WRY_WEBVIEW -> Chrome_WidgetWin_0
@@ -444,6 +445,14 @@ mod wheel_forward {
                             if x >= hit.0 && y >= hit.1 && x <= hit.0 + hit.2 && y <= hit.1 + hit.3 {
                                 if let Ok(parent) = window.hwnd() {
                                     if let Some(child) = webview_child(parent.0 as HWND) {
+                                        // Синтетический mousemove перед колесом: без свежих
+                                        // событий мыши Chromium засыпает через ~5с и отбрасывает
+                                        // колесо до движения курсора (симптом пользователя).
+                                        let mut cpt = POINT { x: data.pt.x, y: data.pt.y };
+                                        ScreenToClient(child, &mut cpt);
+                                        PostMessageW(child, WM_MOUSEMOVE, 0,
+                                            (((cpt.y as i16 as i32) << 16)
+                                                | (cpt.x as i16 as i32 & 0xFFFF)) as isize);
                                         // wParam: старшее слово = дельта; lParam: экранные координаты
                                         let wp = data.mouseData as usize;
                                         let lp = (((data.pt.y as i16 as i32) << 16)
