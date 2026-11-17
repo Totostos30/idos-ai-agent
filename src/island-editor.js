@@ -34,6 +34,7 @@ export function islandEditor(cfg) {
   const nav=el('div',{class:'settings-modes',role:'group','aria-label':t('Вид островка')});
   let cfgRev=0;
   let lastDrawSig='';
+  let lastColw=0; // измеренная ширина колонки макета — новые превью рождаются сразу с шириной
   // Сигнатура всего, что влияет на отрисовку редактора: если не изменилась —
   // перерисовка пропускается, и hover/фокус не сбрасываются (то самое «мерцание»).
   const drawSig=()=>JSON.stringify({region,sel:selected,rev:cfgRev,
@@ -58,9 +59,8 @@ export function islandEditor(cfg) {
       if(!stage||!stage.clientWidth)return;
       const gap=parseFloat(getComputedStyle(stage).columnGap)||8;
       const colw=(stage.clientWidth-11*gap)/12;
+      lastColw=colw;
       for(const card of body.querySelectorAll('.ep-card')){
-        // Ширина на кэшированном узле превью: переживает перерисовки, обёртка
-        // не «схлопывается» на кадр до подгонки — без мерцания списка.
         const grid=card.querySelector('.ep-wrap .island-grid');
         const min=minimumSize(region,card.dataset.paletteKey);
         if(!grid||!min)continue;
@@ -80,7 +80,12 @@ export function islandEditor(cfg) {
       const grid=renderEditorRegion(candidate,region,liveData);
       const cell=grid.querySelector(`[data-grid-key="${item.key}"]`)||grid.firstElementChild;
       if(cell){cell.style.gridColumn='1 / -1';cell.style.gridRow='auto';}
-      dom=el('div',{class:'island-grid region-'+region,style:{gridAutoRows:'auto'}},cell||el('div',{class:'island-cell'},t(item.label)));
+      dom=el('div',{class:'island-grid region-'+region,style:{gridAutoRows:'auto'}},
+        cell||el('div',{class:'island-cell'},t(item.label)));
+      // Новые узлы рождаются с шириной: иначе до rAF-подгонки обёртка схлопывается
+      // и весь список «прыгает» вправо (симптом пользователя).
+      if(lastColw){const min=minimumSize(region,item.key);
+        dom.style.width=Math.min(min.w*lastColw+(min.w-1)*8,420)+'px';}
       previewCache.set(key,dom);
       for(const k of [...previewCache.keys()])if(!k.endsWith('/'+cfgRev+'/'+Object.keys(liveData).length))previewCache.delete(k);
     }
