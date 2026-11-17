@@ -416,7 +416,7 @@ const VIEWS = {
     const prog = m.duration ? Math.min(100, ((m.position || 0) / m.duration) * 100).toFixed(1) + "%" : "0%";
     const lyricOn = on("lyrics") && S.lyric;
     const cov = (size) => (on("music_cover") ? cover(size) : null);
-    const bars = () => (on("music_eq") ? eq(5) : null);
+    // Мини-эквалайзер (music_eq) удалён — визуализатор будет переделан заново.
     const thin = () => (on("music_progress") ? el("span", { class: "thin" }, el("i", { style: { width: prog } })) : null);
     if (S.cfg.island.visual_layout?.music) {
       const controls = el("span", {class:"row"},
@@ -424,14 +424,14 @@ const VIEWS = {
         el("button", {class:"icon", title:t("Воспроизведение / пауза"), onclick:e=>{e.stopPropagation();core.try("media.control",{action:"play_pause"});}},iconNode(m.playing?"pause":"play")),
         el("button", {class:"icon", title:t("Далее"), disabled:!m.can_next, onclick:e=>{e.stopPropagation();core.try("media.control",{action:"next"});}},iconNode("next")));
       return [gridRegion(S.cfg.island,"music",[["music_cover",cov("s")],["music_title",on("music_title")?el("span",{class:"label"},m.title):null],
-        ["music_progress",thin()],["music_eq",bars()],["music_controls",on("music_controls")?controls:null],["lyrics",lyricOn?el("span",{class:"lyric"},S.lyric):null]])];
+        ["music_progress",thin()],["music_controls",on("music_controls")?controls:null],["lyrics",lyricOn?el("span",{class:"lyric"},S.lyric):null]])];
     }
-    if (kind === "normal") return [el("div", { class: "row pill" }, cov("s"), el("span", { class: "grow" }), bars())];
+    if (kind === "normal") return [el("div", { class: "row pill" }, cov("s"), el("span", { class: "grow" }))];
     if (kind === "wide") return [el("div", { class: "row pill" }, cov("s"),
       on("music_title") || on("music_progress") ? el("span", { class: "wide-meta" },
         on("music_title") ? el("span", { class: "marquee" }, el("span", {}, (m.title || "") + (m.artist ? " — " + m.artist : ""))) : null,
-        thin()) : el("span", { class: "grow" }),
-      bars()), lyricOn ? lyricPill() : null];
+        thin()) : el("span", { class: "grow" })),
+      lyricOn ? lyricPill() : null];
     return [el("div", { class: "row mini" }, cov("m"),
       el("span", { class: "mini-meta" },
         on("music_title") ? el("span", { class: "t" }, m.title || "Без названия") : null,
