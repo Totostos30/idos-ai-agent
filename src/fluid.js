@@ -174,9 +174,11 @@ export class Fluid {
       let y = 1.1 + ambientAmplitude * (0.7 * Math.sin(t * 1.3 * ambientSpeed + x / 37) + 0.4 * Math.sin(t * 0.7 * ambientSpeed - x / 23));
       if (this.reach > 0.02) y += this.reach * gauss(x - this.reachX, 20);
       if (this.sag > 0.02) y += this.sag * gauss(x - W / 2, span * 0.3) * (1 + 0.08 * Math.sin(t * 0.9));
+      // Волны у обычной (не музыкальной) капсулы ниже на ~30%: idл вид скромнее музыкального.
+      const ampK = st.idle ? 0.7 : 1;
       for (let i = 0; i < n; i++) {
         const v = this.spikes[i];
-        if (v > 0.02 && this.musicVisibility > 0.005) y += v * this.musicVisibility * 65 * gauss(x - (a + ((i + 0.5) / n) * span), (span / n) * Math.max(0.1, Math.min(0.8, Number(waves.music_peak_width ?? 0.3))));
+        if (v > 0.02 && this.musicVisibility > 0.005) y += v * this.musicVisibility * 65 * ampK * gauss(x - (a + ((i + 0.5) / n) * span), (span / n) * Math.max(0.1, Math.min(0.8, Number(waves.music_peak_width ?? 0.3))));
       }
       for (const [nx, h, s] of necks) y += h * gauss(x - nx, s);
       return y * taper;
