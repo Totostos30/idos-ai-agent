@@ -127,8 +127,15 @@ export class Fluid {
     this.sag += (sagTarget - this.sag) * 0.03 * dt;
 
     const bands = st.bands || [];
-    const peakCount = Math.max(4, Math.min(32, Number(waves.music_peak_count ?? 32)));
-    const n = Math.max(1, Math.min(peakCount, bands.length || 12));
+    // Ширина шипа — как у мини-островка в режиме музыки: расстояние между пиками
+    // держится постоянным (~24px), количество подстраивается под ширину острова,
+    // чтобы на широкой панели шипы не растягивались и не сжимались.
+    // music_peak_count из настроек фиксирует количество, если задано вручную.
+    const REF_SPACING = 24;
+    const peakCount = waves.music_peak_count == null
+      ? Math.max(4, Math.min(32, Math.round(span / REF_SPACING)))
+      : Math.max(4, Math.min(32, Number(waves.music_peak_count)));
+    const n = Math.max(1, peakCount);
     const musicGain = Math.max(0, Math.min(2, Number(waves.music_gain ?? 1)));
     const musicAttack = Math.max(0.05, Math.min(1, Number(waves.music_attack ?? 0.55)));
     const musicRelease = Math.max(0.05, Math.min(1, Number(waves.music_release ?? 0.18)));
