@@ -1475,8 +1475,8 @@ function healthTick() {
     S.healthAt = Date.now();
     pushCard({ id: "health-break", title: t("Пора сделать перерыв"), text: t("Встань и пройдись — глаза отдохнут. 20 секунд смотри вдаль."), kind: "info", icon: "eye", timeout: 30,
       actions: [{ id: "done", label: t("Готово"), primary: true }] });
-    if (root && root.classList.contains("hidden")) peek();
-    S.stick = true;
+    // Островок НЕ всплывает: карточка живёт под полоской до своего таймаута
+    // или действия «Готово», островок скрывается как обычно.
     render();
   }
 }
