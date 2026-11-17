@@ -130,11 +130,13 @@ export class Fluid {
     // Расстояние между пиками держится постоянным (24*3 = 72px); ширина островка
     // с иконками зависит от наполнения, поэтому количество пиков пересчитывается
     // от текущего пролёта каждый кадр и автоматически подстраивается под ширину.
-    // music_peak_count из настроек фиксирует количество, если задано вручную.
+    // music_peak_count фиксирует количество только если пользователь сдвинул слайдер:
+    // 32 — нетронутый дефолт (ядро и UI подставляют его всегда), трактуем как «авто».
     const REF_SPACING = 72;
-    const peakCount = waves.music_peak_count == null
-      ? Math.max(8, Math.min(32, Math.round(span / REF_SPACING)))
-      : Math.max(4, Math.min(32, Number(waves.music_peak_count)));
+    const manualCount = Number(waves.music_peak_count);
+    const peakCount = manualCount > 0 && manualCount !== 32
+      ? Math.max(4, Math.min(32, manualCount))
+      : Math.max(8, Math.min(32, Math.round(span / REF_SPACING)));
     const n = Math.max(1, peakCount);
     const musicGain = Math.max(0, Math.min(2, Number(waves.music_gain ?? 1)));
     const musicAttack = Math.max(0.05, Math.min(1, Number(waves.music_attack ?? 0.55)));
