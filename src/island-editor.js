@@ -36,7 +36,7 @@ export function islandEditor(cfg) {
   let lastDrawSig='';
   // Сигнатура всего, что влияет на отрисовку редактора: если не изменилась —
   // перерисовка пропускается, и hover/фокус не сбрасываются (то самое «мерцание»).
-  const drawSig=()=>JSON.stringify({region,edit:S.editMode||'parts',sel:selected,rev:cfgRev,
+  const drawSig=()=>JSON.stringify({region,sel:selected,rev:cfgRev,
     data:liveData,timers:[...(liveData.timers||[]).values()],
     layout:cfg.island?.visual_layout,tabs:cfg.island?.hidden_tabs,tools:cfg.island?.hidden_tools,
     hidden:cfg.island?.hidden_parts,panel:cfg.island?.panel_size,panelLayout:cfg.island?.panel_layout,
