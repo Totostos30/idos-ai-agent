@@ -250,7 +250,7 @@ fn create_island(app: &AppHandle) -> Result<(), String> {
         }
     });
     if let Ok(h) = window.hwnd() {
-        with_state(app, |s| s.island_hwnd = h.0);
+        with_state(app, |s| s.island_hwnd = h.0 as isize);
     }
     place_island(app)?;
     window.show().map_err(|e| e.to_string())?;
