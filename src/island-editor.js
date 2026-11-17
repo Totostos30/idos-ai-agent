@@ -33,6 +33,15 @@ export function islandEditor(cfg) {
   const body=el('div'), inspector=el('div',{class:'island-inspector'}), status=el('span',{'aria-live':'polite',class:'mut small'});
   const nav=el('div',{class:'settings-modes',role:'group','aria-label':t('Вид островка')});
   let cfgRev=0;
+  let lastDrawSig='';
+  // Сигнатура всего, что влияет на отрисовку редактора: если не изменилась —
+  // перерисовка пропускается, и hover/фокус не сбрасываются (то самое «мерцание»).
+  const drawSig=()=>JSON.stringify({region,edit:S.editMode||'parts',sel:selected,rev:cfgRev,
+    data:liveData,timers:[...(liveData.timers||[]).values()],
+    layout:cfg.island?.visual_layout,tabs:cfg.island?.hidden_tabs,tools:cfg.island?.hidden_tools,
+    hidden:cfg.island?.hidden_parts,panel:cfg.island?.panel_size,panelLayout:cfg.island?.panel_layout,
+    capsuleCenter:cfg.island?.capsule_center,bat:cfg.island?.battery_display,width:cfg.island?.layout,
+    parts:cfg.island?.parts,waves:cfg.island?.waves?.visualizer});
   const previewCache=new Map();
   // Ширина карточки палитры — пропорция ширины элемента на макете (min.w колонок),
   // измеренная по реальной сетке редактора. Никаких трансформов: ячейка живёт
@@ -252,6 +261,13 @@ export function islandEditor(cfg) {
     inspector.append(el('button',{class:'btn ghost',type:'button',disabled:last,onclick:()=>save(enable(item,false))},t('Убрать с островка')));
   };
   const draw=()=>{
+    const sig=drawSig();
+    if(sig===lastDrawSig&&body.isConnected&&body.childNodes.length){
+      // Данные не изменились — пересборка только мигает: обновляем подсветку регионов.
+      nav.querySelectorAll('button').forEach(b=>{const on=b.dataset.region===region;b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));});
+      return;
+    }
+    lastDrawSig=sig;
     rowObserver?.disconnect();rowObserver=null;
     const focused=box.contains(document.activeElement)?document.activeElement:null;
     const focusKey=focused?.closest('[data-editor-key]')?.dataset.editorKey;
