@@ -370,7 +370,7 @@ mod wheel_forward {
     use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, EnumChildWindows, GetClassNameW, GetMessageW, MSLLHOOKSTRUCT,
-        PostMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WNDENUMPROC, MSG, WH_MOUSE_LL,
+        PostMessageW, SetWindowsHookExW, UnhookWindowsHookEx, MSG, WH_MOUSE_LL,
     };
     const WM_MOUSEWHEEL: u32 = 0x020A;
 
@@ -420,7 +420,7 @@ mod wheel_forward {
         }
         let mut found: isize = 0;
         unsafe {
-            EnumChildWindows(top, Some(find_child_cb as WNDENUMPROC), &mut found as *mut isize as LPARAM);
+            EnumChildWindows(top, find_child_cb, &mut found as *mut isize as LPARAM);
         }
         if found != 0 {
             let _ = CHILD.set(found);
