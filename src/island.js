@@ -1194,7 +1194,10 @@ function render() {
   if (!isl||S.resizing) return;
   const scrollNodes=()=>[isl,...isl.querySelectorAll('.panel-body,.island-cell,.lyrics-full,.agent-reply')];
   const oldTab=isl.dataset.panelTab;
-  if(isl.dataset.mode==='panel'&&oldTab)panelScroll.set(oldTab,scrollNodes().map(n=>({x:n.scrollLeft,y:n.scrollTop})));
+  const oldDetail=isl.dataset.panelDetail||"";
+  // Ключ включает и детальную вкладку: без него скролл деталек не сохранялся и
+  // секундный ре-рендер откатывал его вверх.
+  if(isl.dataset.mode==='panel'&&oldTab)panelScroll.set(oldTab+(oldDetail?"|"+oldDetail:""),scrollNodes().map(n=>({x:n.scrollLeft,y:n.scrollTop})));
   const focused=document.activeElement?.dataset.focusKey;
   const selection=focused?[document.activeElement.selectionStart,document.activeElement.selectionEnd]:null;
   // Ре-рендер пересобирает DOM: сфокусированный input умирает БЕЗ события blur
@@ -1249,9 +1252,10 @@ function render() {
   isl.classList.toggle("visual-music",m==="music" && !!S.cfg.island.visual_layout?.music);
   void focusedValue;
   isl.dataset.panelTab=m==='panel'?S.tab:'';
+  isl.dataset.panelDetail=m==='panel'?(S.capsuleDetail||''):'';
   if(m==='panel'){
     const size=panelSize(S.cfg.island.panel_size?.[S.tab]);isl.style.width=size.w+'px';isl.style.height=S.capsuleDetail?'auto':S.cfg.island.panel_size?.[S.tab]?.h?size.h+'px':'auto';isl.style.minHeight='0';isl.style.maxHeight=Math.max(120,(innerHeight-20)/(Number(S.cfg.island.scale)||1))+'px';
-    const saved=S.capsuleDetail?[]:panelScroll.get(S.tab)||[];
+    const saved=panelScroll.get(S.tab+(S.capsuleDetail?"|"+S.capsuleDetail:""))||[];
     scrollNodes().forEach((n,i)=>{if(saved[i]){n.scrollLeft=saved[i].x;n.scrollTop=saved[i].y;}});
     if(focused){const next=isl.querySelector(`[data-focus-key="${focused}"]`);if(next){next.focus({preventScroll:true});if(selection)next.setSelectionRange(...selection);}}
   }else{isl.style.height='';isl.style.minHeight='';isl.style.maxHeight='';}
