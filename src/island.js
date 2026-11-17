@@ -34,6 +34,7 @@ const cssUrl = (value) => {
 
 const S = {
   cfg: { island: {}, hotkeys: {} },
+  coreStarting: true, // с загрузки страницы до первого core.connected: капсула «Ядро запускается» вместо иконок
   agent: { state: "idle", label: "", text: "", steps: [], run: null, confirm: null, lastReply: "" },
   media: { active: false },
   bands: new Array(12).fill(0),
@@ -371,6 +372,10 @@ function visualCapsule() {
 
 const VIEWS = {
   idle: () => {
+    // Пока ядро запускается, показываем одну надпись вместо полупустых иконок —
+    // никаких «ядро…» по бокам и дёрганья при поступлении данных.
+    if (S.coreStarting) return [el("div", { class: "row pill booting" },
+      el("span", { class: "label" }, t("Ядро запускается")))];
     const liquid = (S.cfg.island.character || "liquid") === "liquid";
     if (!S.cfg.island.visual_layout?.capsule && on("volume_osd") && S.vol && Date.now() - S.vol.at < 1200) return [el("div", { class: "row pill" }, el("span", { class: "ic" }, S.vol.v ? "🔊" : "🔇"),
       el("span", { class: "vol" }, el("i", { style: { width: S.vol.v + "%" } })), el("span", { class: "mono sub" }, String(S.vol.v)))];
@@ -1196,7 +1201,9 @@ function render() {
   const ae=document.activeElement;
   const focusedBefore=ae&&ae.matches?.("input,textarea")&&isl.contains(ae)?ae:null;
   const m = mode();
-  if (m !== lastMode) { isl.dataset.prev = lastMode; lastMode = m; isl.classList.remove("pop", "enter"); void isl.offsetWidth; isl.classList.add("pop", "enter"); clearTimeout(render.enterT); render.enterT = setTimeout(() => isl.classList.remove("enter"), 380); }
+  // pop-анимация смены вида учитывает и переход «Ядро запускается» → готовые иконки
+  const vk = S.coreStarting ? "booting:" + m : m;
+  if (vk !== lastMode) { isl.dataset.prev = lastMode; lastMode = vk; isl.classList.remove("pop", "enter"); void isl.offsetWidth; isl.classList.add("pop", "enter"); clearTimeout(render.enterT); render.enterT = setTimeout(() => isl.classList.remove("enter"), 380); }
   isl.dataset.mode = m;
   isl.dataset.edge = S.cfg.island.eq_edge === false ? "off" : "on";
   isl.dataset.playing = S.media.active && S.media.playing ? "1" : "0";
@@ -1536,6 +1543,7 @@ export function mountIsland() {
       // Волны флюида остаются и при показе строки песни (lyrics) — раньше lyrics их глушили.
       pill: m !== "panel" && m !== "bar" && m !== "confirm" && musicKind() !== "mini" || m === "idle",
       playing: !!(S.media.active && S.media.playing), edge: S.cfg.island.eq_edge !== false && waves.music_enabled !== false, bands: S.bands,
+      booting: !!S.coreStarting,
       accent: (waves.color || cs.getPropertyValue("--accent") || "#7c8cff").trim(), bg: cs.backgroundColor,
       rainColor: "rgba(150,190,255,0.9)", away: S.away, rain: S.weather && ["rain", "sleet", "thunder", "snow"].includes(S.weather.kind),
     };
@@ -1619,6 +1627,8 @@ export function mountIsland() {
 
   core.on("core.connected", async () => {
     S.online = true;
+    // S.coreStarting держим true до конца загрузки пачки: все промежуточные рендеры
+    // показывают «Ядро запускается», готовые иконки появляются одним плавным кадром.
     const [cfg, media, status, weather, timers, rec, router, calendar, downloads, ticker, mixer, sysmon, notes] = await Promise.all([
       core.try("settings.get"), core.try("media.state"), core.try("status.state"), core.try("weather.state"),
       core.try("island.timers"), core.try("recorder.state"), core.try("router.status"),
@@ -1639,6 +1649,13 @@ export function mountIsland() {
     S.healthAt = Date.now();
     const indicators=await core.try("status.indicators");if(indicators&&!indicators.error){S.kbd=indicators.keyboard||{};S.privacy=indicators.privacy||{};}
     await applyConfig(cfg && !cfg.error ? cfg : {});
+    if (S.coreStarting) {
+      S.coreStarting = false;
+      // Если в момент готовности ядра играет музыка — показываем иконки пользователя,
+      // а не превью музыки с текстом песни (musicView="normal" живёт до конца трека).
+      if (S.media.active) S.musicView = "normal";
+      render();
+    }
   });
   core.on("core.lost", () => { S.online = false; render(); });
   core.on("core.waiting", (info) => { S.online = false; if (info && info.error && !S.coreErrShown) { S.coreErrShown = true; pushCard({ title: t("Ядро не запущено"), text: info.error, kind: "error", timeout: 0 }); } render(); });
