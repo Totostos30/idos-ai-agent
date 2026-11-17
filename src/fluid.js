@@ -41,8 +41,9 @@ export class Fluid {
 
   setCursor(x, y) { this.cursor = { x, y, at: performance.now() }; }
 
-  // Капля отрывается от середины края и падает (успешное действие, готовый ответ, скриншот).
+  // Капли (успех/дождь) живут только на капсуле: в раскрытой панели-иконки их нет.
   bead(strength = 1) {
+    if (!this.get().pill) return;
     if (this.beads.length > 6) return;
     const waves = this.get().waves || {};
     const radius = Math.max(1, Math.min(8, Number(waves.success_drop_size ?? BEAD_R)));
@@ -50,6 +51,7 @@ export class Fluid {
   }
 
   drip(radius = 1.9) {
+    if (!this.get().pill) return;
     this.beads.push({ x: 0.22 + Math.random() * 0.56, y: 0, vy: 0, r: radius, age: 0, small: true });
   }
 
@@ -86,6 +88,8 @@ export class Fluid {
       return;
     }
     this.cv.style.opacity = "1";
+    // Панель раскрыта — висящие капли не нужны (новые уже не спавнятся).
+    if (!st.pill && this.beads.length) this.beads.length = 0;
     // В покое хватает 30 кадров в секунду: экономим батарею ноутбука.
     if (this.quiet(st) && this.frame % 2) return;
     this.last = now;
