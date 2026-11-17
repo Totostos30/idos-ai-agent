@@ -988,15 +988,17 @@ function panelNow() {
     blocks.push(el("div", { class: "player", style: accent ? { "--accent": accent } : {} },
       cover("l"),
       el("div", { class: "meta" },
-        el("div", { class: "title" }, m.title || t("Без названия")), el("div", { class: "artist" }, [m.artist, m.app].filter(Boolean).join(" · ")),
+        el("div", { class: "head" },
+          el("div", { class: "title" }, m.title || t("Без названия")),
+          el("div", { class: "artist" }, [m.artist, m.app].filter(Boolean).join(" · "))),
         on("p_lyrics") && S.lyric ? el("div", { class: "lyric", "data-tick": "lyric" }, S.lyric) : null,
         dur ? el("div", { class: "progress", onclick: (e) => { if (!m.can_seek) return; const r = e.currentTarget.getBoundingClientRect(); core.try("media.control", { action: "seek", position: ((e.clientX - r.left) / r.width) * dur }); } },
           el("i", { "data-tick": "prog", style: { width: Math.min(100, (pos / dur) * 100).toFixed(1) + "%" } })) : null,
-        dur ? el("div", { class: "times mono" }, el("span", { "data-tick": "pos" }, fmtTime(pos)), el("span", {}, fmtTime(dur))) : null,
-        el("div", { class: "controls" },
-          el("button", { class: "icon", disabled: !m.can_prev, onclick: () => core.try("media.control", { action: "previous" }) }, iconNode("prev", 14)),
-          el("button", { class: "icon big", onclick: () => core.try("media.control", { action: "play_pause" }) }, iconNode(m.playing ? "pause" : "play", 16)),
-          el("button", { class: "icon", disabled: !m.can_next, onclick: () => core.try("media.control", { action: "next" }) }, iconNode("next", 14))))));
+        dur ? el("div", { class: "times mono" }, el("span", { "data-tick": "pos" }, fmtTime(pos)), el("span", {}, fmtTime(dur))) : null),
+      el("div", { class: "controls" },
+        el("button", { class: "icon", disabled: !m.can_prev, onclick: () => core.try("media.control", { action: "previous" }) }, iconNode("prev", 14)),
+        el("button", { class: "icon big", onclick: () => core.try("media.control", { action: "play_pause" }) }, iconNode(m.playing ? "pause" : "play", 16)),
+        el("button", { class: "icon", disabled: !m.can_next, onclick: () => core.try("media.control", { action: "next" }) }, iconNode("next", 14)))));
   }
   const defs = panelOrdered(widgetDescriptors().filter((d) => on(d.key)));
   const widgets = el("div", { class: "widgets wgrid" });
