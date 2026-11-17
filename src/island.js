@@ -124,7 +124,10 @@ function orb(extra = "") {
   const big = extra.includes("big");
   const inst = big ? nousBig : nous;
   inst.set(nousState());
-  return el("span", { class: "orb nous-wrap " + extra }, inst.el);
+  // В редакторных превью (S.editorPreview) узел движка один на всё приложение:
+  // отдаём статичный клон, иначе превью палитры крадут живой узел у островка.
+  const node = S.editorPreview ? inst.el.cloneNode(true) : inst.el;
+  return el("span", { class: "orb nous-wrap " + extra }, node);
 }
 
 // SVG-эквалайзеры (eq/eq-ring) удалены — визуализатор будет переделан заново на тех же
@@ -1840,7 +1843,7 @@ export function normalizedIsland(I = {}) {
 export function renderEditorRegion(cfg, region, data = {}) {
   const previous={...S};
   try {
-    Object.assign(S,data,{cfg:{...cfg,island:normalizedIsland(cfg.island)},capsuleDetail:null,tab:region==='header'?(data.previewTab||'now'):region,online:core.connected});
+    Object.assign(S,data,{cfg:{...cfg,island:normalizedIsland(cfg.island)},capsuleDetail:null,tab:region==='header'?(data.previewTab||'now'):region,online:core.connected,editorPreview:true});
     if(S.lyricsData?.track_id&&S.lyricsData.track_id!==S.media.track_id)S.lyricsData=null;
     syncLyric();
     if(region==='capsule')return visualCapsule();

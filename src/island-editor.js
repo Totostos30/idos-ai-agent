@@ -63,7 +63,8 @@ export function islandEditor(cfg) {
       // Штатный размер блока (minimumSize), прижатый к левому верхнему углу превью:
       // сброс позиции в 1 колонку сжимал виджет в узкую полосу и ломал превью.
       if(cell){const min=minimumSize(region,item.key);cell.style.gridColumn=`1 / span ${min.w}`;cell.style.gridRow=`1 / span ${min.h}`;}
-      dom=el('div',{class:'island-grid region-'+region},cell||el('div',{class:'island-cell'},t(item.label)));
+      // Строки по высоте контента: жёсткие 48px обрезали высокий виджет снизу.
+      dom=el('div',{class:'island-grid region-'+region,style:{gridAutoRows:'auto'}},cell||el('div',{class:'island-cell'},t(item.label)));
       previewCache.set(key,dom);
       for(const k of [...previewCache.keys()])if(!k.endsWith('/'+cfgRev+'/'+Object.keys(liveData).length))previewCache.delete(k);
     }
