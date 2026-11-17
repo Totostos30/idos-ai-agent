@@ -47,6 +47,7 @@ const S = {
   bar: { open: false, text: "", items: [], sel: 0 },
   expanded: false,
   pinned: false,
+  forceTuck: false,
   tab: "now",
   clip: [],
   clipExpanded: null,
@@ -582,7 +583,7 @@ function panel() {
       : tabs.length > 1 ? tabs.map(([id, name]) => el("button", { class: "tab" + (S.tab === id ? " on" : ""), title: t(name), onclick: (e) => { e.stopPropagation(); S.tab = id; if (id === "clip") loadClip(); render(); } }, t(name)))
       : el("span", { class: "label" }, t(tabs[0][1])),
     el("span", { class: "grow" }),
-    on("h_edit") || editing ? el("button", { class: "icon" + (editing ? " on" : ""), title: t("Настройка островка"), onclick: (e) => { e.stopPropagation(); invoke("show_main", { tab: "island-settings" }); } }, editing ? iconNode("check", 13) : iconNode("edit", 20)) : null,
+    on("h_edit") || editing ? el("button", { class: "icon" + (editing ? " on" : ""), title: t("Настройка островка"), onclick: (e) => { e.stopPropagation(); S.forceTuck = true; S.hideRequested = true; render(); invoke("show_main", { tab: "island-settings" }); } }, editing ? iconNode("check", 13) : iconNode("edit", 20)) : null,
     on("h_pin") && !editing ? el("button", { class: "icon" + (S.pinned ? " on" : ""), title: t("Закрепить"), onclick: (e) => { e.stopPropagation(); S.pinned = !S.pinned; render(); } }, iconNode("pin", 20)) : null,
     on("h_open") && !editing ? el("button", { class: "icon", title: t("Окно Эйдоса"), onclick: (e) => { e.stopPropagation(); invoke("show_main", { tab: "chat" }); } }, iconNode("open", 20)) : null);
   if (S.cfg.island.visual_layout?.header && !editing) {
@@ -1198,6 +1199,8 @@ function updateNear(x, y) {
 }
 
 function tucked(m) {
+  // Карандаш настроек: островок убирается сразу, независимо от auto_hide.
+  if (S.forceTuck) return true;
   const I = S.cfg.island;
   const editing=isl.contains(document.activeElement?.closest('input,textarea,[contenteditable=true]'));
   const quiet=!!I.auto_hide&&!S.coreStarting&&!S.hover&&!S.expanded&&!S.pinned&&!editing&&!S.bar.open&&['idle','music'].includes(m);
@@ -1215,6 +1218,7 @@ function tucked(m) {
 
 function peek() {
   if (!root.classList.contains("hidden")) return;
+  S.forceTuck = false;
   S.hideRequested=false;peeked = true; S.hover = true; S.peekAt = Date.now();
   clearTimeout(leaveTimer);
   render();
@@ -1449,7 +1453,7 @@ function barKey(e) {
 
 async function hotkey(name) {
   switch (name) {
-    case "toggle": S.pinned = !S.pinned; S.expanded = S.pinned; render(); break;
+    case "toggle": S.forceTuck = false; S.pinned = !S.pinned; S.expanded = S.pinned; render(); break;
     case "voice": if (mic.active) mic.stop(); else mic.start("ask", micOpts()); break;
     case "dictation": if (mic.active) mic.stop(); else mic.start("dictation", micOpts()); break;
     case "command_bar": S.bar.open ? closeBar() : openBar(); break;
@@ -1616,7 +1620,7 @@ export function mountIsland() {
   // Наведение раскрывается только через Rust-dwell (island-hover) — DOM-события
   // на lip убрали, чтобы фокус окна не обходил секундную задержку.
   lip.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); peek(); S.stick = true; });
-  const enter=()=>{S.hover=true;S.hideRequested=false;clearTimeout(leaveTimer);};
+  const enter=()=>{S.hover=true;S.forceTuck=false;S.hideRequested=false;clearTimeout(leaveTimer);};
   const leave=()=>{
     clearTimeout(leaveTimer);
     leaveTimer=setTimeout(()=>{
