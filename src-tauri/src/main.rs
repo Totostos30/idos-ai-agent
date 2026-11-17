@@ -372,6 +372,7 @@ fn left_mouse_button_down() -> bool {
 #[cfg(windows)]
 mod wheel_forward {
     use super::with_state;
+    use std::sync::atomic::{AtomicI32, AtomicI64, Ordering};
     use std::sync::OnceLock;
     use tauri::AppHandle;
     use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -384,6 +385,9 @@ mod wheel_forward {
     const WM_MOUSEMOVE: u32 = 0x0200;
 
     static APP: OnceLock<AppHandle> = OnceLock::new();
+    static LAST_MOVE_MS: AtomicI64 = AtomicI64::new(0);
+    static LAST_X: AtomicI32 = AtomicI32::new(0);
+    static LAST_Y: AtomicI32 = AtomicI32::new(0);
     // Дочернее окно Chromium — ВНУК верхнего окна (Tauri -> WRY_WEBVIEW -> Chrome_WidgetWin_0
     // -> Chrome_WidgetWin_1), поэтому поиск идёт по всем потомкам через EnumChildWindows
     // и кэшируется: структура окна webview не меняется, пока живо приложение.
@@ -457,12 +461,27 @@ mod wheel_forward {
                 let top = hwnd_i as HWND;
                 match webview_child(top) {
                     Some(child) => {
-                        // Синтетический mousemove перед колесом: без свежих событий мыши
-                        // Chromium засыпает и отбрасывает колесо до движения курсора.
-                        let mut cpt = POINT { x: data.pt.x, y: data.pt.y };
-                        ScreenToClient(child, &mut cpt);
-                        PostMessageW(child, WM_MOUSEMOVE, 0,
-                            (((cpt.y as i16 as i32) << 16) | (cpt.x as i16 as i32 & 0xFFFF)) as isize);
+                        // Синтетический mousemove нужен ТОЛЬКО чтобы разбудить ввод
+                        // Chromium (первое колесо после паузы) или при сменившейся
+                        // позиции курсора. На каждый тик слать его нельзя: поток
+                        // mousemove+wheel заливает очередь ввода рендерера, события
+                        // отбрасываются — быстрая прокрутка «виснет».
+                        let now_ms = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_millis() as i64)
+                            .unwrap_or(0);
+                        let last_ms = LAST_MOVE_MS.load(Ordering::Relaxed);
+                        let moved = data.pt.x != LAST_X.load(Ordering::Relaxed)
+                            || data.pt.y != LAST_Y.load(Ordering::Relaxed);
+                        if now_ms - last_ms > 1500 || moved {
+                            LAST_MOVE_MS.store(now_ms, Ordering::Relaxed);
+                            LAST_X.store(data.pt.x, Ordering::Relaxed);
+                            LAST_Y.store(data.pt.y, Ordering::Relaxed);
+                            let mut cpt = POINT { x: data.pt.x, y: data.pt.y };
+                            ScreenToClient(child, &mut cpt);
+                            PostMessageW(child, WM_MOUSEMOVE, 0,
+                                (((cpt.y as i16 as i32) << 16) | (cpt.x as i16 as i32 & 0xFFFF)) as isize);
+                        }
                         // wParam: старшее слово = дельта; lParam: экранные координаты
                         let wp = data.mouseData as usize;
                         let lp = (((data.pt.y as i16 as i32) << 16)
