@@ -367,14 +367,18 @@ mod wheel_forward {
     use super::{island, with_state};
     use std::sync::OnceLock;
     use tauri::AppHandle;
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, FindWindowExW, GetMessageW, MSLLHOOKSTRUCT, PostMessageW,
-        SetWindowsHookExW, UnhookWindowsHookEx, MSG, WH_MOUSE_LL,
+        CallNextHookEx, EnumChildWindows, GetClassNameW, GetMessageW, MSLLHOOKSTRUCT,
+        PostMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WNDENUMPROC, MSG, WH_MOUSE_LL,
     };
     const WM_MOUSEWHEEL: u32 = 0x020A;
 
     static APP: OnceLock<AppHandle> = OnceLock::new();
+    // Дочернее окно Chromium — ВНУК верхнего окна (Tauri -> WRY_WEBVIEW -> Chrome_WidgetWin_0
+    // -> Chrome_WidgetWin_1), поэтому поиск идёт по всем потомкам через EnumChildWindows
+    // и кэшируется: структура окна webview не меняется, пока живо приложение.
+    static CHILD: OnceLock<isize> = OnceLock::new();
 
     pub fn start(app: AppHandle) {
         let _ = APP.set(app);
@@ -399,6 +403,32 @@ mod wheel_forward {
             .ok();
     }
 
+    unsafe extern "system" fn find_child_cb(hwnd: HWND, l_param: LPARAM) -> BOOL {
+        let mut cls = [0u16; 64];
+        GetClassNameW(hwnd, cls.as_mut_ptr(), 64);
+        let end = cls.iter().position(|&c| c == 0).unwrap_or(0);
+        if &cls[..end] == "Chrome_WidgetWin_1".encode_utf16().collect::<Vec<_>>() {
+            *(l_param as *mut isize) = hwnd as isize;
+            return 0; // нашли — останавливаем обход
+        }
+        1
+    }
+
+    fn webview_child(top: HWND) -> Option<HWND> {
+        if let Some(v) = CHILD.get() {
+            return Some(*v as HWND);
+        }
+        let mut found: isize = 0;
+        unsafe {
+            EnumChildWindows(top, Some(find_child_cb as WNDENUMPROC), &mut found as *mut isize as LPARAM);
+        }
+        if found != 0 {
+            let _ = CHILD.set(found);
+            return Some(found as HWND);
+        }
+        None
+    }
+
     unsafe extern "system" fn wheel_proc(n_code: i32, w_param: WPARAM, l_param: LPARAM) -> LRESULT {
         if n_code >= 0 && w_param == WM_MOUSEWHEEL as usize {
             let data = &*(l_param as *const MSLLHOOKSTRUCT);
@@ -413,15 +443,7 @@ mod wheel_forward {
                             let y = (data.pt.y - pos.y) as f64 / scale;
                             if x >= hit.0 && y >= hit.1 && x <= hit.0 + hit.2 && y <= hit.1 + hit.3 {
                                 if let Ok(parent) = window.hwnd() {
-                                    let class: Vec<u16> =
-                                        "Chrome_WidgetWin_1".encode_utf16().chain([0]).collect();
-                                    let child = FindWindowExW(
-                                        parent.0 as HWND,
-                                        std::ptr::null_mut(),
-                                        class.as_ptr(),
-                                        std::ptr::null(),
-                                    );
-                                    if !child.is_null() {
+                                    if let Some(child) = webview_child(parent.0 as HWND) {
                                         // wParam: старшее слово = дельта; lParam: экранные координаты
                                         let wp = data.mouseData as usize;
                                         let lp = (((data.pt.y as i16 as i32) << 16)
