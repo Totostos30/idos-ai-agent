@@ -350,6 +350,102 @@ fn left_mouse_button_down() -> bool {
     false
 }
 
+#[cfg(not(windows))]
+fn left_mouse_button_down() -> bool {
+    false
+}
+
+// ------------------------------------------------------------------ пересылка колеса в WebView2
+// WM_MOUSEWHEEL Windows адресует фокусному окну. Фокус держится на верхнем окне Tauri,
+// но tao не пересылает колесо в дочернее окно WebView2 (Chrome_WidgetWin_1) — Chromium
+// колесо не получает, и прокрутка панели не работает. Низкоуровневый хук мыши ловит
+// колесо глобально и, когда курсор внутри хит-региона острова, шлёт сообщение прямо
+// в дочернее окно WebView2, минуя верхнее.
+
+#[cfg(windows)]
+mod wheel_forward {
+    use super::{island, with_state};
+    use std::sync::OnceLock;
+    use tauri::AppHandle;
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CallNextHookEx, FindWindowExW, GetMessageW, MSLLHOOKSTRUCT, PostMessageW,
+        SetWindowsHookExW, UnhookWindowsHookEx, MSG, WH_MOUSE_LL,
+    };
+    const WM_MOUSEWHEEL: u32 = 0x020A;
+
+    static APP: OnceLock<AppHandle> = OnceLock::new();
+
+    pub fn start(app: AppHandle) {
+        let _ = APP.set(app);
+        std::thread::Builder::new()
+            .name("wheel-hook".into())
+            .spawn(|| unsafe {
+                let hook = SetWindowsHookExW(WH_MOUSE_LL, Some(wheel_proc), std::ptr::null_mut(), 0);
+                if hook.is_null() {
+                    eprintln!("wheel hook: не установлен");
+                    return;
+                }
+                // Низкоуровневый хук вызывается только пока поток качает очередь сообщений.
+                let mut msg: MSG = unsafe { std::mem::zeroed() };
+                loop {
+                    let r = GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0);
+                    if r <= 0 {
+                        break;
+                    }
+                }
+                unsafe { UnhookWindowsHookEx(hook) };
+            })
+            .ok();
+    }
+
+    unsafe extern "system" fn wheel_proc(n_code: i32, w_param: WPARAM, l_param: LPARAM) -> LRESULT {
+        if n_code >= 0 && w_param == WM_MOUSEWHEEL as usize {
+            let data = &*(l_param as *const MSLLHOOKSTRUCT);
+            if let Some(app) = APP.get() {
+                if let Ok(window) = island(app) {
+                    let (hit, hidden) = with_state(app, |s| (s.hit, s.island_hidden));
+                    if !hidden {
+                        // та же математика, что и в hit_loop: физические координаты -> логические
+                        let scale = window.scale_factor().unwrap_or(1.0) as f64;
+                        if let Ok(pos) = window.outer_position() {
+                            let x = (data.pt.x - pos.x) as f64 / scale;
+                            let y = (data.pt.y - pos.y) as f64 / scale;
+                            if x >= hit.0 && y >= hit.1 && x <= hit.0 + hit.2 && y <= hit.1 + hit.3 {
+                                if let Ok(parent) = window.hwnd() {
+                                    let class: Vec<u16> =
+                                        "Chrome_WidgetWin_1".encode_utf16().chain([0]).collect();
+                                    let child = FindWindowExW(
+                                        parent as HWND,
+                                        std::ptr::null_mut(),
+                                        class.as_ptr(),
+                                        std::ptr::null(),
+                                    );
+                                    if !child.is_null() {
+                                        // wParam: старшее слово = дельта; lParam: экранные координаты
+                                        let wp = data.mouseData as usize;
+                                        let lp = (((data.pt.y as i16 as i32) << 16)
+                                            | (data.pt.x as i16 as i32 & 0xFFFF))
+                                            as usize;
+                                        PostMessageW(child, WM_MOUSEWHEEL, wp, lp);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        CallNextHookEx(std::ptr::null_mut(), n_code, w_param, l_param)
+    }
+}
+
+#[cfg(not(windows))]
+mod wheel_forward {
+    use tauri::AppHandle;
+    pub fn start(_app: AppHandle) {}
+}
+
 #[tauri::command]
 fn set_hit_region(app: AppHandle, x: f64, y: f64, width: f64, height: f64) {
     with_state(&app, |s| s.hit = (x, y, width, height));
@@ -700,6 +796,7 @@ fn main() {
             build_tray(&handle)?;
             let looper = handle.clone();
             std::thread::spawn(move || hit_loop(looper));
+            wheel_forward::start(handle.clone());
             Ok(())
         })
         .build(tauri::generate_context!())
