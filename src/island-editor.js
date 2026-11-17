@@ -59,10 +59,12 @@ export function islandEditor(cfg) {
       const gap=parseFloat(getComputedStyle(stage).columnGap)||8;
       const colw=(stage.clientWidth-11*gap)/12;
       for(const card of body.querySelectorAll('.ep-card')){
-        const wrap=card.querySelector('.ep-wrap');
+        // Ширина на кэшированном узле превью: переживает перерисовки, обёртка
+        // не «схлопывается» на кадр до подгонки — без мерцания списка.
+        const grid=card.querySelector('.ep-wrap .island-grid');
         const min=minimumSize(region,card.dataset.paletteKey);
-        if(!wrap||!min)continue;
-        wrap.style.width=Math.min(min.w*colw+(min.w-1)*gap,420)+'px';
+        if(!grid||!min)continue;
+        grid.style.width=Math.min(min.w*colw+(min.w-1)*gap,420)+'px';
       }
     }));
   };
