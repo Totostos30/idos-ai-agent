@@ -1290,7 +1290,14 @@ function scheduleHit() {
     hitQueued = false;
     const r = isl.getBoundingClientRect();
     if (root.classList.contains("through")) { invoke("set_hit_region", { x: 0, y: 0, width: 0, height: 0 }); return; }
-    if (root.classList.contains("hidden")) { const lr = lip.getBoundingClientRect(); invoke("set_hit_region", { x: Math.round(lr.left), y: 0, width: Math.round(lr.width), height: 12 }); return; }
+    if (root.classList.contains("hidden")) {
+      // Карточки при скрытом острове всплывают рядом с полоской, а не там, где стояли
+      // бы под раскрытой капсулой: до .cards в потоке 6(margin)+H(остров)-3+64(canvas),
+      // целевая высота 14px — сразу под 12px-полоской. Возврат на место — по CSS-переходу.
+      cardsBox.style.marginTop = `${-(isl.offsetHeight + 53)}px`;
+      const lr = lip.getBoundingClientRect(); invoke("set_hit_region", { x: Math.round(lr.left), y: 0, width: Math.round(lr.width), height: 12 }); return;
+    }
+    cardsBox.style.marginTop = "";
     let x1 = r.left, y1 = r.top, x2 = r.right, y2 = r.bottom;
     for (const c of cardsBox.children) {
       const cr = c.getBoundingClientRect();
