@@ -239,6 +239,14 @@ fn create_island(app: &AppHandle) -> Result<(), String> {
     set_noactivate(&window, true);
     set_capture_hidden(&window, true);
     let _ = window.set_ignore_cursor_events(true);
+    // Реальный фокус ОС — источник истины для флага focused: клик пользователя в другое
+    // приложение или всплывшее окно снимают флаг, и хит-луп может снова захватить ввод.
+    let ev_handle = window.clone();
+    window.on_window_event(move |event| {
+        if let WindowEvent::Focused(focused) = event {
+            with_state(ev_handle.app_handle(), |s| s.focused = *focused);
+        }
+    });
     place_island(app)?;
     window.show().map_err(|e| e.to_string())?;
     Ok(())
@@ -252,8 +260,9 @@ fn cursor_in_window(app: &AppHandle, window: &WebviewWindow) -> Option<(f64, f64
 }
 
 /// Отдать управление островку: убрать noactivate и забрать фокус клавиатуры.
+/// Флаг focused НЕ пишем здесь — его ведёт событие Focused окна (реальный фокус ОС),
+/// иначе залипший true блокировал бы повторный захват после клика в другое приложение.
 fn grab_input(app: &AppHandle, window: &WebviewWindow) {
-    with_state(app, |s| s.focused = true);
     set_noactivate(window, false);
     let _ = window.set_focus();
 }
@@ -270,6 +279,7 @@ fn hit_loop(app: AppHandle) {
     let mut last_cursor = (f64::NAN, f64::NAN);
     let mut strip_hover_started: Option<Instant> = None;
     let mut strip_click_revealed = false;
+    let mut last_grab = Instant::now();
     loop {
         std::thread::sleep(Duration::from_millis(30));
         let Ok(window) = island(&app) else { continue };
@@ -312,16 +322,19 @@ fn hit_loop(app: AppHandle) {
         if previous != Some(inside) {
             let _ = window.set_ignore_cursor_events(!inside);
             let _ = window.emit("island-hover", inside);
-            // Полный ввод: когда большой островок (панель/командная строка) запросил
-            // управление (want_input), вход курсора в остров отдаёт ему и клавиатуру,
-            // выход — возвращает управление пользователю.
-            let (want_input, focused) = with_state(&app, |s| (s.want_input, s.focused));
-            if inside && want_input && !focused {
-                grab_input(&app, &window);
-            } else if !inside && focused && want_input {
-                release_input(&app, &window);
-            }
             previous = Some(inside);
+        }
+        // Полный ввод: большой островок держит мышь и клавиатуру, пока курсор внутри.
+        // Флаг focused ведётся событием Focused (реальный фокус ОС), поэтому после клика
+        // в другое приложение или кражи фокуса попапом захват возобновляется сам.
+        // Пауза 1с между попытками — на случай, если ОС отказывает в передаче фокуса.
+        let (want_input, focused) = with_state(&app, |s| (s.want_input, s.focused));
+        if inside && want_input && !focused && last_grab.elapsed() >= Duration::from_secs(1) {
+            last_grab = Instant::now();
+            grab_input(&app, &window);
+        }
+        if !inside && focused && want_input {
+            release_input(&app, &window);
         }
     }
 }
