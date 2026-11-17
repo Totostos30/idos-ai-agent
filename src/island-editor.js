@@ -1,4 +1,5 @@
 import {exportDesign,importDesign} from './island-design.js';
+import {moveCapsule,serializeSaves} from './island-actions.js';
 import { renderEditorRegion } from './island.js';
 import { resizePanel } from './island-panel.js';
 import { core } from './rpc.js';
@@ -30,17 +31,40 @@ export function islandEditor(cfg) {
     });
   };
   const body=el('div'), inspector=el('div',{class:'island-inspector'}), status=el('span',{'aria-live':'polite',class:'mut small'});
-  const nav=el('div',{class:'settings-modes',role:'group','aria-label':t('Вид островка')});
-  const save=async values=>{
-    if(busy)return;
+  const nav=el('div',{class:'region-strip',role:'group','aria-label':t('Вид островка')});
+  let cfgRev=0;
+  const previewCache=new Map();
+  // Лента превью: живые мини-рендеры каждого региона, горизонтальная прокрутка.
+  const buildStrip=()=>{
+    const sig=cfgRev+'/'+Object.keys(liveData).length;
+    if(nav.dataset.sig===sig)return;
+    nav.dataset.sig=sig;
+    const stamp='/'+cfgRev+'/'+Object.keys(liveData).length;
+    for(const k of [...previewCache.keys()])if(!k.endsWith(stamp))previewCache.delete(k);
+    nav.replaceChildren(...REGIONS.map(([id,label])=>{
+      const key=id+stamp;
+      let dom=previewCache.get(key);
+      if(!dom){dom=renderEditorRegion(cfg,id,liveData);previewCache.set(key,dom);}
+      const wide=!['capsule','header'].includes(id);
+      const shell=el('div',{class:'editor-island '+(['capsule','music','activity'].includes(id)?'compact':'expanded'),inert:true});
+      if(['now','tools','agent'].includes(id)){const head=renderEditorRegion(cfg,'header',{...liveData,previewTab:id});head.inert=true;shell.append(head);}
+      shell.append(dom);
+      const stage=el('div',{class:'rc-scale',style:{width:wide?'467px':'620px',transform:`scale(${wide?0.45:0.34})`}},shell);
+      return el('button',{class:'region-card'+(id===region?' on':''),type:'button','data-region':id,title:t(label),
+        onclick:()=>{if(!busy){region=id;visibleKeys=null;selected=null;draw();}}},
+        el('div',{class:'rc-preview'},stage),el('span',{class:'rc-label'},t(label)));
+    }));
+  };
+  const save=serializeSaves(async values=>{
     busy=true;box.setAttribute('aria-busy','true');status.textContent=t('Сохранение…');
     const restoreFocus=box.contains(document.activeElement);
     const r=await core.try('settings.update',{values});
-    if(r&&!r.error){applyValues(cfg,values);status.textContent=t('Сохранено');}
+    if(r&&!r.error){applyValues(cfg,values);cfgRev++;status.textContent=t('Сохранено');}
     else {status.textContent=t('Не удалось сохранить');toast(r?.error||t('Не удалось сохранить'),'error');}
+    visualizer.value=cfg.island?.waves?.visualizer||'waves';
     busy=false;box.removeAttribute('aria-busy');draw();
     if(restoreFocus&&selected)[...box.querySelectorAll('[data-editor-key]')].find(n=>n.dataset.editorKey===selected)?.focus({preventScroll:true});
-  };
+  });
   const enable=(item,show)=>{
     if(item.kind==='part')return partValues(item.key,show);
     const kind=item.kind==='tab'?'tabs':'tools', hidden=new Set(cfg.island?.['hidden_'+kind]||[]);
@@ -58,6 +82,11 @@ export function islandEditor(cfg) {
     target.w=Math.max(1,Math.min(COLS,target.w));target.h=Math.max(1,Math.min(8,target.h));
     target.x=Math.max(0,Math.min(region==='capsule'?200:COLS-target.w,target.x));target.y=region==='capsule'?0:Math.max(0,Math.min(40,target.y));
     if(region==='capsule')target.h=1;
+    if(region==='capsule'&&!add&&patch.x!==undefined){
+      selected=key;
+      save({['island.visual_layout.'+region]:{...cfg.island?.visual_layout?.[region],...moveCapsule(pos,key,Math.sign(patch.x-pos[key].x))}});
+      return;
+    }
     if(region==='capsule')for(const [k,p]of Object.entries(pos))if(k!==key&&p.x>=target.x)p.x+=target.w;
     const ordered={[key]:target,...Object.fromEntries(Object.entries(pos).filter(([k])=>k!==key))};
     const I={...cfg.island,visual_layout:{...cfg.island?.visual_layout,[region]:ordered}};
@@ -128,7 +157,7 @@ export function islandEditor(cfg) {
     const cleanup=()=>{ghost.remove();document.removeEventListener('pointermove',update);document.removeEventListener('pointerup',finish);document.removeEventListener('pointercancel',cancel);document.removeEventListener('keydown',escape);drag=null;};
     const cancel=()=>{cleanup();draw();};
     const escape=e=>{if(e.key==='Escape')cancel();};
-    const finish=e=>{const r=stage.getBoundingClientRect();cleanup();if(!moved){if(add)reorderHeader(key,current().length,true);else draw();}else if(e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top-20&&e.clientY<=r.bottom+20)reorderHeader(key,index(e),add);else draw();};
+    const finish=e=>{const r=stage.getBoundingClientRect();cleanup();if(!moved){if(add)reorderHeader(key,current().length,true);else draw();}else if(e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top-20&&e.clientY<=r.bottom+20)reorderHeader(key,index(e),add);else if(add)draw();else{const item=entries('header').find(i=>i.key===key);if(item){selected=null;save(enable(item,false));}}};
     drag={cancel};document.addEventListener('pointermove',update);document.addEventListener('pointerup',finish,{once:true});document.addEventListener('pointercancel',cancel,{once:true});document.addEventListener('keydown',escape);
   };
   const pointer=(event,key,resize=false,add=false)=>{
@@ -151,6 +180,7 @@ export function islandEditor(cfg) {
       ghost.style.left=e.clientX+12+'px';ghost.style.top=e.clientY+12+'px';
       const activeRect=stage.getBoundingClientRect();
       const inside=e.clientX>=activeRect.left&&e.clientX<=activeRect.right&&e.clientY>=activeRect.top&&e.clientY<=activeRect.bottom;
+      ghost.classList.toggle('discard',!inside);
       marker.hidden=!inside;if(!inside)return;
       const w=resize?Math.max(1,Math.min(COLS,pos.w+Math.round((e.clientX-startX)/cell))):pos.w;
       const h=resize?Math.max(1,Math.min(8,pos.h+Math.round((e.clientY-startY)/row))):pos.h;
@@ -175,7 +205,14 @@ export function islandEditor(cfg) {
       drag.cancel();drag=null;
       if(Math.hypot(e.clientX-startX,e.clientY-startY)<5&&!resize){if(add)move(key,{},true);else draw();return;}
       const dropRect=stage.getBoundingClientRect();
-      if(e.clientX<dropRect.left||e.clientX>dropRect.right||e.clientY<dropRect.top||e.clientY>dropRect.bottom){draw();return;}
+      const outside=e.clientX<dropRect.left||e.clientX>dropRect.right||e.clientY<dropRect.top||e.clientY>dropRect.bottom;
+      if(outside){
+        // Перетащил карточку за пределы макета — убрать её (drag из палитры просто отменяется).
+        if(add){draw();return;}
+        const item=entries(region).find(i=>i.key===key);
+        if(item){selected=null;save(enable(item,false));}
+        return;
+      }
       move(key,resize?{w:pos.w+Math.round((e.clientX-startX)/cell),h:pos.h+Math.round((e.clientY-startY)/row)}:
         {x:coordinates(e).x,y:coordinates(e).y},add);
     };
@@ -210,7 +247,8 @@ export function islandEditor(cfg) {
     const previousScroll=body.querySelector('.editor-scroll');
     if(previousScroll)scrollPositions[renderedRegion]=[previousScroll.scrollLeft,previousScroll.scrollTop];
     renderedRegion=region;
-    nav.querySelectorAll('button').forEach(b=>{const on=b.dataset.region===region;b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));});
+    buildStrip();
+    nav.querySelectorAll('.region-card').forEach(b=>{const on=b.dataset.region===region;b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));});
     const live=renderEditorRegion(cfg,region,liveData);
     const liveNodes=new Map([...(live?.querySelectorAll('[data-grid-key]')||[])].map(n=>[n.dataset.gridKey,n]));
     visibleKeys=new Set(liveNodes.keys());
@@ -241,7 +279,7 @@ export function islandEditor(cfg) {
     shell.append(grid);
     if(!['capsule','header'].includes(region))resizePanel(shell,cfg.island?.panel_size?.[region],{start:()=>{drag={};},finish:size=>{drag=null;save({['island.panel_size.'+region]:size});},cancel:()=>{drag=null;draw();}});
     body.replaceChildren(el('div',{class:'editor-scroll'},shell),
-      el('h4',{},t('Доступные элементы')),el('p',{class:'mut small'},t('Нажмите на элемент в списке, чтобы добавить его, или перетащите на макет. В капсуле блок можно убрать, перетащив за её пределы. Escape — отмена перемещения.')),tray.childNodes.length?tray:el('p',{class:'mut small'},t('Все элементы уже на островке')));
+      el('h4',{},t('Доступные элементы')),el('p',{class:'mut small'},t('Нажмите на элемент в списке, чтобы добавить его, или перетащите на макет. Блок с макета убирается перетаскиванием за его пределы. Потяните за угол — размер. Escape — отмена.')),tray.childNodes.length?tray:el('p',{class:'mut small'},t('Все элементы уже на островке')));
     if(region==='now') {
       const updateRows=()=>{const style=getComputedStyle(grid),row=parseFloat(style.gridTemplateRows);if(row)grid.style.setProperty('--editor-row-step',`${row+(parseFloat(style.rowGap)||0)}px`);};
       rowObserver=new ResizeObserver(updateRows);rowObserver.observe(grid);updateRows();
