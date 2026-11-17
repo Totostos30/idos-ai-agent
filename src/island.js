@@ -15,7 +15,7 @@ import { Fluid } from "./fluid.js";
 import { PARTS, TAB_LIST, TOOL_LIST, partOn, listOn, weatherDestination, partValues, RESET_VALUES, applyValues } from "./parts.js";
 
 // видна ли часть интерфейса (настраивается в панели кнопкой ✎ или в настройках)
-const AUTOMATIC_PARTS = new Set(["music_cover","music_title","music_progress","music_eq","music_controls","lyrics","agent_steps","agent_stop","reply_text","mic_meter"]);
+const AUTOMATIC_PARTS = new Set(["music_cover","music_title","music_progress","music_controls","lyrics","agent_steps","agent_stop","reply_text","mic_meter"]);
 const on = (key) => key!=='battery_percent' && (AUTOMATIC_PARTS.has(key) || partOn(S.cfg.island, key));
 
 const icon = (name, size = 15) => iconNode(name, size);
