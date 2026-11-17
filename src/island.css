@@ -364,7 +364,8 @@ button.cblk:hover { color: var(--fg); }
 /* виджет погоды без данных — кликабельная заглушка */
 .widget.hint { text-align: left; transition: background 0.15s; }
 .widget.hint:hover { background: var(--soft2); }
-.chip.lay { animation: lyricIn 0.3s var(--ease) both; }
+/* Чип раскладки пересоздаётся каждым секундным рендером капсулы — входная анимация
+   проигрывалась заново и чип моргал. Появление/скрытие чипа и так сигналит о смене. */
 .vol { flex: 1; height: 5px; border-radius: 3px; background: var(--soft2); overflow: hidden; }
 .vol i { display: block; height: 100%; background: var(--fg); border-radius: 3px; transition: width 0.12s; }
 /* музыка: широкая пилюля с тонкой полоской времени и мини-плеер */
