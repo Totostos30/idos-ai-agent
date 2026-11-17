@@ -43,11 +43,13 @@ export function islandEditor(cfg) {
         const box=card.querySelector('.ep-preview'), wrap=card.querySelector('.ep-scale');
         const cell=wrap&&wrap.querySelector('[data-grid-key]');
         if(!box||!wrap||!cell)continue;
-        const w=cell.offsetWidth+2, h=cell.offsetHeight+2;
+        const w=cell.offsetWidth, h=cell.offsetHeight;
         if(w<4||h<4)continue;
         const sc=Math.min(190/w,92/h,1);
-        box.style.width=Math.ceil(w*sc)+'px';
-        box.style.height=Math.ceil(h*sc)+'px';
+        // +3px — ровно рамка карточки (1.5px x 2): контент занимает область рамки целиком,
+        // иначе округление уводит содержимое от вертикального центра.
+        box.style.width=(w*sc+3)+'px';
+        box.style.height=(h*sc+3)+'px';
         wrap.style.transform=`scale(${sc})`;
       }
     }));
