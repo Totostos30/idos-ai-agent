@@ -430,7 +430,6 @@ const EN = {
   "Обложка": "Cover art",
   "Название трека": "Track title",
   "Полоса прогресса": "Progress bar",
-  "Эквалайзер": "Equalizer",
   "Кнопки плеера": "Player buttons",
   "Строка песни": "Song line",
   "Шаги агента": "Agent steps",

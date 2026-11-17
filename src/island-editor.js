@@ -41,7 +41,7 @@ export function islandEditor(cfg) {
     layout:cfg.island?.visual_layout,tabs:cfg.island?.hidden_tabs,tools:cfg.island?.hidden_tools,
     hidden:cfg.island?.hidden_parts,panel:cfg.island?.panel_size,panelLayout:cfg.island?.panel_layout,
     capsuleCenter:cfg.island?.capsule_center,bat:cfg.island?.battery_display,width:cfg.island?.layout,
-    parts:cfg.island?.parts,waves:cfg.island?.waves?.visualizer});
+    parts:cfg.island?.parts});
   const previewCache=new Map();
   // Ширина карточки палитры — пропорция ширины элемента на макете (min.w колонок),
   // измеренная по реальной сетке редактора. Никаких трансформов: ячейка живёт
@@ -90,7 +90,6 @@ export function islandEditor(cfg) {
     const r=await core.try('settings.update',{values});
     if(r&&!r.error){applyValues(cfg,values);cfgRev++;status.textContent=t('Сохранено');}
     else {status.textContent=t('Не удалось сохранить');toast(r?.error||t('Не удалось сохранить'),'error');}
-    visualizer.value=cfg.island?.waves?.visualizer||'waves';
     busy=false;box.removeAttribute('aria-busy');draw();
     if(restoreFocus&&selected)[...box.querySelectorAll('[data-editor-key]')].find(n=>n.dataset.editorKey===selected)?.focus({preventScroll:true});
   });
@@ -336,11 +335,9 @@ export function islandEditor(cfg) {
     }
   };
   for(const [id,label] of REGIONS)nav.append(el('button',{class:'settings-mode',type:'button','data-region':id,onclick:()=>{if(!busy){region=id;visibleKeys=null;selected=null;draw();}}},t(label)));
-  const visualizer=el('select',{class:'field','aria-label':t('Вид эквалайзера')},[['waves','Плавные волны'],['spectrum','Спектр'],['waveform','Звуковая дорожка']].map(([value,label])=>el('option',{value,selected:(cfg.island?.waves?.visualizer||'waves')===value},t(label))));
-  visualizer.onchange=()=>save({'island.waves.visualizer':visualizer.value});
   const file=el('input',{type:'file',accept:'.json,application/json',hidden:true});
   file.onchange=async()=>{
-    try{if(file.files[0]){if(file.files[0].size>262144)throw Error(t('Файл дизайна слишком большой'));await save(importDesign(await file.files[0].text()));visualizer.value=cfg.island?.waves?.visualizer||'waves';}}
+    try{if(file.files[0]){if(file.files[0].size>262144)throw Error(t('Файл дизайна слишком большой'));await save(importDesign(await file.files[0].text()));}}
     catch(error){toast(error.message,'error');}finally{file.value='';}
   };
   const sharing=el('div',{class:'row'},file,
@@ -349,7 +346,7 @@ export function islandEditor(cfg) {
       const link=el('a',{href:url,download:'idos-island-design.json'});document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
     }},t('Экспорт JSON')),
     el('button',{class:'btn ghost',type:'button',onclick:()=>{if(!busy)file.click();}},t('Импорт JSON')));
-  box.append(el('label',{class:'row'},t('Эквалайзер'),visualizer),el('h3',{},t('Настройка островка')),el('p',{class:'mut small'},t('Перетащите блок на макете или из списка. Потяните за угол, чтобы изменить размер. Стрелки — перемещение, Shift + стрелки — размер.')),nav,body,inspector,
+  box.append(el('h3',{},t('Настройка островка')),el('p',{class:'mut small'},t('Перетащите блок на макете или из списка. Потяните за угол, чтобы изменить размер. Стрелки — перемещение, Shift + стрелки — размер.')),nav,body,inspector,
     el('div',{class:'island-settings-footer'},status,sharing,el('button',{class:'btn ghost',type:'button',onclick:()=>save({...RESET_VALUES,'island.visual_layout':{},'island.layout':{},'island.panel_layout':{},'island.capsule_center':'','island.battery_display':'icon'})},t('Вернуть стандартный набор'))));
   draw();refresh();
   const refreshEvents=['status.state','weather.state','sysmon.state','calendar.changed','downloads.changed','ticker.changed','mixer.changed','notes.changed','media.state','router.status','status.keyboard','status.privacy','media.lyrics'];

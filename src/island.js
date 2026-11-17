@@ -130,9 +130,8 @@ function orb(extra = "") {
   return el("span", { class: "orb nous-wrap " + extra }, node);
 }
 
-// SVG-эквалайзеры (eq/eq-ring) удалены — визуализатор будет переделан заново на тех же
-// данных: S.bands приходят из события media.levels, сглаживание — smoothBands() из
-// island-motion.js, формы — visualizerPath().
+// SVG-эквалайзеры (eq/eq-ring) удалены — визуализатор будет переделан заново
+// на тех же данных: S.bands приходят из события media.levels.
 
 function syncLyric() {
   const data=S.lyricsData;
