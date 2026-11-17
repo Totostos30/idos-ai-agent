@@ -28,6 +28,8 @@ struct Shared {
     core_error: String,
     hit: (f64, f64, f64, f64),
     island_hidden: bool,
+    island_hwnd: isize,
+    inside: bool,
     want_input: bool,
     focused: bool,
     hotkeys: HashMap<u32, String>,
@@ -247,6 +249,9 @@ fn create_island(app: &AppHandle) -> Result<(), String> {
             with_state(ev_handle.app_handle(), |s| s.focused = *focused);
         }
     });
+    if let Ok(h) = window.hwnd() {
+        with_state(app, |s| s.island_hwnd = h.0);
+    }
     place_island(app)?;
     window.show().map_err(|e| e.to_string())?;
     Ok(())
@@ -324,6 +329,8 @@ fn hit_loop(app: AppHandle) {
             let _ = window.emit("island-hover", inside);
             previous = Some(inside);
         }
+        // Для хука колеса: текущее состояние «курсор в регионе» без вызовов в его колбэке.
+        with_state(&app, |s| s.inside = inside);
         // Полный ввод: большой островок держит мышь и клавиатуру, пока курсор внутри.
         // Флаг focused ведётся событием Focused (реальный фокус ОС), поэтому после клика
         // в другое приложение или кражи фокуса попапом захват возобновляется сам.
@@ -364,7 +371,7 @@ fn left_mouse_button_down() -> bool {
 
 #[cfg(windows)]
 mod wheel_forward {
-    use super::{island, with_state};
+    use super::with_state;
     use std::sync::OnceLock;
     use tauri::AppHandle;
     use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -434,41 +441,59 @@ mod wheel_forward {
     unsafe extern "system" fn wheel_proc(n_code: i32, w_param: WPARAM, l_param: LPARAM) -> LRESULT {
         if n_code >= 0 && w_param == WM_MOUSEWHEEL as usize {
             let data = &*(l_param as *const MSLLHOOKSTRUCT);
-            if let Some(app) = APP.get() {
-                if let Ok(window) = island(app) {
-                    let (hit, hidden) = with_state(app, |s| (s.hit, s.island_hidden));
-                    if !hidden {
-                        // та же математика, что и в hit_loop: физические координаты -> логические
-                        let scale = window.scale_factor().unwrap_or(1.0) as f64;
-                        if let Ok(pos) = window.outer_position() {
-                            let x = (data.pt.x - pos.x) as f64 / scale;
-                            let y = (data.pt.y - pos.y) as f64 / scale;
-                            if x >= hit.0 && y >= hit.1 && x <= hit.0 + hit.2 && y <= hit.1 + hit.3 {
-                                if let Ok(parent) = window.hwnd() {
-                                    if let Some(child) = webview_child(parent.0 as HWND) {
-                                        // Синтетический mousemove перед колесом: без свежих
-                                        // событий мыши Chromium засыпает через ~5с и отбрасывает
-                                        // колесо до движения курсора (симптом пользователя).
-                                        let mut cpt = POINT { x: data.pt.x, y: data.pt.y };
-                                        ScreenToClient(child, &mut cpt);
-                                        PostMessageW(child, WM_MOUSEMOVE, 0,
-                                            (((cpt.y as i16 as i32) << 16)
-                                                | (cpt.x as i16 as i32 & 0xFFFF)) as isize);
-                                        // wParam: старшее слово = дельта; lParam: экранные координаты
-                                        let wp = data.mouseData as usize;
-                                        let lp = (((data.pt.y as i16 as i32) << 16)
-                                            | (data.pt.x as i16 as i32 & 0xFFFF))
-                                            as isize;
-                                        PostMessageW(child, WM_MOUSEWHEEL, wp, lp);
-                                    }
-                                }
-                            }
-                        }
+            // Лёгкий путь: только чтение Shared (хит-луп уже посчитал inside) и кэш hwnd.
+            // Никаких вызовов tauri в колбэке — медленный колбэк = Windows снимет хук.
+            let (hwnd_i, inside, hidden) = match APP.get() {
+                Some(app) => with_state(app, |s| (s.island_hwnd, s.inside, s.island_hidden)),
+                None => (0, false, true),
+            };
+            let reason = if hwnd_i == 0 {
+                "нет-окна"
+            } else if hidden {
+                "скрыт"
+            } else if !inside {
+                "вне-региона"
+            } else {
+                let top = hwnd_i as HWND;
+                match webview_child(top) {
+                    Some(child) => {
+                        // Синтетический mousemove перед колесом: без свежих событий мыши
+                        // Chromium засыпает и отбрасывает колесо до движения курсора.
+                        let mut cpt = POINT { x: data.pt.x, y: data.pt.y };
+                        ScreenToClient(child, &mut cpt);
+                        PostMessageW(child, WM_MOUSEMOVE, 0,
+                            (((cpt.y as i16 as i32) << 16) | (cpt.x as i16 as i32 & 0xFFFF)) as isize);
+                        // wParam: старшее слово = дельта; lParam: экранные координаты
+                        let wp = data.mouseData as usize;
+                        let lp = (((data.pt.y as i16 as i32) << 16)
+                            | (data.pt.x as i16 as i32 & 0xFFFF)) as isize;
+                        PostMessageW(child, WM_MOUSEWHEEL, wp, lp);
+                        "переслано"
                     }
+                    None => "нет-потомка",
                 }
-            }
+            };
+            telemetry(reason, data.pt.x, data.pt.y);
         }
         CallNextHookEx(std::ptr::null_mut(), n_code, w_param, l_param)
+    }
+
+    // Телеметрия в stderr (видно в консоли tauri dev): раз в 500 мс последняя причина,
+    // чтобы увидеть момент «зависания» прокрутки без спама на каждое колесо.
+    fn telemetry(reason: &str, x: i32, y: i32) {
+        use std::sync::atomic::{AtomicI64, Ordering};
+        static LAST_MS: AtomicI64 = AtomicI64::new(0);
+        static COUNT: AtomicI64 = AtomicI64::new(0);
+        let n = COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let last = LAST_MS.load(Ordering::Relaxed);
+        if now - last >= 500 {
+            LAST_MS.store(now, Ordering::Relaxed);
+            eprintln!("wheel-hook[{n}]: {reason} pos=({x},{y})");
+        }
     }
 }
 
