@@ -34,57 +34,35 @@ export function islandEditor(cfg) {
   const nav=el('div',{class:'settings-modes',role:'group','aria-label':t('Вид островка')});
   let cfgRev=0;
   const previewCache=new Map();
-  // Визуальные превью элементов палитры: живой рендер блока в его пропорциях.
-  // Карточка палитры обязана облегать элемент: меряем реальную ячейку после вставки
-  // и подгоняем рамку и масштаб (крупное сжимается до 190x92, мелкое остаётся 1:1).
+  // Ширина карточки палитры — пропорция ширины элемента на макете (min.w колонок),
+  // измеренная по реальной сетке редактора. Никаких трансформов: ячейка живёт
+  // в обёртке с тем же числом колонок и занимает её целиком.
   const fitPalette=()=>{
     requestAnimationFrame(()=>requestAnimationFrame(()=>{
-      for(const card of nav.parentElement.parentElement.querySelectorAll('.ep-card')){
-        const box=card.querySelector('.ep-preview'), wrap=card.querySelector('.ep-scale');
-        const cell=wrap&&wrap.querySelector('[data-grid-key]');
-        const grid=wrap&&wrap.querySelector('.island-grid');
-        if(!box||!wrap||!cell||!grid)continue;
-        // Меряем внутренний элемент (виджет/плеер), а не ячейку: у ячейки свой паддинг
-        // и радиус, они давали зазоры и несовпадающие углы.
-        const inner=cell.firstElementChild||cell;
-        wrap.style.transform='none';
-        const gr=grid.getBoundingClientRect(), ir=inner.getBoundingClientRect();
-        const w=ir.width, h=ir.height;
-        if(w<4||h<4)continue;
-        const sc=Math.min(190/w,92/h,1);
-        // Элемент влезает целиком (sc>=1) — трансформ не нужен: рамка ложится на виджет
-        // ровно, без накопленной погрешности translate. Иначе — сдвиг+масштаб.
-        if(sc>=1){
-          box.style.width=(w+3)+'px';
-          box.style.height=(h+3)+'px';
-          box.style.borderRadius=getComputedStyle(inner).borderRadius;
-          wrap.style.transform='none';
-        } else {
-          const dx=(ir.left-gr.left)*sc, dy=(ir.top-gr.top)*sc;
-          // +3px — ровно рамка карточки (1.5px x 2): контент занимает область рамки целиком.
-          box.style.width=(w*sc+3)+'px';
-          box.style.height=(h*sc+3)+'px';
-          box.style.borderRadius=getComputedStyle(inner).borderRadius;
-          wrap.style.transform=`translate(${-dx}px, ${-dy}px) scale(${sc})`;
-        }
+      const stage=body.querySelector('.editor-grid');
+      if(!stage||!stage.clientWidth)return;
+      const gap=parseFloat(getComputedStyle(stage).columnGap)||8;
+      const colw=(stage.clientWidth-11*gap)/12;
+      for(const card of body.querySelectorAll('.ep-card')){
+        const wrap=card.querySelector('.ep-wrap');
+        const min=minimumSize(region,card.dataset.paletteKey);
+        if(!wrap||!min)continue;
+        wrap.style.width=Math.min(min.w*colw+(min.w-1)*gap,420)+'px';
       }
     }));
   };
+  // Палитра: ячейки копируются напрямую из единого рендера со всеми включёнными
+  // элементами — те же блоки, что на макете (родной радиус/паддинг/высота),
+  // без трансформов и подгонок.
   const palettePreview=(region,item)=>{
     const key=region+'/'+item.key+'/'+cfgRev+'/'+Object.keys(liveData).length;
     let dom=previewCache.get(key);
     if(!dom){
       const candidate=structuredClone(cfg);
-      applyValues(candidate,enable(item,true));
+      for(const it of entries(region))applyValues(candidate,enable(it,true));
       const grid=renderEditorRegion(candidate,region,liveData);
-      const cell=grid.querySelector(`[data-grid-key="${item.key}"]`)||grid.querySelector('[data-grid-key]');
-      // Штатный размер блока (minimumSize), прижатый к левому верхнему углу превью:
-      // сброс позиции в 1 колонку сжимал виджет в узкую полосу и ломал превью.
-      if(cell){const min=minimumSize(region,item.key);cell.style.gridColumn=`1 / span ${min.w}`;cell.style.gridRow=`1 / span ${min.h}`;
-        // Виджет должен заполнить ячейку без собственных полей и двойного скругления:
-        // рамку превью красим по радиусу самого элемента (см. fitPalette).
-        cell.style.padding='0';cell.style.borderRadius='0';cell.style.overflow='visible';}
-      // Строки по высоте контента: жёсткие 48px обрезали высокий виджет снизу.
+      const cell=grid.querySelector(`[data-grid-key="${item.key}"]`)||grid.firstElementChild;
+      if(cell){cell.style.gridColumn='1 / -1';cell.style.gridRow='auto';}
       dom=el('div',{class:'island-grid region-'+region,style:{gridAutoRows:'auto'}},cell||el('div',{class:'island-cell'},t(item.label)));
       previewCache.set(key,dom);
       for(const k of [...previewCache.keys()])if(!k.endsWith('/'+cfgRev+'/'+Object.keys(liveData).length))previewCache.delete(k);
@@ -304,11 +282,11 @@ export function islandEditor(cfg) {
     }
     const tray=el('div',{class:'editor-palette ep-strip'});
     for(const item of entries(region).filter(i=>!liveNodes.has(i.key))){
-      const stage=el('div',{class:'ep-scale'},palettePreview(region,item));
       tray.append(el('button',{class:'ep-card',type:'button','data-palette-key':item.key,title:t(item.label),
         onpointerdown:e=>pointer(e,item.key,false,true),
         onclick:e=>{if(e.detail===0)move(item.key,{},true);}},
-        el('div',{class:'ep-preview'},stage),el('span',{class:'rc-label'},t(item.label))));
+        el('div',{class:'ep-wrap'},palettePreview(region,item)),
+        el('span',{class:'rc-label'},t(item.label))));
     }
     const shell=el('div',{class:'editor-island '+(['capsule','music','activity'].includes(region)?'compact':'expanded')});
     if(['now','tools','agent'].includes(region)) {

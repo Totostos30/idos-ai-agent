@@ -137,12 +137,11 @@ button:disabled { opacity: 0.35; cursor: default; }
 .controls .eq { margin-left: auto; }
 
 /* визуальная палитра элементов редактора: живые превью блоков */
-.ep-strip{display:flex;gap:10px;overflow-x:auto;padding:2px 2px 8px;scroll-snap-type:x proximity;}
+.ep-strip{display:flex;gap:10px;overflow-x:auto;padding:2px 2px 8px;scroll-snap-type:x proximity;align-items:end;}
 .ep-card{flex:none;display:flex;flex-direction:column;gap:5px;align-items:center;background:none;border:0;padding:0;cursor:pointer;font:inherit;color:var(--mut);scroll-snap-align:start;}
 .ep-card:hover{color:var(--fg);}
 .ep-card .rc-label{font-size:11.5px;font-weight:600;white-space:nowrap;}
-.ep-preview{overflow:hidden;border-radius:12px;border:1.5px solid var(--soft2);background:var(--bg);pointer-events:none;}
-.ep-scale{width:445px;transform-origin:0 0;}
+.ep-wrap .island-cell{width:100%;box-sizing:border-box;}
 .editor-drag-ghost.discard{opacity:.4;outline:1.5px dashed var(--err);}
 
 /* виджеты и панель */
