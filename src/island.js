@@ -1189,6 +1189,10 @@ function render() {
   if(isl.dataset.mode==='panel'&&oldTab)panelScroll.set(oldTab,scrollNodes().map(n=>({x:n.scrollLeft,y:n.scrollTop})));
   const focused=document.activeElement?.dataset.focusKey;
   const selection=focused?[document.activeElement.selectionStart,document.activeElement.selectionEnd]:null;
+  // Ре-рендер пересобирает DOM: сфокусированный input умирает БЕЗ события blur
+  // (фокус молча уходит в body), и Rust навсегда держит island_focus=true.
+  const ae=document.activeElement;
+  const focusedBefore=ae&&ae.matches?.("input,textarea")&&isl.contains(ae)?ae:null;
   const m = mode();
   if (m !== lastMode) { isl.dataset.prev = lastMode; lastMode = m; isl.classList.remove("pop", "enter"); void isl.offsetWidth; isl.classList.add("pop", "enter"); clearTimeout(render.enterT); render.enterT = setTimeout(() => isl.classList.remove("enter"), 380); }
   isl.dataset.mode = m;
@@ -1233,6 +1237,9 @@ function render() {
     scrollNodes().forEach((n,i)=>{if(saved[i]){n.scrollLeft=saved[i].x;n.scrollTop=saved[i].y;}});
     if(focused){const next=isl.querySelector(`[data-focus-key="${focused}"]`);if(next){next.focus({preventScroll:true});if(selection)next.setSelectionRange(...selection);}}
   }else{isl.style.height='';isl.style.minHeight='';isl.style.maxHeight='';}
+  // Фокус не вернулся после пересборки (в panel-ветке выше он восстанавливается) —
+  // явно отпускаем island_focus, чтобы окно не оставалось «сфокусированным» навсегда.
+  if (focusedBefore && !isl.contains(document.activeElement)) invoke("island_focus", { focus: false });
   const waveColor=cssColor(S.cfg.island.waves?.color || (S.media.active ? S.media.accent : ""))
     || cssColor(getComputedStyle(isl).getPropertyValue('--accent')) || "#7c8cff";
   isl.style.setProperty('--music-color',waveColor);
