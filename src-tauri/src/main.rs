@@ -368,9 +368,10 @@ mod wheel_forward {
     use std::sync::OnceLock;
     use tauri::AppHandle;
     use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, EnumChildWindows, GetClassNameW, GetMessageW, MSLLHOOKSTRUCT,
-        PostMessageW, ScreenToClient, SetWindowsHookExW, UnhookWindowsHookEx, MSG, WH_MOUSE_LL,
+        PostMessageW, SetWindowsHookExW, UnhookWindowsHookEx, MSG, WH_MOUSE_LL,
     };
     const WM_MOUSEWHEEL: u32 = 0x020A;
     const WM_MOUSEMOVE: u32 = 0x0200;
