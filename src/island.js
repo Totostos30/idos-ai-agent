@@ -1202,13 +1202,13 @@ function render() {
   const ae=document.activeElement;
   const focusedBefore=ae&&ae.matches?.("input,textarea")&&isl.contains(ae)?ae:null;
   const m = mode();
-  // Колесо мыши в панели: WM_MOUSEWHEEL Windows адресует фокусному окну, а островок —
-  // noactivate-окно и фокус никогда не получает, поэтому прокрутка работала только
-  // после движения курсора (оживляло ввод WebView2). Пока панель открыта, отдаём
-  // островку фокус через island_focus; при закрытии панели — отпускаем.
-  if (m === "panel" ? !render.panelFocused : render.panelFocused) {
-    render.panelFocused = m === "panel";
-    invoke("island_focus", { focus: render.panelFocused });
+  // Большой островок (панель/командная строка) запрашивает полный ввод: Rust-хит-луп
+  // отдаёт ему мышь и клавиатуру, когда курсор входит в островок, и возвращает
+  // управление пользователю, когда курсор выходит.
+  const wantInput = m === "panel" || m === "bar";
+  if (wantInput !== render.wantInput) {
+    render.wantInput = wantInput;
+    invoke("island_input", { want: wantInput });
   }
   // pop-анимация смены вида учитывает и переход «Ядро запускается» → готовые иконки
   const vk = S.coreStarting ? "booting:" + m : m;

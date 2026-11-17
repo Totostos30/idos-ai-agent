@@ -28,6 +28,8 @@ struct Shared {
     core_error: String,
     hit: (f64, f64, f64, f64),
     island_hidden: bool,
+    want_input: bool,
+    focused: bool,
     hotkeys: HashMap<u32, String>,
     select: Value,
     monitor: usize,
@@ -249,6 +251,19 @@ fn cursor_in_window(app: &AppHandle, window: &WebviewWindow) -> Option<(f64, f64
     Some(((cursor.x - position.x as f64) / scale, (cursor.y - position.y as f64) / scale))
 }
 
+/// Отдать управление островку: убрать noactivate и забрать фокус клавиатуры.
+fn grab_input(app: &AppHandle, window: &WebviewWindow) {
+    with_state(app, |s| s.focused = true);
+    set_noactivate(window, false);
+    let _ = window.set_focus();
+}
+
+/// Вернуть управление пользователю: окно снова «неактивируемое».
+fn release_input(app: &AppHandle, window: &WebviewWindow) {
+    with_state(app, |s| s.focused = false);
+    set_noactivate(window, true);
+}
+
 /// Следим за курсором: над формой острова окно принимает мышь, вне её — пропускает клики насквозь.
 fn hit_loop(app: AppHandle) {
     let mut previous: Option<bool> = None;
@@ -297,6 +312,15 @@ fn hit_loop(app: AppHandle) {
         if previous != Some(inside) {
             let _ = window.set_ignore_cursor_events(!inside);
             let _ = window.emit("island-hover", inside);
+            // Полный ввод: когда большой островок (панель/командная строка) запросил
+            // управление (want_input), вход курсора в остров отдаёт ему и клавиатуру,
+            // выход — возвращает управление пользователю.
+            let (want_input, focused) = with_state(&app, |s| (s.want_input, s.focused));
+            if inside && want_input && !focused {
+                grab_input(&app, &window);
+            } else if !inside && focused && want_input {
+                release_input(&app, &window);
+            }
             previous = Some(inside);
         }
     }
@@ -322,12 +346,31 @@ fn set_hit_region(app: AppHandle, x: f64, y: f64, width: f64, height: f64) {
 #[tauri::command]
 fn island_focus(app: AppHandle, focus: bool) -> Result<(), String> {
     let window = island(&app)?;
-    set_noactivate(&window, !focus);
     if focus {
-        let _ = window.set_ignore_cursor_events(false);
-        window.set_focus().map_err(|e| e.to_string())?;
+        grab_input(&app, &window);
+    } else {
+        release_input(&app, &window);
     }
     Ok(())
+}
+
+/// Большой островок (панель/командная строка) запрашивает полный ввод: пока курсор
+/// внутри, хит-луп отдаёт ему мышь и клавиатуру, при выходе курсора — возвращает.
+#[tauri::command]
+fn island_input(app: AppHandle, want: bool) {
+    with_state(&app, |s| s.want_input = want);
+    let Ok(window) = island(&app) else { return };
+    let (want, focused, hit, hidden) = with_state(&app, |s| (s.want_input, s.focused, s.hit, s.island_hidden));
+    let inside = !hidden
+        && cursor_in_window(&app, &window)
+            .is_some_and(|(x, y)| x >= hit.0 && y >= hit.1 && x <= hit.0 + hit.2 && y <= hit.1 + hit.3);
+    // Панель может открыться, когда курсор уже внутри (клик по капсуле): перехода
+    // inside в хит-лупе не будет — захватываем сразу.
+    if want && inside && !focused {
+        grab_input(&app, &window);
+    } else if !want && focused {
+        release_input(&app, &window);
+    }
 }
 
 #[tauri::command]
@@ -621,6 +664,7 @@ fn main() {
             restart_core,
             set_hit_region,
             island_focus,
+            island_input,
             island_place,
             island_visible,
             set_capture_visible,
