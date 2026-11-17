@@ -151,12 +151,6 @@ function eq() {
   box.append(svg);return box;
 }
 
-// A panel can be much wider than the compact pill, so fill its available SVG viewport.
-function panelVisualizer(box) {
-  box.querySelector('svg')?.setAttribute('preserveAspectRatio','none');
-  return box;
-}
-
 function syncLyric() {
   const data=S.lyricsData;
   if(!data)return;
@@ -990,8 +984,7 @@ function panelNow() {
         el("div", { class: "controls" },
           el("button", { class: "icon", disabled: !m.can_prev, onclick: () => core.try("media.control", { action: "previous" }) }, iconNode("prev", 14)),
           el("button", { class: "icon big", onclick: () => core.try("media.control", { action: "play_pause" }) }, iconNode(m.playing ? "pause" : "play", 16)),
-          el("button", { class: "icon", disabled: !m.can_next, onclick: () => core.try("media.control", { action: "next" }) }, iconNode("next", 14)),
-          on("p_eq") ? eq(9) : null))));
+          el("button", { class: "icon", disabled: !m.can_next, onclick: () => core.try("media.control", { action: "next" }) }, iconNode("next", 14))))));
   }
   const defs = panelOrdered(widgetDescriptors().filter((d) => on(d.key)));
   const widgets = el("div", { class: "widgets wgrid" });
@@ -1007,17 +1000,16 @@ function panelNow() {
     const nodes=[];
     if(blocks[0]) {
       const player=blocks[0];
-      const visualizer=player.querySelector('.eq');
       if(on('p_lyrics')){
         const data=S.lyricsData;
         const text=data?.plain||(data?.lines||[]).map(l=>l.text).join('\n')||t('Текст песни пока недоступен');
         nodes.push(['p_lyrics',el('div',{class:'lyrics-panel'},el('div',{class:'row'},el('span',{class:'sub grow'},data?.source||'LRCLIB'),el('button',{class:'icon',title:t('Обновить текст песни'),onclick:()=>loadTrackLyrics(true)},iconNode('refresh',14))),el('div',{class:'lyrics-full'+(S.lyricsScroll?' scroll-enabled':''),tabindex:'0',role:'region','aria-label':t('Текст песни'),onclick:e=>{e.stopPropagation();S.lyricsScroll=true;e.currentTarget.classList.add('scroll-enabled');},onkeydown:e=>{if(e.key==='Enter'){S.lyricsScroll=true;e.currentTarget.classList.add('scroll-enabled');}}},text))]);
       }
-      if(visualizer)nodes.push(['p_eq',panelVisualizer(visualizer)]);
       if(on("p_player"))nodes.unshift(["p_player",player]);
     }
     for(const d of defs) {const node=widgets.querySelector(".lay-"+d.key);if(node)nodes.push([d.key,node]);}
-    const empty={p_player:()=>el("div",{class:"widget"},wHead("music","Плеер"),el("div",{class:"sub"},t("Запустите музыку в любом плеере"))),p_lyrics:()=>el("div",{class:"widget"},wHead("note","Текст песни"),el("div",{class:"sub"},t("Текст песни пока недоступен"))),p_eq:()=>panelVisualizer(eq())};
+    const empty={p_player:()=>el("div",{class:"widget"},wHead("music","Плеер"),el("div",{class:"sub"},t("Запустите музыку в любом плеере"))),p_lyrics:()=>el("div",{class:"widget"},wHead("note","Текст песни"),el("div",{class:"sub"},t("Текст песни пока недоступен")))};
+    // Эквалайзер панели (p_eq) удалён — будет переделан заново.
     for(const [key,make]of Object.entries(empty))if(on(key)&&!nodes.some(([k])=>k===key))nodes.push([key,make()]);
     return [gridRegion(S.cfg.island,"now",nodes)];
   }
