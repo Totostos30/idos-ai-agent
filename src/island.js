@@ -1202,6 +1202,14 @@ function render() {
   const ae=document.activeElement;
   const focusedBefore=ae&&ae.matches?.("input,textarea")&&isl.contains(ae)?ae:null;
   const m = mode();
+  // Колесо мыши в панели: WM_MOUSEWHEEL Windows адресует фокусному окну, а островок —
+  // noactivate-окно и фокус никогда не получает, поэтому прокрутка работала только
+  // после движения курсора (оживляло ввод WebView2). Пока панель открыта, отдаём
+  // островку фокус через island_focus; при закрытии панели — отпускаем.
+  if (m === "panel" ? !render.panelFocused : render.panelFocused) {
+    render.panelFocused = m === "panel";
+    invoke("island_focus", { focus: render.panelFocused });
+  }
   // pop-анимация смены вида учитывает и переход «Ядро запускается» → готовые иконки
   const vk = S.coreStarting ? "booting:" + m : m;
   if (vk !== lastMode) { isl.dataset.prev = lastMode; lastMode = vk; isl.classList.remove("pop", "enter"); void isl.offsetWidth; isl.classList.add("pop", "enter"); clearTimeout(render.enterT); render.enterT = setTimeout(() => isl.classList.remove("enter"), 380); }
@@ -1249,7 +1257,8 @@ function render() {
   }else{isl.style.height='';isl.style.minHeight='';isl.style.maxHeight='';}
   // Фокус не вернулся после пересборки (в panel-ветке выше он восстанавливается) —
   // явно отпускаем island_focus, чтобы окно не оставалось «сфокусированным» навсегда.
-  if (focusedBefore && !isl.contains(document.activeElement)) invoke("island_focus", { focus: false });
+  // В открытой панели фокус держим независимо: он нужен колесу прокрутки (см. выше).
+  if (focusedBefore && !isl.contains(document.activeElement) && m !== "panel") invoke("island_focus", { focus: false });
   const waveColor=cssColor(S.cfg.island.waves?.color || (S.media.active ? S.media.accent : ""))
     || cssColor(getComputedStyle(isl).getPropertyValue('--accent')) || "#7c8cff";
   isl.style.setProperty('--music-color',waveColor);
