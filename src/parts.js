@@ -37,7 +37,6 @@ export const PARTS = [
   ["p_player", "Плеер", "Панель: «Сейчас»"],
   ["p_lyrics", "Текст песни", "Панель: «Сейчас»"],
   ["p_progress", "Прогресс и время трека", "Панель: «Сейчас»"],
-  ["p_eq", "Эквалайзер", "Панель: «Сейчас»"],
   ["w_weather", "Виджет погоды", "Панель: «Сейчас»"],
   ["w_clock", "Виджет часов и даты", "Панель: «Сейчас»"],
   ["w_battery", "Виджет батареи", "Панель: «Сейчас»"],
@@ -87,6 +86,10 @@ export function partOn(island, key) {
 export function listOn(island, kind, id) {
   const hidden = (island && island["hidden_" + kind]) || [];
   return !hidden.includes(id);
+}
+
+export function weatherDestination(island) {
+  return partOn(island, 'w_weather') && listOn(island, 'tabs', 'now') ? 'now' : 'detail';
 }
 
 // значения для settings.update: показать/скрыть часть
