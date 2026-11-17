@@ -537,7 +537,9 @@ function dots() {
     onclick: (e) => { e.stopPropagation(); core.try("status.mic_mute", {}); } }));
   if (on("privacy") && p.camera) out.push(el("span", { class: "dot cam", title: p.camera_app ? "Камера: " + p.camera_app : "Камера включена" }));
   if (on("caps") && S.kbd.caps) out.push(el("span", { class: "chip caps" }, "⇪"));
-  if (on("layout") && S.kbd.layout && S.kbdShow) out.push(el("span", { class: "chip lay" }, S.kbd.layout));
+  // Чип раскладки виден постоянно и обновляется событием status.keyboard (оно
+  // приходит только при реальной смене — ядро сравнивает значения само).
+  if (on("layout") && S.kbd.layout) out.push(el("span", { class: "chip lay" }, S.kbd.layout));
   if (on("vpn") && S.status && S.status.vpn && S.status.vpn.on) out.push(el("span", { class: "chip vpn", title: (S.status.vpn.name || "VPN") + " — защищённое соединение" }, iconNode("shield", 14)));
   return out;
 }
@@ -1787,12 +1789,7 @@ export function mountIsland() {
   core.on("mixer.changed", (d) => { S.mixer = d || {}; if (mode() === "panel" && S.tab === "now") render(); });
   core.on("notes.changed", (d) => { if (Array.isArray(d && d.items)) S.notes = d.items; if (mode() === "panel" && S.tab === "now") render(); });
   core.on("router.status", (r) => { S.router = (r && (r.active_label || r.active)) || S.router; render(); });
-  core.on("status.keyboard", (k) => {
-    const changed = S.kbd.layout && k && k.layout && k.layout !== S.kbd.layout;
-    S.kbd = k || {};
-    if (changed) { S.kbdShow = true; clearTimeout(S.kbdT); S.kbdT = setTimeout(() => { S.kbdShow = false; render(); }, 1600); }
-    render();
-  });
+  core.on("status.keyboard", (k) => { S.kbd = k || {}; render(); });
   core.on("status.privacy", (p) => { S.privacy = p || {}; render(); });
   core.on("status.away", (d) => { S.away = !!(d && d.away); render(); });
   core.on("capture.flash", () => { if (fluid) fluid.bead(0.8); S.flash = Date.now(); render(); setTimeout(render, 520); });
