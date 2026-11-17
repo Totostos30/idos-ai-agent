@@ -394,7 +394,7 @@ mod wheel_forward {
                         break;
                     }
                 }
-                unsafe { UnhookWindowsHookEx(hook) };
+                UnhookWindowsHookEx(hook);
             })
             .ok();
     }
@@ -416,7 +416,7 @@ mod wheel_forward {
                                     let class: Vec<u16> =
                                         "Chrome_WidgetWin_1".encode_utf16().chain([0]).collect();
                                     let child = FindWindowExW(
-                                        parent as HWND,
+                                        parent.0 as HWND,
                                         std::ptr::null_mut(),
                                         class.as_ptr(),
                                         std::ptr::null(),
@@ -426,7 +426,7 @@ mod wheel_forward {
                                         let wp = data.mouseData as usize;
                                         let lp = (((data.pt.y as i16 as i32) << 16)
                                             | (data.pt.x as i16 as i32 & 0xFFFF))
-                                            as usize;
+                                            as isize;
                                         PostMessageW(child, WM_MOUSEWHEEL, wp, lp);
                                     }
                                 }
