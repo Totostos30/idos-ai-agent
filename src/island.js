@@ -1618,7 +1618,7 @@ export function mountIsland() {
   });
   isl.addEventListener("wheel", (e) => {
     const m = mode();
-    if (m === "panel" || m === "bar" || m === "reply" || m === "confirm") return;
+    if (m === "panel" || m === "bar" || m === "reply" || m === "confirm") { if (m === "panel") S.lastWheel = Date.now(); return; }
     e.preventDefault();
     clearTimeout(S.wheelT);
     S.wheelAcc = (S.wheelAcc || 0) + (e.deltaY < 0 ? 2 : -2);
@@ -1723,7 +1723,7 @@ export function mountIsland() {
     render();
   });
   core.on("media.state", (m) => { const old=S.media.track_id||S.media.title;S.media=m||{active:false};if(!S.media.active){S.musicView="auto";S.lyricsKey=null;S.lyricsData=null;S.lyric="";}else if(old!==(S.media.track_id||S.media.title)){S.lyricsKey=null;loadTrackLyrics();}render(); });
-  core.on("media.position", (p) => { if (S.media) { if(p.track_id&&p.track_id!==S.media.track_id)return;S.media.position = p.position;syncLyric(); if (mode() === "panel" && S.tab === "now" && Date.now() - (S.posDrawn || 0) > 900) { S.posDrawn = Date.now(); render(); } } });
+  core.on("media.position", (p) => { if (S.media) { if(p.track_id&&p.track_id!==S.media.track_id)return;S.media.position = p.position;syncLyric(); if (mode() === "panel" && S.tab === "now" && Date.now() - (S.posDrawn || 0) > 900 && Date.now() - (S.lastWheel || 0) > 1500) { S.posDrawn = Date.now(); render(); } } });
   core.on("media.levels", (d) => {
     S.bands = d.bands || S.bands;
     const avg = S.bands.length ? S.bands.reduce((a, b) => a + (b || 0), 0) / S.bands.length : 0;
@@ -1780,7 +1780,11 @@ export function mountIsland() {
     if (m === "idle" || m === "timer" || m === "rec" || (m === "panel" && S.tab === "now") || ticking) {
       focusTick();
       sleepTick();
-      render();
+      // Пока пользователь активно крутит колесо в панели, пересборка DOM сносит
+      // элемент скролла прямо под очередью событий колеса — быстрая прокрутка «виснет».
+      // Держим паузу 1.5с после последнего тика; часы догонят на следующем рендере.
+      if (m === "panel" && Date.now() - (S.lastWheel || 0) < 1500) { /* defer */ }
+      else render();
     }
     healthTick();
   }, 1000);
