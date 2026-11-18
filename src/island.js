@@ -90,10 +90,12 @@ const BUSY = new Set(["thinking", "working", "acting", "speaking", "searching", 
 function mode() {
   if (S.bar.open) return "bar";
   if (S.agent.confirm) return "confirm";
-  if (S.expanded || S.pinned) return "panel";
   if (S.mic.state === "listening" || S.mic.state === "transcribing") return "mic";
+  // Работа агента и его ответ важнее раскрытой панели: запрос из плашки при
+  // закреплённом островке обязан показывать карточки шагов и финальный ответ.
   if (BUSY.has(S.agent.state)) return S.agent.text && S.agent.state === "speaking" ? "reply" : "agent";
   if (S.agent.showReply) return "reply";
+  if (S.expanded || S.pinned) return "panel";
   if (S.rec.recording) return "rec";
   if (runningTimers().length) return "timer";
   // ПКМ переключает вид капсулы: musicView "normal" показывает обычный островок во время музыки
