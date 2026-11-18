@@ -1053,9 +1053,9 @@ function alarmPlaque() {
 function alarmDaysPlaque() {
   const rows = S.alarms.map((a) => {
     const weekly = a.kind === "weekly";
-    const toggle = el("button", { class: "x", title: t("Включить или выключить"),
+    const toggle = el("button", { class: "btn ghost", title: a.enabled ? t("Выключить") : t("Включить"),
       onclick: (e) => { e.stopPropagation(); core.try("alarm.toggle", { id: a.id }); } },
-      a.enabled ? "✓" : "○");
+      a.enabled ? t("Выключить") : t("Включить"));
     const chips = weekly ? el("div", { class: "day-chips" },
       [0, 1, 2, 3, 4, 5, 6].map((d) => el("button", {
         class: "day-chip" + ((a.days || []).includes(d) ? " on" : ""),
@@ -1071,8 +1071,8 @@ function alarmDaysPlaque() {
         chips),
       el("div", { class: "tside" },
         toggle,
-        el("button", { class: "x", title: t("Удалить"),
-          onclick: (e) => { e.stopPropagation(); core.try("alarm.cancel", { id: a.id }); } }, "✕")));
+        el("button", { class: "btn ghost", title: t("Удалить"),
+          onclick: (e) => { e.stopPropagation(); core.try("alarm.cancel", { id: a.id }); } }, t("Удалить"))));
   });
   return el("div", { class: "widget alarm-days" }, wHead("timer", "Будильники"),
     ...(rows.length ? rows : [el("div", { class: "sub" }, t("Нет будильников"))]),
