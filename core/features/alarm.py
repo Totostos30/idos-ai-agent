@@ -302,15 +302,15 @@ class Alarm(Feature):
                           "date": date, "label": label or "", "enabled": True})
             alarm["next"] = (_next_fire(alarm, _now()) or _now() + timedelta(days=1)).isoformat()
             alarm.pop("last_fired", None)
-            wake = await asyncio.to_thread(self._enable_wake_timers)
+            await asyncio.to_thread(self._enable_wake_timers)
             task = await asyncio.to_thread(self._register_task, alarm)
             if not task.get("ok"):
                 return {"error": "задача планировщика не создана: " + str(task.get("error"))}
             if not existing:
                 self.alarms.append(alarm)
             self._save()
-            return {"ok": True, "id": alarm["id"], "next": alarm["next"], "alarms": self.public(),
-                    "wake_timers": wake}
+            # компактный возврат: полный список островок получает событием alarm.changed
+            return {"ok": True, "id": alarm["id"], "next": alarm["next"]}
 
         async def alarm_toggle(id: str = "") -> dict[str, Any]:
             alarm = next((a for a in self.alarms if a["id"] == id), None)
@@ -333,7 +333,7 @@ class Alarm(Feature):
             await asyncio.to_thread(lambda: [self._unregister_task(aid) for aid in ids])
             self.alarms = [a for a in self.alarms if a["id"] not in ids]
             self._save()
-            return {"ok": True, "alarms": self.public()}
+            return {"ok": True, "cancelled": len(ids)}
 
         async def alarm_list() -> dict[str, Any]:
             return {"alarms": self.public()}

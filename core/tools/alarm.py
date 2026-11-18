@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta
 from typing import Any
 
 from . import A, B, I, S, Tool, ToolError
@@ -46,6 +47,31 @@ def _method(feature: Any, name: str) -> Any:
     return fn
 
 
+DAYS_SHORT = ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
+
+
+def _human_next(iso: str) -> str:
+    """Ближайшее срабатывание по-человечески: «сегодня в 23:50», «завтра в 07:00», «20.11 в 07:00»."""
+    try:
+        dt = datetime.fromisoformat(iso)
+    except ValueError:
+        return iso
+    hm = dt.strftime("%H:%M")
+    today = datetime.now().date()
+    if dt.date() == today:
+        return f"сегодня в {hm}"
+    if dt.date() == today + timedelta(days=1):
+        return f"завтра в {hm}"
+    return f"{dt.strftime('%d.%m')} в {hm}"
+
+
+def _check(res: Any) -> dict:
+    """Ошибка фичи → ToolError (карточка шага честно краснеет), иначе словарь."""
+    if isinstance(res, dict) and res.get("error"):
+        raise ToolError(str(res["error"]))
+    return res or {}
+
+
 def _parse_days(raw: str) -> list[int]:
     out: list[int] = []
     for chunk in str(raw or "").replace(" ", "").lower().split(","):
@@ -69,15 +95,25 @@ async def handler(action: str, args: dict, ctx: Any) -> Any:
         kind = str(args.get("kind") or "once")
         days_raw = str(args.get("days") or "")
         days = _parse_days(days_raw)
-        return await _method(feature, "alarm.set")(time=str(args.get("time") or "07:00"), kind=kind,
-                                                   days=days or None, date=str(args.get("date") or ""),
-                                                   label=str(args.get("label") or ""))
+        res = _check(await _method(feature, "alarm.set")(
+            time=str(args.get("time") or "07:00"), kind=kind,
+            days=days or None, date=str(args.get("date") or ""),
+            label=str(args.get("label") or "")))
+        # короткий человеческий итог вместо JSON-простыни в карточке островка
+        when = _human_next(str(res.get("next") or ""))
+        detail = f"на {args.get('time')}"
+        if kind == "weekly" and days:
+            detail += " (" + ", ".join(DAYS_SHORT[int(d)] for d in days) + ")"
+        return f"Будильник {detail} установлен, сработает {when}"
     if action == "cancel":
-        return await _method(feature, "alarm.cancel")(id=str(args.get("id") or ""))
+        res = _check(await _method(feature, "alarm.cancel")(id=str(args.get("id") or "")))
+        n = int(res.get("cancelled") or 0)
+        return "Будильник отменён" if n <= 1 else f"Будильников отменено: {n}"
     if action == "list":
         return await _method(feature, "alarm.list")()
     if action == "stop":
-        return await _method(feature, "alarm.stop")()
+        await _method(feature, "alarm.stop")()
+        return "Звонок будильника остановлен"
     if action == "melodies":
         return await _method(feature, "alarm.melodies")()
     if action == "sleep":
