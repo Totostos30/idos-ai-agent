@@ -576,32 +576,37 @@ function meter(level) {
   return box;
 }
 
-// Шаги агента — в языке виджетов островка: чип статуса, инструмент моно, подпись,
-// живые миллисекунды (тик agentms), ошибка видна сразу без раскрытия.
+// Шаги агента — карточки в языке виджетов островка: чип статуса, инструмент моно,
+// подпись, живые миллисекунды (тик agentms); результат — текстом прямо в карточке
+// (в панели — раскрывается по клику), ошибка видна сразу красным.
 function msLabel(ms) {
   return ms < 1000 ? Math.round(ms) + " " + t("мс") : (ms / 1000).toFixed(1) + " " + t("с");
 }
 
-function agentStepRow(s, withDetails) {
+function agentStepRow(s, mode = "capsule") {
   const err = s.status === "error" || s.status === "denied";
   const ms = s.status === "running"
     ? el("span", { class: "ms mono live", "data-tick": "agentms", "data-t0": String(s.t0 || Date.now()) }, msLabel(Date.now() - (s.t0 || Date.now())))
     : s.ms != null ? el("span", { class: "ms mono" }, msLabel(s.ms)) : null;
   const row = el("div", { class: "step " + (s.status || "") },
-    el("span", { class: "st" }, iconNode(s.status === "running" ? "spinner" : s.status === "ok" ? "check"
-      : s.status === "error" ? "alert" : s.status === "denied" ? "close" : "minus", 12)),
-    el("span", { class: "tool-mono" }, s.tool + (s.action ? "." + s.action : "")),
-    el("span", { class: "t" }, s.label || ""),
-    ms);
-  if (err && s.preview) row.append(el("div", { class: "err" }, s.preview));
-  else if (withDetails && s.preview) row.append(el("details", {}, el("summary", {}, t("результат")), el("pre", {}, s.preview)));
+    el("div", { class: "step-head" },
+      el("span", { class: "st" }, iconNode(s.status === "running" ? "spinner" : s.status === "ok" ? "check"
+        : s.status === "error" ? "alert" : s.status === "denied" ? "close" : "minus", 12)),
+      el("span", { class: "tool-mono" }, s.tool + (s.action ? "." + s.action : "")),
+      el("span", { class: "t" }, s.label || ""),
+      ms));
+  if (s.preview) {
+    if (mode === "panel" && !err) row.append(el("details", {}, el("summary", {}, t("результат")), el("pre", {}, s.preview)));
+    else row.append(el("div", { class: "prev" + (err ? " err" : "") }, s.preview));
+  }
   return row;
 }
 
 function stepsMini() {
-  const steps = S.agent.steps.slice(-4);
+  // Последние 5 карточек: старые исчезают, новые появляются.
+  const steps = S.agent.steps.slice(-5);
   if (!steps.length) return null;
-  return el("div", { class: "steps" }, steps.map((s) => agentStepRow(s, false)));
+  return el("div", { class: "steps" }, steps.map((s) => agentStepRow(s, "capsule")));
 }
 
 function visibleTabs() {
@@ -1261,7 +1266,7 @@ function panelAgent() {
   return [el('section',{class:'agent-panel'},
     el('div',{class:'agent-status'},el('div',{},el('b',{},stateLabel(S.agent.state)),on('pa_model')?el('div',{class:'sub'},S.router||t('Модель пока не выбрана')):null),
       busy?el('button',{class:'btn danger',onclick:stopAll},iconNode('stop',14),t('Стоп')):iconNode('chat',24)),
-    on('pa_steps')&&S.agent.steps.length?el('div',{class:'agent-steps'},S.agent.steps.slice(-6).map((s)=>agentStepRow(s,true))):null,
+    on('pa_steps')&&S.agent.steps.length?el('div',{class:'agent-steps'},S.agent.steps.slice(-6).map((s)=>agentStepRow(s,'panel'))):null,
     on('pa_reply')?el('div',{class:'agent-reply'},S.agent.lastReply||t('Задайте вопрос или поручите задачу')):null,
     on('pa_input')?el('div',{class:'agent-compose'},input,el('div',{class:'row'},el('span',{class:'sub grow'},'Enter · '+t('Отправить')+' / Shift+Enter · '+t('Новая строка')),micButton(()=>mic.start('ask',micOpts())),el('button',{class:'btn primary',disabled:busy||S.agentSending,onclick:send},t('Отправить')))):null)];
 }
@@ -1415,6 +1420,18 @@ function render() {
         root.style.setProperty("--lip-width", total + "px");
       } else isl.style.width = "";
     }
+  } else if (m === "agent") {
+    // Островок тянется под карточки шагов агента (340–720px), как капсула под свой контент.
+    // Замер без width-перехода: иначе getBoundingClientRect вернёт промежуточное значение.
+    const prevTransition = isl.style.transition;
+    isl.style.transition = "none";
+    isl.style.width = "max-content";
+    const natural = Math.ceil(isl.getBoundingClientRect().width);
+    const total = Math.max(340, Math.min(720, natural));
+    isl.style.width = total + "px";
+    void isl.offsetWidth;
+    isl.style.transition = prevTransition;
+    root.style.setProperty("--lip-width", total + "px");
   } else if (m!=="panel"&&isl.style.width) isl.style.width = "";
   renderCards();
   scheduleHit();
