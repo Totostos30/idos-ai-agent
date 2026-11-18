@@ -1,0 +1,337 @@
+"""Будильники с пробуждением компьютера: хранение (data/alarms.json), задачи
+планировщика Windows с WakeToRun (будильник будит машину из сна/гибернации),
+автовключение таймеров пробуждения через powercfg, срабатывание: мелодия из
+C:\\Windows\\Media (winsound), громкость через мастер-канал микшера, повторы,
+события alarm.changed / alarm.fired / alarm.stopped в островок.
+
+Типы будильников: once — ближайшее время HH:MM; weekly — дни недели (повтор);
+date — конкретная дата и время. Экран входа не глушит процессы сессии: мелодия
+звучит и над окном входа (тост на экране блокировки — по настройке, best effort).
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import subprocess
+import threading
+from datetime import datetime, timedelta
+from typing import Any
+
+from .. import config
+from ..bus import bus
+from . import Feature
+
+log = logging.getLogger("idos.alarm")
+
+MEDIA_DIR = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Media")
+DAYS_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+WAKE_TOAST_APPID = "{4F3B2A1C-9E8D-4A5B-8C7D-6E5F4A3B2C1D}"
+
+
+def _now() -> datetime:
+    return datetime.now()
+
+
+def _next_fire(alarm: dict[str, Any], from_dt: datetime) -> datetime | None:
+    """Ближайший момент срабатывания будильника после from_dt."""
+    hh, mm = (int(x) for x in str(alarm.get("time", "07:00")).split(":")[:2])
+    kind = alarm.get("kind", "once")
+    base = from_dt.replace(second=0, microsecond=0)
+    if kind == "date":
+        try:
+            day = datetime.strptime(str(alarm.get("date") or ""), "%Y-%m-%d")
+        except ValueError:
+            return None
+        fire = day.replace(hour=hh, minute=mm)
+        return fire if fire > from_dt else None
+    today = base.replace(hour=hh, minute=mm)
+    if kind == "once":
+        return today if today > from_dt else today + timedelta(days=1)
+    if kind == "weekly":
+        days = alarm.get("days") or []
+        if not days:
+            return None
+        for step in range(1, 8):
+            cand = today + timedelta(days=step)
+            if cand.weekday() in days:
+                return cand
+        return None
+    return None
+
+
+class Alarm(Feature):
+    name = "alarm"
+
+    def __init__(self, app: Any) -> None:
+        super().__init__(app)
+        self.alarms: list[dict[str, Any]] = []
+        self._stop_sound = threading.Event()
+        self._sound_thread: threading.Thread | None = None
+        self._load()
+
+    # ------------------------------------------------------------ хранение
+
+    def _path(self) -> Any:
+        return config.DATA / "alarms.json"
+
+    def _load(self) -> None:
+        try:
+            raw = json.loads(self._path().read_text(encoding="utf-8"))
+            self.alarms = raw.get("alarms", [])
+        except Exception:  # noqa: BLE001 — файла нет или он битый: начинаем с пустого списка
+            self.alarms = []
+
+    def _save(self) -> None:
+        self._path().write_text(json.dumps({"alarms": self.alarms}, ensure_ascii=False, indent=1),
+                                encoding="utf-8")
+        bus.emit("alarm.changed", self.public())
+
+    # ------------------------------------------------------------ публичные данные
+
+    def public(self) -> list[dict[str, Any]]:
+        return [{k: a.get(k) for k in ("id", "kind", "time", "days", "date", "label", "enabled", "next")}
+                for a in self.alarms]
+
+    # ------------------------------------------------------------ планировщик Windows
+
+    def _task_name(self, alarm_id: str) -> str:
+        return f"IDOS-Alarm-{alarm_id}"
+
+    def _register_task(self, alarm: dict[str, Any]) -> dict[str, Any]:
+        """Задача планировщика с WakeToRun: будит компьютер к моменту будильника."""
+        aid = alarm["id"]
+        hh, mm = str(alarm["time"]).split(":")[:2]
+        kind = alarm.get("kind", "once")
+        if kind == "weekly":
+            days = ",".join(DAYS_EN[int(d)] for d in (alarm.get("days") or [0]))
+            trigger = f"New-ScheduledTaskTrigger -Weekly -DaysOfWeek {days} -At '{hh}:{mm}:00'"
+        elif kind == "date":
+            trigger = f"New-ScheduledTaskTrigger -Once -At '{alarm.get('date')}T{hh}:{mm}:00'"
+        else:
+            trigger = f"New-ScheduledTaskTrigger -Once -At '{_now().strftime('%Y-%m-%d')}T{hh}:{mm}:00'"
+        ps = (f"$a=New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c exit'; "
+              f"$t={trigger}; "
+              f"$s=New-ScheduledTaskSettingsSet -WakeToRun -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
+              f"-ExecutionTimeLimit (New-TimeSpan -Minutes 2); "
+              f"Register-ScheduledTask -TaskName '{self._task_name(aid)}' -Action $a -Trigger $t "
+              f"-Settings $s -Force | Out-Null")
+        run = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
+                             timeout=30)
+        return {"ok": run.returncode == 0, "error": (run.stderr or "").strip()[:200]}
+
+    def _unregister_task(self, alarm_id: str) -> None:
+        ps = (f"Unregister-ScheduledTask -TaskName '{self._task_name(alarm_id)}' "
+              f"-Confirm:$false -ErrorAction SilentlyContinue")
+        try:
+            subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=30)
+        except Exception:  # noqa: BLE001 — задача может уже не существовать
+            pass
+
+    def _enable_wake_timers(self) -> dict[str, Any]:
+        """Разрешить таймеры пробуждения (AC и батарея) — иначе Windows не поднимется."""
+        ps = ("powercfg /setacvalueindex SCHEME_CURRENT SUB_SLEEP RTCWAKE 1; "
+              "powercfg /setdcvalueindex SCHEME_CURRENT SUB_SLEEP RTCWAKE 1; "
+              "powercfg /setactive SCHEME_CURRENT")
+        run = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
+                             timeout=30)
+        return {"ok": run.returncode == 0, "error": (run.stderr or "").strip()[:200]}
+
+    # ------------------------------------------------------------ громкость и звук
+
+    def _cfg(self) -> dict[str, Any]:
+        raw = self.settings.get("alarm") if isinstance(self.settings, dict) else {}
+        cfg = dict(raw) if isinstance(raw, dict) else {}
+        cfg.setdefault("melody", "Alarm01.wav")
+        cfg.setdefault("volume", 70)
+        cfg.setdefault("repeats", 1)
+        cfg.setdefault("lock_toast", True)
+        return cfg
+
+    def _play(self, alarm: dict[str, Any]) -> None:
+        """Звук будильника: старт через 5 с после пробуждения (аудио-драйвер
+        инициализируется пару секунд), громкость через мастер-канал, повторы."""
+        import winsound
+
+        cfg = self._cfg()
+        melody = str(cfg.get("melody") or "Alarm01.wav")
+        path = melody if os.path.isabs(melody) else os.path.join(MEDIA_DIR, melody)
+        if not os.path.isfile(path):
+            path = os.path.join(MEDIA_DIR, "Alarm01.wav")
+        volume = max(0, min(100, int(cfg.get("volume", 70))))
+        repeats = max(0, int(cfg.get("repeats", 1)))
+
+        from .mixer import _sessions_impl, _set_impl
+        prev_volume = _sessions_impl().get("master")
+
+        if self._stop_sound.wait(timeout=5.0):
+            return  # остановили ещё до старта звука
+        _set_impl(0, volume, None)
+        try:
+            if repeats <= 0:  # бесконечно, пока не остановят
+                self._stop_sound.clear()
+                winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_LOOP)
+                self._stop_sound.wait()
+            else:
+                for _ in range(max(1, repeats)):
+                    if self._stop_sound.is_set():
+                        break
+                    winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_SYNC)
+        finally:
+            winsound.PlaySound(None, winsound.SND_PURGE)
+            _set_impl(0, prev_volume, None)
+            bus.emit("alarm.stopped", {"id": alarm.get("id"), "label": alarm.get("label")})
+
+    def _fire(self, alarm: dict[str, Any]) -> None:
+        bus.emit("alarm.fired", {"id": alarm.get("id"), "label": alarm.get("label"),
+                                 "time": alarm.get("time")})
+        if self._cfg().get("lock_toast"):
+            self._toast(alarm)
+        if self._sound_thread and self._sound_thread.is_alive():
+            return  # предыдущая мелодия ещё играет — не наслаиваем
+        self._stop_sound.clear()
+        self._sound_thread = threading.Thread(target=self._play, args=(dict(alarm),),
+                                              name="alarm-sound", daemon=True)
+        self._sound_thread.start()
+
+    def _toast(self, alarm: dict[str, Any]) -> None:
+        """Тост на экране блокировки (best effort: требует разрешения Windows)."""
+        label = str(alarm.get("label") or "Будильник")
+        ps = (
+            "try {"
+            f"  New-Item -Path 'HKCU:\\SOFTWARE\\Classes\\AppUserModelId\\{WAKE_TOAST_APPID}' -Force | Out-Null"
+            "} catch {}"
+            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, "
+            "ContentType=WindowsRuntime] | Out-Null; "
+            "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, "
+            "ContentType=WindowsRuntime] | Out-Null; "
+            "$xml = New-Object Windows.Data.Xml.Dom.XmlDocument; "
+            f"$xml.LoadXml(\"<toast><text id='1'>Эйдос</text><text id='2'>{label}</text></toast>\"); "
+            "$toast = New-Object Windows.UI.Notifications.ToastNotification($xml); "
+            f"[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{WAKE_TOAST_APPID}').Show($toast)"
+        )
+        try:
+            subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=15)
+        except Exception:  # noqa: BLE001 — тост не критичен
+            pass
+
+    # ------------------------------------------------------------ цикл срабатывания
+
+    def start(self) -> None:
+        self.spawn(self._loop(), "alarm-loop")
+
+    async def _loop(self) -> None:
+        while True:
+            try:
+                await asyncio.to_thread(self._check)
+            except Exception:  # noqa: BLE001
+                log.debug("alarm check failed", exc_info=True)
+            await asyncio.sleep(1)
+
+    def _check(self) -> None:
+        now = _now()
+        changed = False
+        for alarm in self.alarms:
+            if not alarm.get("enabled"):
+                continue
+            nxt = alarm.get("next")
+            if not nxt:
+                alarm["next"] = (_next_fire(alarm, now) or _now() + timedelta(days=1)).isoformat()
+                changed = True
+                continue
+            fire = datetime.fromisoformat(nxt)
+            if now < fire:
+                continue
+            if now - fire > timedelta(hours=6):
+                # пропущенный будильник (машина была выключена): еженедельный переносится
+                if alarm.get("kind") == "weekly":
+                    alarm["next"] = (_next_fire(alarm, now) or _now() + timedelta(days=1)).isoformat()
+                    changed = True
+                continue
+            if alarm.get("last_fired") == nxt:
+                continue
+            alarm["last_fired"] = nxt
+            changed = True
+            threading.Thread(target=self._fire, args=(dict(alarm),), name="alarm-fire",
+                             daemon=True).start()
+            if alarm.get("kind") == "once":
+                alarm["enabled"] = False
+                self._unregister_task(alarm["id"])
+            elif alarm.get("kind") == "weekly":
+                alarm["next"] = (_next_fire(alarm, _now()) or _now() + timedelta(days=1)).isoformat()
+        if changed:
+            self._save()
+
+    # ------------------------------------------------------------ методы для острова и агента
+
+    def methods(self) -> dict[str, Any]:
+        async def alarm_set(time: str = "07:00", kind: str = "once", days: list[int] | None = None,
+                            date: str = "", label: str = "") -> dict[str, Any]:
+            if kind not in ("once", "weekly", "date"):
+                return {"error": "неизвестный тип будильника"}
+            parts = str(time).split(":")
+            if len(parts) < 2 or not all(p.strip().isdigit() for p in parts[:2]):
+                return {"error": "время в формате ЧЧ:ММ"}
+            hh, mm = int(parts[0]), int(parts[1])
+            if not (0 <= hh <= 23 and 0 <= mm <= 59):
+                return {"error": "время 0–23 часов, 0–59 минут"}
+            if kind == "weekly" and not (days or []):
+                return {"error": "для недельного будильника нужны дни недели"}
+            if kind == "date" and not date:
+                return {"error": "для будильника на день нужна дата ГГГГ-ММ-ДД"}
+            alarm = {"id": _now().strftime("%Y%m%d%H%M%S%f"), "kind": kind,
+                     "time": f"{hh:02d}:{mm:02d}", "days": days or [], "date": date,
+                     "label": label or "", "enabled": True}
+            alarm["next"] = (_next_fire(alarm, _now()) or _now() + timedelta(days=1)).isoformat()
+            wake = self._enable_wake_timers()
+            task = self._register_task(alarm)
+            if not task.get("ok"):
+                return {"error": "задача планировщика не создана: " + str(task.get("error"))}
+            self.alarms.append(alarm)
+            self._save()
+            return {"ok": True, "id": alarm["id"], "next": alarm["next"], "alarms": self.public(),
+                    "wake_timers": wake}
+
+        async def alarm_cancel(id: str = "") -> dict[str, Any]:
+            before = len(self.alarms)
+            if id:
+                for alarm in self.alarms:
+                    if alarm["id"] == id:
+                        self._unregister_task(id)
+                self.alarms = [a for a in self.alarms if a["id"] != id]
+                if len(self.alarms) == before:
+                    return {"error": "будильник не найден"}
+            else:
+                for alarm in self.alarms:
+                    self._unregister_task(alarm["id"])
+                self.alarms = []
+            self._save()
+            return {"ok": True, "alarms": self.public()}
+
+        async def alarm_list() -> dict[str, Any]:
+            return {"alarms": self.public()}
+
+        async def alarm_stop() -> dict[str, Any]:
+            self._stop_sound.set()
+            return {"ok": True}
+
+        async def alarm_melodies() -> dict[str, Any]:
+            try:
+                files = sorted(f for f in os.listdir(MEDIA_DIR)
+                               if f.lower().endswith(".wav")
+                               and (f[:5].lower() in ("alarm", "chime", "chord", "notif", "ding")
+                                    or f[:4].lower() == "ring"))
+            except OSError:
+                files = []
+            return {"melodies": files, "media_dir": MEDIA_DIR}
+
+        return {"alarm.set": alarm_set, "alarm.cancel": alarm_cancel, "alarm.list": alarm_list,
+                "alarm.stop": alarm_stop, "alarm.melodies": alarm_melodies}
+
+    def close(self) -> None:
+        self._stop_sound.set()
+        try:
+            import winsound
+            winsound.PlaySound(None, winsound.SND_PURGE)
+        except Exception:  # noqa: BLE001
+            pass

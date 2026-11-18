@@ -45,6 +45,12 @@ DEFAULTS: dict[str, Any] = {
     "language": "ru",
     "user_name": "",
     "scenarios": {"fast_path": True},
+    "alarm": {
+        "melody": "Alarm01.wav",  # файл из C:\Windows\Media
+        "volume": 70,  # громкость будильника 0–100
+        "repeats": 1,  # сколько раз проиграть мелодию (0 — пока не остановят)
+        "lock_toast": True,  # уведомление на экране входа при пробуждении
+    },
     "agent": {
         "autonomy": "full",  # full | danger | all
         "max_steps": 40,
