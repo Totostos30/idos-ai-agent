@@ -302,8 +302,8 @@ class Alarm(Feature):
                           "date": date, "label": label or "", "enabled": True})
             alarm["next"] = (_next_fire(alarm, _now()) or _now() + timedelta(days=1)).isoformat()
             alarm.pop("last_fired", None)
-            wake = self._enable_wake_timers()
-            task = self._register_task(alarm)
+            wake = await asyncio.to_thread(self._enable_wake_timers)
+            task = await asyncio.to_thread(self._register_task, alarm)
             if not task.get("ok"):
                 return {"error": "задача планировщика не создана: " + str(task.get("error"))}
             if not existing:
@@ -319,25 +319,19 @@ class Alarm(Feature):
             alarm["enabled"] = not alarm.get("enabled")
             if alarm["enabled"]:
                 alarm["next"] = (_next_fire(alarm, _now()) or _now() + timedelta(days=1)).isoformat()
-                self._register_task(alarm)
+                await asyncio.to_thread(self._register_task, alarm)
             else:
-                self._unregister_task(id)
+                await asyncio.to_thread(self._unregister_task, id)
             self._save()
             return {"ok": True, "enabled": alarm["enabled"], "alarms": self.public()}
 
         async def alarm_cancel(id: str = "") -> dict[str, Any]:
-            before = len(self.alarms)
-            if id:
-                for alarm in self.alarms:
-                    if alarm["id"] == id:
-                        self._unregister_task(id)
-                self.alarms = [a for a in self.alarms if a["id"] != id]
-                if len(self.alarms) == before:
-                    return {"error": "будильник не найден"}
-            else:
-                for alarm in self.alarms:
-                    self._unregister_task(alarm["id"])
-                self.alarms = []
+            ids = [a["id"] for a in self.alarms if not id or a["id"] == id]
+            if id and not ids:
+                return {"error": "будильник не найден"}
+            # PowerShell-задачи планировщика снимаем в потоке: цикл ядра не должен замирать
+            await asyncio.to_thread(lambda: [self._unregister_task(aid) for aid in ids])
+            self.alarms = [a for a in self.alarms if a["id"] not in ids]
             self._save()
             return {"ok": True, "alarms": self.public()}
 
@@ -359,7 +353,7 @@ class Alarm(Feature):
             return {"melodies": files, "media_dir": MEDIA_DIR}
 
         return {"alarm.set": alarm_set, "alarm.cancel": alarm_cancel, "alarm.list": alarm_list,
-                "alarm.stop": alarm_stop, "alarm.melodies": alarm_melodies}
+                "alarm.stop": alarm_stop, "alarm.melodies": alarm_melodies, "alarm.toggle": alarm_toggle}
 
     def close(self) -> None:
         self._stop_sound.set()
