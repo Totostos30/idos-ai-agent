@@ -14,13 +14,13 @@ import asyncio
 import json
 import logging
 import os
-import subprocess
 import threading
 from datetime import datetime, timedelta
 from typing import Any
 
 from .. import config
 from ..bus import bus
+from ..util import powershell
 from . import Feature
 
 log = logging.getLogger("idos.alarm")
@@ -117,15 +117,14 @@ class Alarm(Feature):
               f"-ExecutionTimeLimit (New-TimeSpan -Minutes 2); "
               f"Register-ScheduledTask -TaskName '{self._task_name(aid)}' -Action $a -Trigger $t "
               f"-Settings $s -Force | Out-Null")
-        run = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
-                             timeout=30)
-        return {"ok": run.returncode == 0, "error": (run.stderr or "").strip()[:200]}
+        code, _, err = powershell(ps, 30)
+        return {"ok": code == 0, "error": err.strip()[:200]}
 
     def _unregister_task(self, alarm_id: str) -> None:
         ps = (f"Unregister-ScheduledTask -TaskName '{self._task_name(alarm_id)}' "
               f"-Confirm:$false -ErrorAction SilentlyContinue")
         try:
-            subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=30)
+            powershell(ps, 30)
         except Exception:  # noqa: BLE001 — задача может уже не существовать
             pass
 
@@ -134,9 +133,8 @@ class Alarm(Feature):
         ps = ("powercfg /setacvalueindex SCHEME_CURRENT SUB_SLEEP RTCWAKE 1; "
               "powercfg /setdcvalueindex SCHEME_CURRENT SUB_SLEEP RTCWAKE 1; "
               "powercfg /setactive SCHEME_CURRENT")
-        run = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
-                             timeout=30)
-        return {"ok": run.returncode == 0, "error": (run.stderr or "").strip()[:200]}
+        code, _, err = powershell(ps, 30)
+        return {"ok": code == 0, "error": err.strip()[:200]}
 
     # ------------------------------------------------------------ громкость и звук
 
@@ -212,7 +210,7 @@ class Alarm(Feature):
             f"[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{WAKE_TOAST_APPID}').Show($toast)"
         )
         try:
-            subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=15)
+            powershell(ps, 15)
         except Exception:  # noqa: BLE001 — тост не критичен
             pass
 
