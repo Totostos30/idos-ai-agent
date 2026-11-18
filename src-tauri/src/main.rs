@@ -551,6 +551,13 @@ fn island_visible(app: AppHandle, visible: bool) -> Result<(), String> {
     }
 }
 
+// Отладка фронтенда в терминале ядра: какой вид островка открыт и что происходит.
+// Штамп сборки в строке сразу показывает, какой бандл загрузило окно.
+#[tauri::command]
+fn js_log(window: WebviewWindow, message: String) {
+    println!("[js:{}] {}", window.label(), message);
+}
+
 #[tauri::command]
 fn set_capture_visible(app: AppHandle, visible: bool) -> Result<(), String> {
     set_capture_hidden(&island(&app)?, !visible);
@@ -825,6 +832,7 @@ fn main() {
             island_input,
             island_place,
             island_visible,
+            js_log,
             set_capture_visible,
             monitors,
             show_main,

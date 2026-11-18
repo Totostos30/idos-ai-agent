@@ -85,7 +85,7 @@ const mic = new Mic((st) => { S.mic = st; document.querySelectorAll("button.mic"
 
 // ------------------------------------------------------------------ mode selection
 
-const BUSY = new Set(["thinking", "working", "acting", "speaking", "searching", "waiting", "stopping"]);
+const BUSY = new Set(["thinking", "working", "acting", "speaking", "searching", "waiting", "stopping", "answering"]);
 
 function mode() {
   if (S.bar.open) return "bar";
@@ -1324,6 +1324,19 @@ function peek() {
 }
 
 let lastMode = "";
+
+// ------------------------------------------------------------------ отладка в консоль
+// Пользовательская диагностика: какой вид островка открыт и что происходит.
+// Пишет в DevTools (console) и в терминал ядра через команду js_log (println! в Rust).
+// Штамп сборки в каждой строке сразу показывает, какой бандл загрузило окно.
+const ISLAND_BUILD = "island-2026-11-19-agent-cards";
+let logHidden = null, logWaiting = false;
+function islandLog(message) {
+  const line = `[${ISLAND_BUILD}] ${message}`;
+  try { console.log(line); } catch (_) { /* DevTools закрыт */ }
+  try { invoke("js_log", { message: line }); } catch (_) { /* браузер без Tauri */ }
+}
+
 function render() {
   if (!isl||S.resizing) return;
   const scrollNodes=()=>[isl,...isl.querySelectorAll('.panel-body,.island-cell,.lyrics-full,.agent-reply')];
@@ -1349,7 +1362,10 @@ function render() {
   }
   // pop-анимация смены вида учитывает и переход «Ядро запускается» → готовые иконки
   const vk = S.coreStarting ? "booting:" + m : m;
-  if (vk !== lastMode) { isl.dataset.prev = lastMode; lastMode = vk; isl.classList.remove("pop", "enter"); void isl.offsetWidth; isl.classList.add("pop", "enter"); clearTimeout(render.enterT); render.enterT = setTimeout(() => isl.classList.remove("enter"), 380); }
+  if (vk !== lastMode) {
+    islandLog(`вид: ${lastMode || "старт"} → ${vk}` + (BUSY.has(S.agent.state) ? ` (агент: ${S.agent.state})` : ""));
+    isl.dataset.prev = lastMode; lastMode = vk; isl.classList.remove("pop", "enter"); void isl.offsetWidth; isl.classList.add("pop", "enter"); clearTimeout(render.enterT); render.enterT = setTimeout(() => isl.classList.remove("enter"), 380);
+  }
   isl.dataset.mode = m;
   isl.dataset.edge = S.cfg.island.eq_edge === false ? "off" : "on";
   isl.dataset.playing = S.media.active && S.media.playing ? "1" : "0";
@@ -1364,7 +1380,9 @@ function render() {
   isl.classList.toggle("away", S.away);
   isl.dataset.music = musicKind();
   isl.dataset.lyric = m === "music" && musicKind() === "wide" && S.cfg.island.lyrics !== false && S.lyric ? "1" : "0";
-  root.classList.toggle("hidden", tucked(m));
+  const hidden = tucked(m);
+  if (hidden !== logHidden) { logHidden = hidden; islandLog(hidden ? "островок скрылся (подворот)" : "островок показан"); }
+  root.classList.toggle("hidden", hidden);
   root.dataset.playing = isl.dataset.playing;
   const themeAccent = cssColor(getComputedStyle(document.documentElement).getPropertyValue("--accent"))
     || cssColor(S.media.active ? S.media.accent : "");
@@ -1793,7 +1811,7 @@ export function mountIsland() {
   });
   listen("core-restarted", () => pushCard({ title: t("Ядро перезапущено"), kind: "ok", timeout: 3 }));
 
-  core.on("core.connected", async () => {
+  core.on("core.connected", async () => { islandLog("ядро подключено, порт " + (core.info?.port || "?")); logWaiting = false;
     S.online = true;
     // S.coreStarting держим true до конца загрузки пачки: все промежуточные рендеры
     // показывают «Ядро запускается», готовые иконки появляются одним плавным кадром.
@@ -1826,8 +1844,8 @@ export function mountIsland() {
       render();
     }
   });
-  core.on("core.lost", () => { S.online = false; render(); });
-  core.on("core.waiting", (info) => { S.online = false; if (info && info.error && !S.coreErrShown) { S.coreErrShown = true; pushCard({ title: t("Ядро не запущено"), text: info.error, kind: "error", timeout: 0 }); } render(); });
+  core.on("core.lost", () => { S.online = false; islandLog("связь с ядром потеряна"); render(); });
+  core.on("core.waiting", (info) => { S.online = false; if (!logWaiting) { logWaiting = true; islandLog("жду ядро" + (info && info.error ? ": " + info.error : "")); } if (info && info.error && !S.coreErrShown) { S.coreErrShown = true; pushCard({ title: t("Ядро не запущено"), text: info.error, kind: "error", timeout: 0 }); } render(); });
 
   core.on("settings.changed", async ({ key }) => { if (/^(island|hotkeys|audio)/.test(key || "")) applyConfig(await core.try("settings.get")); });
   core.on("agent.state", (d) => {
@@ -1842,11 +1860,12 @@ export function mountIsland() {
       S.replyTimer = setTimeout(() => { S.agent.showReply = false; render(); }, Math.min(20000, 5000 + S.agent.lastReply.length * 40));
     }
     invoke("set_tray_status", { label: S.agent.state === "idle" ? "" : stateLabel(S.agent.state) });
+    if (was !== S.agent.state) islandLog(`агент: ${was || "старт"} → ${S.agent.state}` + (S.agent.label ? ` («${S.agent.label}»)` : ""));
     render();
   });
   core.on("agent.delta", (d) => { S.agent.text += d.text || ""; if (mode() === "reply") render(); });
   core.on("agent.delta_reset", () => { S.agent.text = ""; });
-  core.on("agent.message", (d) => { if (d.role === "assistant") { S.agent.lastReply = d.text || ""; S.agent.text = ""; render(); } });
+  core.on("agent.message", (d) => { if (d.role === "assistant") { islandLog(`ответ агента получен (${(d.text || "").length} симв.)`); S.agent.lastReply = d.text || ""; S.agent.text = ""; render(); } });
   core.on("agent.step", (d) => {
     const i = S.agent.steps.findIndex((s) => s.id === d.id);
     if (i >= 0) {
@@ -1855,6 +1874,7 @@ export function mountIsland() {
       S.agent.steps[i] = Object.assign(prev, d);
     } else S.agent.steps.push(Object.assign({ t0: Date.now() }, d));
     S.agent.steps = S.agent.steps.slice(-12);
+    islandLog(`шаг: ${d.tool}.${d.action} → ${d.status}${d.ms != null ? " за " + msLabel(d.ms) : ""}${d.status === "error" && d.preview ? " · " + String(d.preview).slice(0, 120) : ""}`);
     render();
   });
   core.on("agent.confirm", (d) => { S.agent.confirm = d; S.expanded = false; render(); });
@@ -1952,6 +1972,7 @@ export function mountIsland() {
   window.addEventListener("idos.lang", render);
   window.addEventListener("resize",render);
   if (!inTauri) document.body.classList.add("demo");
+  islandLog("островок открыт: " + location.href);
   render();
 }
 
