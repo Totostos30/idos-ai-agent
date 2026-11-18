@@ -219,6 +219,22 @@ class Alarm(Feature):
 
     def start(self) -> None:
         self.spawn(self._loop(), "alarm-loop")
+        self._unsubscribe.append(bus.on("island.action", self._on_card_action))
+
+    def _on_card_action(self, event: str, data: Any, _binary: Any = None) -> None:
+        data = data or {}
+        card_id, action = str(data.get("card_id") or ""), str(data.get("action") or "")
+        if not card_id.startswith("alarm-"):
+            return
+        alarm_id = card_id[len("alarm-"):]
+        alarm = next((a for a in self.alarms if a["id"] == alarm_id), None)
+        if action == "stop":
+            self._stop_sound.set()
+        elif action == "snooze" and alarm:
+            # машина уже проснулась — задача планировщика не нужна, ядро само сработает по времени
+            alarm["next"] = (_now() + timedelta(minutes=5)).replace(second=0, microsecond=0).isoformat()
+            alarm["last_fired"] = None
+            self._save()
 
     async def _loop(self) -> None:
         while True:
@@ -266,7 +282,7 @@ class Alarm(Feature):
 
     def methods(self) -> dict[str, Any]:
         async def alarm_set(time: str = "07:00", kind: str = "once", days: list[int] | None = None,
-                            date: str = "", label: str = "") -> dict[str, Any]:
+                            date: str = "", label: str = "", id: str = "") -> dict[str, Any]:
             if kind not in ("once", "weekly", "date"):
                 return {"error": "неизвестный тип будильника"}
             parts = str(time).split(":")
@@ -279,18 +295,34 @@ class Alarm(Feature):
                 return {"error": "для недельного будильника нужны дни недели"}
             if kind == "date" and not date:
                 return {"error": "для будильника на день нужна дата ГГГГ-ММ-ДД"}
-            alarm = {"id": _now().strftime("%Y%m%d%H%M%S%f"), "kind": kind,
-                     "time": f"{hh:02d}:{mm:02d}", "days": days or [], "date": date,
-                     "label": label or "", "enabled": True}
+            existing = next((a for a in self.alarms if a["id"] == id), None) if id else None
+            alarm = existing or {"id": _now().strftime("%Y%m%d%H%M%S%f"), "enabled": True}
+            alarm.update({"kind": kind, "time": f"{hh:02d}:{mm:02d}", "days": days or [],
+                          "date": date, "label": label or "", "enabled": True})
             alarm["next"] = (_next_fire(alarm, _now()) or _now() + timedelta(days=1)).isoformat()
+            alarm.pop("last_fired", None)
             wake = self._enable_wake_timers()
             task = self._register_task(alarm)
             if not task.get("ok"):
                 return {"error": "задача планировщика не создана: " + str(task.get("error"))}
-            self.alarms.append(alarm)
+            if not existing:
+                self.alarms.append(alarm)
             self._save()
             return {"ok": True, "id": alarm["id"], "next": alarm["next"], "alarms": self.public(),
                     "wake_timers": wake}
+
+        async def alarm_toggle(id: str = "") -> dict[str, Any]:
+            alarm = next((a for a in self.alarms if a["id"] == id), None)
+            if not alarm:
+                return {"error": "будильник не найден"}
+            alarm["enabled"] = not alarm.get("enabled")
+            if alarm["enabled"]:
+                alarm["next"] = (_next_fire(alarm, _now()) or _now() + timedelta(days=1)).isoformat()
+                self._register_task(alarm)
+            else:
+                self._unregister_task(id)
+            self._save()
+            return {"ok": True, "enabled": alarm["enabled"], "alarms": self.public()}
 
         async def alarm_cancel(id: str = "") -> dict[str, Any]:
             before = len(self.alarms)
