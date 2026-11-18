@@ -99,6 +99,16 @@ class Alarm(Feature):
     def _task_name(self, alarm_id: str) -> str:
         return f"IDOS-Alarm-{alarm_id}"
 
+    def _stub_path(self) -> Any:
+        return config.DATA / "alarm_noop.vbs"
+
+    def _ensure_stub(self) -> str:
+        """Заглушка-действие задачи: wscript — GUI-процесс, планировщик открывает его без консоли."""
+        path = self._stub_path()
+        if not path.exists():
+            path.write_text("WScript.Quit 0\r\n", encoding="ascii")
+        return str(path)
+
     def _register_task(self, alarm: dict[str, Any]) -> dict[str, Any]:
         """Задача планировщика с WakeToRun: будит компьютер к моменту будильника."""
         aid = alarm["id"]
@@ -111,7 +121,8 @@ class Alarm(Feature):
             trigger = f"New-ScheduledTaskTrigger -Once -At '{alarm.get('date')}T{hh}:{mm}:00'"
         else:
             trigger = f"New-ScheduledTaskTrigger -Once -At '{_now().strftime('%Y-%m-%d')}T{hh}:{mm}:00'"
-        ps = (f"$a=New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c exit'; "
+        stub = self._ensure_stub()
+        ps = (f"$a=New-ScheduledTaskAction -Execute 'wscript.exe' -Argument '//B \"{stub}\"'; "
               f"$t={trigger}; "
               f"$s=New-ScheduledTaskSettingsSet -WakeToRun -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
               f"-ExecutionTimeLimit (New-TimeSpan -Minutes 2); "
@@ -219,6 +230,14 @@ class Alarm(Feature):
     async def start(self) -> None:
         self.spawn(self._loop(), "alarm-loop")
         self._unsubscribe.append(bus.on("island.action", self._on_card_action))
+        # перерегистрация включённых будильников: обновляет действие задачи
+        # (например, миграция cmd.exe → wscript у задач, созданных прежней версией)
+        for a in self.alarms:
+            if a.get("enabled"):
+                try:
+                    await asyncio.to_thread(self._register_task, a)
+                except Exception:  # noqa: BLE001 — один будильник не должен валить старт
+                    log.debug("re-register failed for %s", a.get("id"), exc_info=True)
 
     def _on_card_action(self, data: Any) -> None:
         data = data or {}
