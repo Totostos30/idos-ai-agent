@@ -21,7 +21,7 @@ from ..util import clip
 log = logging.getLogger("tools")
 
 MODULES = ["computer", "windows", "apps", "files", "shell", "browser", "alice", "web", "memory_tool", "system", "island",
-           "model", "skill", "mcp_tool", "document", "voice_tool", "scenario"]
+           "model", "skill", "mcp_tool", "document", "voice_tool", "scenario", "alarm"]
 
 
 class ToolError(Exception):
