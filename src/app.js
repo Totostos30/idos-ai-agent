@@ -1176,6 +1176,15 @@ function enhanceSelects(root = document) {
 
 export function mountApp() {
   document.body.classList.add("view-app");
+  // Отладка окна приложения в терминал ядра: штамп сборки + адрес.
+  // Свои штампы у островка и окна приложения разные — сразу видно свежесть каждого.
+  const APP_BUILD = "app-2026-11-19-agent-cards";
+  const appLog = (m) => {
+    const line = `[${APP_BUILD}] ${m}`;
+    try { console.log(line); } catch (_) { /* DevTools закрыт */ }
+    try { invoke("js_log", { message: line }); } catch (_) { /* браузер без Tauri */ }
+  };
+  appLog("окно приложения открыто: " + location.href);
   nav = el("nav", { class: "nav" }, TABS.map((tab) => el("button", { "data-tab": tab.id, title: t(tab.myth), onclick: () => setTab(tab.id) }, el("span", { class: "ic" }, iconNode(tab.icon, 18)), el("span", {}, t(tab.name)))));
   main = el("main", { class: "main" });
   document.body.append(el("div", { class: "frame" }, buildWordField(), titlebar(), el("div", { class: "body" }, nav, main)));
@@ -1185,8 +1194,8 @@ export function mountApp() {
   document.addEventListener("click", (e) => { if (cselOpen && !e.target.closest(".csel-wrap, .csel-pop")) cselClose(); });
   listen("main-tab", (tab) => setTab(tab || "chat"));
   listen("emergency-stop", stopAgent);
-  core.on("core.connected", () => { A.online = true; updateStatus(); setTab(A.tab); });
-  core.on("core.lost", () => { A.online = false; updateStatus(); });
+  core.on("core.connected", () => { A.online = true; appLog("ядро подключено, порт " + (core.info?.port || "?")); updateStatus(); setTab(A.tab); });
+  core.on("core.lost", () => { A.online = false; appLog("связь с ядром потеряна"); updateStatus(); });
   core.on("core.waiting", (info) => {
     A.online = false; updateStatus();
     if (!main.firstChild) main.replaceChildren(el("div", { class: "page" }, el("div", { class: "empty" }, t("Жду ядро… ") + ((info && info.error) || ""))));

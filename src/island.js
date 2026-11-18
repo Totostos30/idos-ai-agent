@@ -1336,6 +1336,17 @@ function islandLog(message) {
   try { console.log(line); } catch (_) { /* DevTools закрыт */ }
   try { invoke("js_log", { message: line }); } catch (_) { /* браузер без Tauri */ }
 }
+// Новый CSS содержит правило .tool-mono (карточки шагов агента); его отсутствие
+// в styleSheets означает, что окно работает со старыми стилями.
+function cssStamp() {
+  try {
+    const fresh = [...document.styleSheets].some((s) => {
+      let rules; try { rules = s.cssRules; } catch (_) { return false; }
+      return [...rules].some((r) => r.selectorText && r.selectorText.includes("tool-mono"));
+    });
+    return fresh ? "CSS новый" : "CSS СТАРЫЙ";
+  } catch (_) { return "CSS ?"; }
+}
 
 function render() {
   if (!isl||S.resizing) return;
@@ -1400,6 +1411,17 @@ function render() {
     content=[content[0],gridRegion(S.cfg.island,"activity",nodes)];
   }
   isl.replaceChildren(...content);
+  if (m === "agent") {
+    // Самотчёт отрисовки: сколько карточек шагов реально в DOM и какой CSS.
+    // Логируем только при изменении (сигнатура = число карточек + класс первой).
+    const cards = [...isl.querySelectorAll(".step")];
+    const sig = cards.length + ":" + (cards[0]?.className || "");
+    if (render.agentSig !== sig) {
+      render.agentSig = sig;
+      islandLog(`вид agent отрисован: карточек ${cards.length}, ${cssStamp()}, tool-mono: ${isl.querySelectorAll(".tool-mono").length}` +
+        (cards.length ? `, первая: class="${cards[0].className}"` : ""));
+    }
+  } else render.agentSig = null;
   isl.classList.toggle("visual-capsule",m==="idle" && !!S.cfg.island.visual_layout?.capsule);
   isl.classList.toggle("visual-music",m==="music" && !!S.cfg.island.visual_layout?.music);
   void focusedValue;
@@ -1972,7 +1994,7 @@ export function mountIsland() {
   window.addEventListener("idos.lang", render);
   window.addEventListener("resize",render);
   if (!inTauri) document.body.classList.add("demo");
-  islandLog("островок открыт: " + location.href);
+  islandLog("островок открыт: " + location.href + " · " + cssStamp());
   render();
 }
 
