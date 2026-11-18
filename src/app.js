@@ -50,6 +50,8 @@ const SETTING_LABELS = {
   "island.hide_in_fullscreen": "Прятать в полноэкранном", "island.through_mode": "Сквозной режим",
   "island.show_in_capture": "Показываться в скриншотах", "island.monitor": "Монитор", "island.offset_x": "Смещение по X",
   "island.music_pill": "Вид музыкальной капсулы", "island.lyrics": "Строка песни", "island.eq_edge": "Эквалайзер на краю",
+  "alarm.melody": "Мелодия будильника", "alarm.volume": "Громкость будильника",
+  "alarm.repeats": "Повторов мелодии", "alarm.lock_toast": "Уведомление на экране входа",
   "island.no_activate": "Не перехватывать фокус", "island.open_on_hover": "Раскрывать при наведении",
   "island.hover_delay_ms": "Задержка наведения, мс", "island.edge_open": "Открывать у края",
   "island.show_battery": "Батарея в капсуле", "island.show_weather": "Погода в капсуле", "island.sounds": "Звуки островка",
@@ -453,6 +455,7 @@ const SECTION_NAMES = {
   theme: "Тема", island: "Остров", hotkeys: "Горячие клавиши", voice: "Голос", audio: "Звук и микрофон", agent: "Агент",
   models: "Модели", web: "Интернет", capture: "Скриншоты и запись", integrations: "Интеграции", weather: "Погода",
   clipboard: "Буфер обмена", memory: "Память", mcp: "MCP", obs: "OBS", media: "Музыка", security: "Безопасность",
+  alarm: "Будильник",
   browser: "Браузер", alice: "Алиса (Яндекс)",
 };
 let settingsMode = "basic";
@@ -561,6 +564,7 @@ async function renderSettings() {
     main.replaceChildren(el("div", { class: "page settings-page" }, header,
       el("div", { class: "settings-overview" },
         themeBox(cfg), langBox(), weatherCityBox(cfg)),
+      alarmBox(cfg),
       voiceBox(), islandPartsBox(cfg)));
     return;
   }
@@ -808,6 +812,58 @@ const PARTS_KEYS = new Set(["parts", "hidden_tabs", "hidden_tools", "visual_layo
 const islandPartsBox = islandEditor;
 
 const GENDER = { "м": "мужской", "ж": "женский" };
+
+// Будильник: мелодия из стандартных звуков Windows, громкость, повторы и тост
+// на экране входа. Обычные настройки — без поиска по расширенному списку.
+function alarmBox(cfg) {
+  const cfgA = cfg.alarm || {};
+  const box = el("section", { class: "box alarmbox" },
+    el("h3", {}, el("span", { class: "gr", title: "Ὕπνος — бог сна" }, "Ὕπνος ·"), t(" Будильник")),
+    el("div", { class: "mut small" }, t("Загружаю мелодии…")));
+  const body = el("div", { class: "settings-overview" });
+  box.append(body);
+  (async () => {
+    const info = await core.try("alarm.melodies", {}, UI_TIMEOUT);
+    if (!box.isConnected) return;
+    const melodies = (info && info.melodies) || [];
+    if (!melodies.length) {
+      body.replaceChildren(el("div", { class: "mut small" }, t("Стандартные мелодии Windows не найдены")));
+      return;
+    }
+    const save = async (key, value) => {
+      const r = await core.try("settings.set", { key, value });
+      if (r && r.error) toast(r.error, "error"); else toast(t("Сохранено: ") + key, "ok");
+    };
+    const current = cfgA.melody || "Alarm01.wav";
+    const select = el("select", { class: "field", "aria-label": t("Мелодия будильника") },
+      melodies.map((f) => el("option", { value: f, selected: f === current }, f.replace(/\.wav$/i, ""))));
+    select.onchange = () => save("alarm.melody", select.value);
+    const volume = el("input", { class: "field small", type: "number", min: 0, max: 100,
+      value: String(cfgA.volume ?? 70), "aria-label": t("Громкость будильника") });
+    volume.addEventListener("change", () => {
+      const v = Math.max(0, Math.min(100, Number(volume.value) || 0));
+      volume.value = String(v);
+      save("alarm.volume", v);
+    });
+    const repeats = el("input", { class: "field small", type: "number", min: 0, max: 20,
+      value: String(cfgA.repeats ?? 1), "aria-label": t("Повторов мелодии") });
+    repeats.addEventListener("change", () => {
+      const v = Math.max(0, Math.min(20, Number(repeats.value) || 0));
+      repeats.value = String(v);
+      save("alarm.repeats", v);
+    });
+    const toastSwitch = el("label", { class: "switch" },
+      el("input", { type: "checkbox", checked: cfgA.lock_toast !== false,
+        onchange: (e) => save("alarm.lock_toast", e.target.checked) }), el("i"));
+    body.replaceChildren(
+      el("label", { class: "row" }, t("Мелодия"), select),
+      el("label", { class: "row" }, t("Громкость"), volume),
+      el("label", { class: "row" }, t("Повторов мелодии"), repeats,
+        el("span", { class: "mut small" }, t("0 — играть, пока не остановите"))),
+      el("label", { class: "row" }, t("Уведомление на экране входа"), toastSwitch));
+  })();
+  return box;
+}
 
 function voiceBox(advanced = false) {
   const box = el("section", { class: "box voicebox", "data-advanced": String(advanced) }, el("h3", {}, el("span", { class: "gr", title: "Музы — богини голоса и песни" }, "Μοῦσα ·"), t(" Голос Эйдоса")), el("div", { class: "mut small" }, t("Загружаю голоса…")));
