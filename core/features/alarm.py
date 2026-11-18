@@ -213,18 +213,18 @@ class Alarm(Feature):
                 wav = os.path.join(MEDIA_DIR, "Alarm01.wav")
             if repeats <= 0:  # бесконечно, пока не остановят
                 while not self._stop_sound.is_set():
-                    winsound.PlaySound(wav, winsound.SND_FILENAME | winsound.SND_SYNC)
+                    winsound.PlaySound(wav, winsound.SND_FILENAME)
             else:
                 for _ in range(max(1, repeats)):
                     if self._stop_sound.is_set():
                         break
-                    winsound.PlaySound(wav, winsound.SND_FILENAME | winsound.SND_SYNC)
+                    winsound.PlaySound(wav, winsound.SND_FILENAME)
         except Exception:  # noqa: BLE001 — после пробуждения аудио готовится не сразу: один повтор
             log.warning("alarm sound failed", exc_info=True)
             if not self._stop_sound.is_set():
                 try:
                     self._stop_sound.wait(3.0)
-                    winsound.PlaySound(wav, winsound.SND_FILENAME | winsound.SND_SYNC)
+                    winsound.PlaySound(wav, winsound.SND_FILENAME)
                 except Exception:  # noqa: BLE001
                     bus.card("Будильник", "Звук не удалось воспроизвести — проверьте аудиоустройство", kind="error")
         finally:
