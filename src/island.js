@@ -1065,15 +1065,18 @@ function alarmDaysPlaque() {
           if (days.length) core.try("alarm.set", { id: a.id, time: a.time, kind: "weekly", days, label: a.label });
         } }, DAY_NAMES[d]))) : null;
     return el("div", { class: "trow" + (a.enabled ? "" : " dim") },
-      el("div", { class: "big mono" }, a.time),
-      el("div", { class: "sub" }, a.label || t("Будильник")),
-      chips, toggle,
-      el("button", { class: "x", title: t("Удалить"),
-        onclick: (e) => { e.stopPropagation(); core.try("alarm.cancel", { id: a.id }); } }, "✕"));
+      el("div", { class: "tmain" },
+        el("div", { class: "big mono" }, a.time),
+        el("div", { class: "sub" }, a.label || t("Будильник")),
+        chips),
+      el("div", { class: "tside" },
+        toggle,
+        el("button", { class: "x", title: t("Удалить"),
+          onclick: (e) => { e.stopPropagation(); core.try("alarm.cancel", { id: a.id }); } }, "✕")));
   });
-  return el("div", { class: "widget" }, wHead("timer", "Будильники"),
+  return el("div", { class: "widget alarm-days" }, wHead("timer", "Будильники"),
     ...(rows.length ? rows : [el("div", { class: "sub" }, t("Нет будильников"))]),
-    el("button", { class: "btn ghost", onclick: (e) => { e.stopPropagation(); openBar("будильник "); } },
+    el("button", { class: "btn ghost add-alarm", onclick: (e) => { e.stopPropagation(); openBar("будильник "); } },
       t("Добавить")));
 }
 
@@ -1285,7 +1288,7 @@ function renderCards() {
       el("div", { class: "body" }, el("div", { class: "title" }, c.title || ""), c.text ? el("div", { class: "text" }, c.text) : null,
         c.image ? el("img", { class: "thumb", src: c.image }) : null,
         (c.actions || []).length ? el("div", { class: "row actions" }, c.actions.map((a) =>
-          el("button", { class: "btn" + (a.primary ? " primary" : ""), onclick: () => { core.try("island.action", { card_id: c.id, action: a.id, data: a.data }); dropCard(c.id); } }, a.label))) : null),
+          el("button", { class: "btn" + (a.primary ? " primary" : "") + (a.big ? " big" : ""), onclick: () => { core.try("island.action", { card_id: c.id, action: a.id, data: a.data }); dropCard(c.id); } }, a.label))) : null),
       el("button", { class: "icon x", onclick: () => dropCard(c.id) }, "✕"))));
 }
 
@@ -1931,7 +1934,8 @@ export function mountIsland() {
   core.on("alarm.changed", (list) => { S.alarms = list || []; render(); });
   core.on("alarm.fired", (a) => { render(); pushCard({ id: `alarm-${a.id}`, title: t("⏰ Будильник"),
     text: [a.label, a.time].filter(Boolean).join(" · "), kind: "info", icon: "hourglass", timeout: 0,
-    actions: [{ id: "stop", label: t("Стоп") }, { id: "snooze", label: t("Ещё 5 минут") }] }); });
+    actions: [{ id: "stop", label: t("Отключить"), primary: true, big: true },
+              { id: "snooze", label: t("Ещё 5 минут") }] }); });
   core.on("alarm.stopped", (a) => dropCard(`alarm-${a.id}`));
   core.on("recorder.state", (r) => { const was = S.rec.recording; S.rec = r || {}; if (was && !S.rec.recording && S.rec.path) pushCard({ title: t("Запись сохранена"), text: S.rec.path, kind: "ok", icon: "rec" }); render(); });
   core.on("obs.state", (o) => { S.obs = o || {}; render(); });

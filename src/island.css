@@ -92,6 +92,7 @@ button:disabled { opacity: 0.35; cursor: default; }
 .btn.ghost { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
 .btn.ghost.on { background: var(--soft2); }
 .actions { justify-content: flex-end; flex-wrap: wrap; }
+.card .actions .btn.big { flex-basis: 100%; justify-content: center; padding: 10px 14px; font-size: 13.5px; border-radius: 14px; }
 
 /* персонаж: жидкая сфера, меняет цвет и движение по состоянию агента */
 .orb { position: relative; width: 27px; height: 27px; flex: none; border-radius: 50%; filter: saturate(1.2); }
@@ -184,6 +185,15 @@ button:disabled { opacity: 0.35; cursor: default; }
 .widget.health .row { flex-wrap: wrap; gap: 6px; }
 .widget.health .chip-t { padding: 3px 9px; font-size: 11px; }
 .widget .trow { position: relative; padding: 4px 0; }
+.widget.alarm-days .trow { display: flex; gap: 10px; align-items: flex-start; }
+.widget .tmain { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.widget .tside { display: flex; align-items: center; gap: 6px; flex: none; padding-top: 3px; }
+/* кнопки-иконки в строке будильника: нормальные, по высоте строки времени, справа */
+.widget .tside .x { position: static; width: 26px; height: 26px; flex: none; display: grid; place-items: center;
+  border-radius: 9px; background: var(--soft2); color: var(--mut); font-size: 12px; }
+.widget .tside .x:hover { color: var(--fg); background: var(--soft2); }
+.widget .tside .x:not(.toggle):hover { color: var(--err); background: color-mix(in srgb, var(--err) 14%, transparent); }
+.alarm-plaque .add-alarm { margin-top: 10px; align-self: flex-start; }
 .widget.timer.done { background: rgba(53, 208, 127, 0.18); }
 .widget .x { position: absolute; top: 6px; right: 8px; color: var(--mut); }
 .grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
