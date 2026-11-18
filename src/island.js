@@ -182,7 +182,7 @@ function clockNode() {
 // Тиковые обновления панели «Сейчас»: правка существующих узлов вместо пересборки DOM,
 // чтобы живой элемент скролла не сносился под колесом (см. фикс прокрутки).
 function tickNow() {
-  if (!isl || isl.dataset.mode !== "panel") return;
+  if (!isl || (isl.dataset.mode !== "panel" && isl.dataset.mode !== "agent")) return;
   const d = new Date();
   const hh = String(d.getHours()).padStart(2, "0"), mm = String(d.getMinutes()).padStart(2, "0");
   isl.querySelectorAll('[data-tick="clock"]').forEach((n) => {
@@ -213,6 +213,11 @@ function tickNow() {
     const tm = row && S.timers.get(row.dataset.timerId);
     if (!tm) return;
     const txt = tm.state === "done" ? t("Готово") : fmtTime(tm.state === "running" ? timerLeft(tm) : 0);
+    if (n.textContent !== txt) n.textContent = txt;
+  });
+  // живые миллисекунды шага агента
+  isl.querySelectorAll('[data-tick="agentms"]').forEach((n) => {
+    const txt = msLabel(Date.now() - Number(n.dataset.t0 || 0));
     if (n.textContent !== txt) n.textContent = txt;
   });
 }
@@ -467,13 +472,16 @@ const VIEWS = {
         el("button", { class: "icon", onclick: (e) => { e.stopPropagation(); core.try("media.control", { action: "play_pause" }); } }, iconNode(m.playing ? "pause" : "play", 14)),
         el("button", { class: "icon", disabled: !m.can_next, onclick: (e) => { e.stopPropagation(); core.try("media.control", { action: "next" }); } }, iconNode("next", 14))))];
   },
-  agent: () => [
-    el("div", { class: "row pill" }, orb("big"),
-      el("span", { class: "label" }, S.agent.label || stateLabel(S.agent.state)),
-      el("span", { class: "grow" }),
-      on("agent_stop") ? el("button", { class: "icon stop", title: t("Остановить"), onclick: (e) => { e.stopPropagation(); stopAll(); } }, iconNode("stop", 14)) : null),
-    on("agent_steps") ? stepsMini() : null,
-  ],
+  agent: () => {
+    const run = S.agent.steps.find((s) => s.status === "running");
+    return [
+      el("div", { class: "row pill" }, orb("big"),
+        el("span", { class: "label" }, (run && run.label) || S.agent.label || stateLabel(S.agent.state)),
+        el("span", { class: "grow" }),
+        on("agent_stop") ? el("button", { class: "icon stop", title: t("Остановить"), onclick: (e) => { e.stopPropagation(); stopAll(); } }, iconNode("stop", 14)) : null),
+      on("agent_steps") ? stepsMini() : null,
+    ];
+  },
   reply: () => [
     el("div", { class: "row" }, orb("big"), el("span", { class: "label" }, S.agent.state === "speaking" ? t("Говорю…") : t("Ответ")),
       el("span", { class: "grow" }),
@@ -568,12 +576,32 @@ function meter(level) {
   return box;
 }
 
+// Шаги агента — в языке виджетов островка: чип статуса, инструмент моно, подпись,
+// живые миллисекунды (тик agentms), ошибка видна сразу без раскрытия.
+function msLabel(ms) {
+  return ms < 1000 ? Math.round(ms) + " " + t("мс") : (ms / 1000).toFixed(1) + " " + t("с");
+}
+
+function agentStepRow(s, withDetails) {
+  const err = s.status === "error" || s.status === "denied";
+  const ms = s.status === "running"
+    ? el("span", { class: "ms mono live", "data-tick": "agentms", "data-t0": String(s.t0 || Date.now()) }, msLabel(Date.now() - (s.t0 || Date.now())))
+    : s.ms != null ? el("span", { class: "ms mono" }, msLabel(s.ms)) : null;
+  const row = el("div", { class: "step " + (s.status || "") },
+    el("span", { class: "st" }, iconNode(s.status === "running" ? "spinner" : s.status === "ok" ? "check"
+      : s.status === "error" ? "alert" : s.status === "denied" ? "close" : "minus", 12)),
+    el("span", { class: "tool-mono" }, s.tool + (s.action ? "." + s.action : "")),
+    el("span", { class: "t" }, s.label || ""),
+    ms);
+  if (err && s.preview) row.append(el("div", { class: "err" }, s.preview));
+  else if (withDetails && s.preview) row.append(el("details", {}, el("summary", {}, t("результат")), el("pre", {}, s.preview)));
+  return row;
+}
+
 function stepsMini() {
-  const steps = S.agent.steps.slice(-3);
+  const steps = S.agent.steps.slice(-4);
   if (!steps.length) return null;
-  return el("div", { class: "steps" }, steps.map((s) =>
-    el("div", { class: "step " + (s.status || "") }, el("span", { class: "st" }, s.status === "running" ? "◌" : s.status === "ok" ? "✓" : s.status === "error" ? "!" : s.status === "denied" ? "✕" : "·"),
-      el("span", { class: "t" }, s.label || s.tool), s.ms ? el("span", { class: "ms" }, (s.ms / 1000).toFixed(1) + "с") : null)));
+  return el("div", { class: "steps" }, steps.map((s) => agentStepRow(s, false)));
 }
 
 function visibleTabs() {
@@ -1233,7 +1261,7 @@ function panelAgent() {
   return [el('section',{class:'agent-panel'},
     el('div',{class:'agent-status'},el('div',{},el('b',{},stateLabel(S.agent.state)),on('pa_model')?el('div',{class:'sub'},S.router||t('Модель пока не выбрана')):null),
       busy?el('button',{class:'btn danger',onclick:stopAll},iconNode('stop',14),t('Стоп')):iconNode('chat',24)),
-    on('pa_steps')&&S.agent.steps.length?el('div',{class:'agent-steps'},stepsMini()):null,
+    on('pa_steps')&&S.agent.steps.length?el('div',{class:'agent-steps'},S.agent.steps.slice(-6).map((s)=>agentStepRow(s,true))):null,
     on('pa_reply')?el('div',{class:'agent-reply'},S.agent.lastReply||t('Задайте вопрос или поручите задачу')):null,
     on('pa_input')?el('div',{class:'agent-compose'},input,el('div',{class:'row'},el('span',{class:'sub grow'},'Enter · '+t('Отправить')+' / Shift+Enter · '+t('Новая строка')),micButton(()=>mic.start('ask',micOpts())),el('button',{class:'btn primary',disabled:busy||S.agentSending,onclick:send},t('Отправить')))):null)];
 }
@@ -1802,7 +1830,11 @@ export function mountIsland() {
   core.on("agent.message", (d) => { if (d.role === "assistant") { S.agent.lastReply = d.text || ""; S.agent.text = ""; render(); } });
   core.on("agent.step", (d) => {
     const i = S.agent.steps.findIndex((s) => s.id === d.id);
-    if (i >= 0) S.agent.steps[i] = Object.assign(S.agent.steps[i], d); else S.agent.steps.push(d);
+    if (i >= 0) {
+      const prev = S.agent.steps[i];
+      if (d.status !== "running" && d.ms == null && prev.t0) d.ms = Date.now() - prev.t0;
+      S.agent.steps[i] = Object.assign(prev, d);
+    } else S.agent.steps.push(Object.assign({ t0: Date.now() }, d));
     S.agent.steps = S.agent.steps.slice(-12);
     render();
   });
@@ -1878,12 +1910,12 @@ export function mountIsland() {
   setInterval(() => {
     const m = mode();
     const ticking = (S.focus && S.focus.endsAt) || (S.sleep && S.sleep.endsAt);
-    if (m === "idle" || m === "timer" || m === "rec" || (m === "panel" && S.tab === "now") || ticking) {
+    if (m === "idle" || m === "timer" || m === "rec" || m === "agent" || (m === "panel" && S.tab === "now") || ticking) {
       focusTick();
       sleepTick();
-      // Панель «Сейчас» обновляется тиками (tickNow): DOM не пересобирается,
+      // Панель «Сейчас» и шаги агента обновляются тиками (tickNow): DOM не пересобирается,
       // и живой элемент скролла не сносится под колесом.
-      if (m === "panel" && S.tab === "now") tickNow();
+      if ((m === "panel" && S.tab === "now") || m === "agent") tickNow();
       else render();
       // Раскладка/приватность: страховочный опрос раз в секунду на случай пропущенных
       // событий (обрыв WS, рестарт ядра) — иначе чип раскладки застывает на старом значении.
