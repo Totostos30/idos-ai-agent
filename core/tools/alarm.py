@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from . import A, B, I, S, Tool
+from . import A, B, I, S, Tool, ToolError
 
 _APP: Any = None
 
