@@ -367,3 +367,7 @@ class Alarm(Feature):
             winsound.PlaySound(None, winsound.SND_PURGE)
         except Exception:  # noqa: BLE001
             pass
+
+
+def create(app) -> Alarm:
+    return Alarm(app)
