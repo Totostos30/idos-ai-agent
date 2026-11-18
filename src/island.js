@@ -1819,6 +1819,16 @@ export function mountIsland() {
       // и живой элемент скролла не сносится под колесом.
       if (m === "panel" && S.tab === "now") tickNow();
       else render();
+      // Раскладка/приватность: страховочный опрос раз в секунду на случай пропущенных
+      // событий (обрыв WS, рестарт ядра) — иначе чип раскладки застывает на старом значении.
+      if (on("layout") || on("caps")) core.try("status.indicators", {}, 4000).then((r) => {
+        if (!r || r.error) return;
+        const kbd = r.keyboard || {};
+        const changed = JSON.stringify(kbd) !== JSON.stringify(S.kbd);
+        S.kbd = kbd;
+        if (r.privacy) S.privacy = r.privacy;
+        if (changed) render();
+      }).catch(() => {});
     }
     healthTick();
   }, 1000);
