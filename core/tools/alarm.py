@@ -38,6 +38,14 @@ def _alarm_feature() -> Any:
     return feature
 
 
+def _method(feature: Any, name: str) -> Any:
+    """Методы фичи — замыкания внутри methods(), у класса их как атрибутов нет."""
+    fn = feature.methods().get(name)
+    if fn is None:
+        raise ToolError(f"у фичи будильника нет метода {name}")
+    return fn
+
+
 def _parse_days(raw: str) -> list[int]:
     out: list[int] = []
     for chunk in str(raw or "").replace(" ", "").lower().split(","):
@@ -61,17 +69,17 @@ async def handler(action: str, args: dict, ctx: Any) -> Any:
         kind = str(args.get("kind") or "once")
         days_raw = str(args.get("days") or "")
         days = _parse_days(days_raw)
-        return await feature.alarm_set(time=str(args.get("time") or "07:00"), kind=kind,
-                                       days=days or None, date=str(args.get("date") or ""),
-                                       label=str(args.get("label") or ""))
+        return await _method(feature, "alarm.set")(time=str(args.get("time") or "07:00"), kind=kind,
+                                                   days=days or None, date=str(args.get("date") or ""),
+                                                   label=str(args.get("label") or ""))
     if action == "cancel":
-        return await feature.alarm_cancel(id=str(args.get("id") or ""))
+        return await _method(feature, "alarm.cancel")(id=str(args.get("id") or ""))
     if action == "list":
-        return await feature.alarm_list()
+        return await _method(feature, "alarm.list")()
     if action == "stop":
-        return await feature.alarm_stop()
+        return await _method(feature, "alarm.stop")()
     if action == "melodies":
-        return await feature.alarm_melodies()
+        return await _method(feature, "alarm.melodies")()
     if action == "sleep":
         from .system import power as run_power
         return {"ok": True, "text": await run_power("sleep", 0)}
