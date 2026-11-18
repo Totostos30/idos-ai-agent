@@ -10,6 +10,7 @@ date — конкретная дата и время. Экран входа не
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -217,11 +218,11 @@ class Alarm(Feature):
 
     # ------------------------------------------------------------ цикл срабатывания
 
-    def start(self) -> None:
+    async def start(self) -> None:
         self.spawn(self._loop(), "alarm-loop")
         self._unsubscribe.append(bus.on("island.action", self._on_card_action))
 
-    def _on_card_action(self, event: str, data: Any, _binary: Any = None) -> None:
+    def _on_card_action(self, data: Any) -> None:
         data = data or {}
         card_id, action = str(data.get("card_id") or ""), str(data.get("action") or "")
         if not card_id.startswith("alarm-"):
