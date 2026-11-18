@@ -10,7 +10,7 @@ export const REGIONS = [
 ];
 export const GLYPHS = {
   orb:'pip', clock:'clock', battery:'battery', battery_percent:'battery', weather:'sun', privacy:'mic', caps:'keyboard', layout:'keyboard', vpn:'shield', core_status:'pip', volume_osd:'volume', load:'gauge', focus:'ring', event:'calendar', downloads:'download', ticker:'dollar', sleep:'hourglass', coreinfo:'chipic',
-  music_cover:'music', music_title:'music', music_progress:'play', music_controls:'play', lyrics:'note', agent_steps:'tools', agent_stop:'stop', reply_text:'chat', mic_meter:'mic',
+  music_cover:'music', music_title:'music', music_progress:'play', music_controls:'play', lyrics:'note', p_alarm:'timer', p_alarm_days:'timer', agent_steps:'tools', agent_stop:'stop', reply_text:'chat', mic_meter:'mic',
   p_player:'music', p_lyrics:'note', p_progress:'play', w_weather:'sun', w_clock:'clock', w_battery:'battery', w_timers:'timer', w_days:'sun', w_agenda:'calendar', w_sysmon:'gauge', w_downloads:'download', w_mixer:'mixer', w_note:'note', w_health:'eye', obs:'rec', pa_model:'chipic', pa_steps:'tools', pa_reply:'chat', pa_input:'mic', h_orb:'pip', h_edit:'edit', h_pin:'pin', h_open:'open',
   shot_area:'crop', shot_screen:'monitor', ocr:'ocr', qr:'qr', color:'pip', record:'rec', record_area:'shot', dictation:'keyboard', note:'note', timer:'timer',
 };
@@ -30,6 +30,8 @@ export function defaultSize(region, key) {
   if (region === 'music' || region === 'activity') return {w:['music_cover','agent_stop','mic_meter'].includes(key)?2:6,h:1};
   if (region === 'tools') return key === 'obs' ? {w:6,h:3} : ['note','timer'].includes(key) ? {w:6,h:2} : {w:3,h:3};
   if(region==='now'&&['w_weather','w_clock','w_battery'].includes(key))return {w:4,h:2};
+  if(region==='now'&&key==='p_alarm')return {w:6,h:2};
+  if(region==='now'&&key==='p_alarm_days')return {w:12,h:3};
   if(region==='now'&&key==='w_health')return {w:6,h:3};
   return {w:['p_player','w_days','w_agenda','w_mixer','w_sysmon','w_downloads','pa_input','pa_reply'].includes(key)?12:6,h:key==='p_player'?3:2};
 }
@@ -38,6 +40,8 @@ export function minimumSize(region,key) {
   if(region==='header')return {w:key.startsWith('tab_')?2:1,h:1};
   if(region==='now'&&['w_weather','w_clock','w_battery'].includes(key))return {w:4,h:2};
   if(region==='now'&&key==='w_health')return {w:6,h:3};
+  if(region==='now'&&key==='p_alarm')return {w:4,h:2};
+  if(region==='now'&&key==='p_alarm_days')return {w:8,h:2};
   if(region==='now')return {w:['p_player','w_days','w_agenda','w_mixer','w_downloads'].includes(key)?12:6,h:key==='p_player'?2:2};
   return {w:1,h:1};
 }
