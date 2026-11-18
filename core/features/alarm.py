@@ -152,11 +152,42 @@ class Alarm(Feature):
     def _cfg(self) -> dict[str, Any]:
         raw = self.settings.get("alarm") if isinstance(self.settings, dict) else {}
         cfg = dict(raw) if isinstance(raw, dict) else {}
-        cfg.setdefault("melody", "Alarm01.wav")
+        cfg.setdefault("melody", "Kalimbells.mp3")
         cfg.setdefault("volume", 70)
         cfg.setdefault("repeats", 1)
         cfg.setdefault("lock_toast", True)
         return cfg
+
+    def _melody_path(self, name: str) -> str:
+        """Мелодия: абсолютный путь, C:\\Windows\\Media или data/sounds (пользовательские)."""
+        if os.path.isabs(name):
+            return name
+        for cand in (os.path.join(MEDIA_DIR, name), str(config.DATA / "sounds" / name)):
+            if os.path.isfile(cand):
+                return cand
+        return os.path.join(MEDIA_DIR, "Alarm01.wav")
+
+    def _convert_to_wav(self, src: str) -> str | None:
+        """winsound играет только WAV: MP3 и прочее декодируем в data/sounds/cache (miniaudio)."""
+        if os.path.splitext(src)[1].lower() == ".wav":
+            return src
+        cache = config.DATA / "sounds" / "cache"
+        dst = cache / (os.path.splitext(os.path.basename(src))[0] + ".wav")
+        try:
+            if not dst.exists():
+                import miniaudio
+                import wave
+                cache.mkdir(parents=True, exist_ok=True)
+                decoded = miniaudio.decode_file(src)
+                with wave.open(str(dst), "wb") as w:
+                    w.setnchannels(decoded.nchannels)
+                    w.setsampwidth(2)
+                    w.setframerate(decoded.sample_rate)
+                    w.writeframes(bytes(decoded.samples))
+            return str(dst)
+        except Exception:  # noqa: BLE001 — нет пакета или декодер не справился
+            log.debug("melody conversion failed for %s", src, exc_info=True)
+            return None
 
     def _play(self, alarm: dict[str, Any]) -> None:
         """Звук будильника: старт через 5 с после пробуждения (аудио-драйвер
@@ -164,10 +195,7 @@ class Alarm(Feature):
         import winsound
 
         cfg = self._cfg()
-        melody = str(cfg.get("melody") or "Alarm01.wav")
-        path = melody if os.path.isabs(melody) else os.path.join(MEDIA_DIR, melody)
-        if not os.path.isfile(path):
-            path = os.path.join(MEDIA_DIR, "Alarm01.wav")
+        wav = self._convert_to_wav(self._melody_path(str(cfg.get("melody") or "Kalimbells.mp3")))
         volume = max(0, min(100, int(cfg.get("volume", 70))))
         repeats = max(0, int(cfg.get("repeats", 1)))
 
@@ -175,18 +203,30 @@ class Alarm(Feature):
         prev_volume = _sessions_impl().get("master")
 
         if self._stop_sound.wait(timeout=5.0):
-            return  # остановили ещё до старта звука
+            # остановили ещё до старта звука: карточка не должна зависнуть навсегда
+            bus.emit("alarm.stopped", {"id": alarm.get("id"), "label": alarm.get("label")})
+            return
         _set_impl(0, volume, None)
         try:
+            if not wav:
+                bus.card("Будильник", "Не удалось подготовить мелодию — играет системный звук", kind="warn")
+                wav = os.path.join(MEDIA_DIR, "Alarm01.wav")
             if repeats <= 0:  # бесконечно, пока не остановят
-                self._stop_sound.clear()
-                winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_LOOP)
-                self._stop_sound.wait()
+                while not self._stop_sound.is_set():
+                    winsound.PlaySound(wav, winsound.SND_FILENAME | winsound.SND_SYNC)
             else:
                 for _ in range(max(1, repeats)):
                     if self._stop_sound.is_set():
                         break
-                    winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_SYNC)
+                    winsound.PlaySound(wav, winsound.SND_FILENAME | winsound.SND_SYNC)
+        except Exception:  # noqa: BLE001 — после пробуждения аудио готовится не сразу: один повтор
+            log.warning("alarm sound failed", exc_info=True)
+            if not self._stop_sound.is_set():
+                try:
+                    self._stop_sound.wait(3.0)
+                    winsound.PlaySound(wav, winsound.SND_FILENAME | winsound.SND_SYNC)
+                except Exception:  # noqa: BLE001
+                    bus.card("Будильник", "Звук не удалось воспроизвести — проверьте аудиоустройство", kind="error")
         finally:
             winsound.PlaySound(None, winsound.SND_PURGE)
             _set_impl(0, prev_volume, None)
@@ -249,6 +289,7 @@ class Alarm(Feature):
         if action == "stop":
             self._stop_sound.set()
         elif action == "snooze" and alarm:
+            self._stop_sound.set()  # «Ещё 5 минут» сразу гасит звонок
             # машина уже проснулась — задача планировщика не нужна, ядро само сработает по времени
             alarm["next"] = (_now() + timedelta(minutes=5)).replace(second=0, microsecond=0).isoformat()
             alarm["last_fired"] = None
@@ -346,10 +387,11 @@ class Alarm(Feature):
             ids = [a["id"] for a in self.alarms if not id or a["id"] == id]
             if id and not ids:
                 return {"error": "будильник не найден"}
-            # PowerShell-задачи планировщика снимаем в потоке: цикл ядра не должен замирать
-            await asyncio.to_thread(lambda: [self._unregister_task(aid) for aid in ids])
             self.alarms = [a for a in self.alarms if a["id"] not in ids]
             self._save()
+            # снятие задачи планировщика — в фоне: удаление из списка не ждёт PowerShell
+            asyncio.get_running_loop().run_in_executor(
+                None, lambda: [self._unregister_task(aid) for aid in ids])
             return {"ok": True, "cancelled": len(ids)}
 
         async def alarm_list() -> dict[str, Any]:
@@ -367,7 +409,16 @@ class Alarm(Feature):
                                     or f[:4].lower() == "ring"))
             except OSError:
                 files = []
-            return {"melodies": files, "media_dir": MEDIA_DIR}
+            sounds = []
+            try:
+                sdir = config.DATA / "sounds"
+                if sdir.is_dir():
+                    sounds = sorted(f for f in os.listdir(sdir)
+                                    if f.lower().endswith((".mp3", ".wav", ".wma", ".m4a"))
+                                    and not (sdir / "cache").match(f))
+            except OSError:
+                pass
+            return {"melodies": sounds + files, "media_dir": MEDIA_DIR, "sounds_dir": str(config.DATA / "sounds")}
 
         return {"alarm.set": alarm_set, "alarm.cancel": alarm_cancel, "alarm.list": alarm_list,
                 "alarm.stop": alarm_stop, "alarm.melodies": alarm_melodies, "alarm.toggle": alarm_toggle}
