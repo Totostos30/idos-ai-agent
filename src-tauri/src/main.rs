@@ -451,16 +451,9 @@ mod wheel_forward {
                 Some(app) => with_state(app, |s| (s.island_hwnd, s.inside, s.island_hidden)),
                 None => (0, false, true),
             };
-            let reason = if hwnd_i == 0 {
-                "нет-окна"
-            } else if hidden {
-                "скрыт"
-            } else if !inside {
-                "вне-региона"
-            } else {
+            if hwnd_i != 0 && !hidden && inside {
                 let top = hwnd_i as HWND;
-                match webview_child(top) {
-                    Some(child) => {
+                if let Some(child) = webview_child(top) {
                         // Синтетический mousemove нужен ТОЛЬКО чтобы разбудить ввод
                         // Chromium (первое колесо после паузы) или при сменившейся
                         // позиции курсора. На каждый тик слать его нельзя: поток
@@ -487,33 +480,13 @@ mod wheel_forward {
                         let lp = (((data.pt.y as i16 as i32) << 16)
                             | (data.pt.x as i16 as i32 & 0xFFFF)) as isize;
                         PostMessageW(child, WM_MOUSEWHEEL, wp, lp);
-                        "переслано"
                     }
-                    None => "нет-потомка",
                 }
-            };
-            telemetry(reason, data.pt.x, data.pt.y);
-        }
+            }
         CallNextHookEx(std::ptr::null_mut(), n_code, w_param, l_param)
     }
 
-    // Телеметрия в stderr (видно в консоли tauri dev): раз в 500 мс последняя причина,
-    // чтобы увидеть момент «зависания» прокрутки без спама на каждое колесо.
-    fn telemetry(reason: &str, x: i32, y: i32) {
-        use std::sync::atomic::{AtomicI64, Ordering};
-        static LAST_MS: AtomicI64 = AtomicI64::new(0);
-        static COUNT: AtomicI64 = AtomicI64::new(0);
-        let n = COUNT.fetch_add(1, Ordering::Relaxed) + 1;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as i64)
-            .unwrap_or(0);
-        let last = LAST_MS.load(Ordering::Relaxed);
-        if now - last >= 500 {
-            LAST_MS.store(now, Ordering::Relaxed);
-            eprintln!("wheel-hook[{n}]: {reason} pos=({x},{y})");
-        }
-    }
+
 }
 
 #[cfg(not(windows))]
