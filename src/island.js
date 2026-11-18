@@ -476,9 +476,11 @@ const VIEWS = {
   },
   agent: () => {
     const run = S.agent.steps.find((s) => s.status === "running");
+    const done = S.agent.steps.filter((s) => s.status !== "running").length;
     return [
-      el("div", { class: "row pill" }, orb("big"),
+      el("div", { class: "row agent-head" }, orb("big"),
         el("span", { class: "label" }, (run && run.label) || S.agent.label || stateLabel(S.agent.state)),
+        S.agent.steps.length ? el("span", { class: "sub" }, `${done}/${S.agent.steps.length}`) : null,
         el("span", { class: "grow" }),
         on("agent_stop") ? el("button", { class: "icon stop", title: t("Остановить"), onclick: (e) => { e.stopPropagation(); stopAll(); } }, iconNode("stop", 14)) : null),
       on("agent_steps") ? stepsMini() : null,
