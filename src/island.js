@@ -426,7 +426,7 @@ const VIEWS = {
     if (S.coreStarting) return [el("div", { class: "row pill booting" },
       el("span", { class: "label" }, t("Ядро запускается")))];
     const liquid = (S.cfg.island.character || "liquid") === "liquid";
-    if (!S.cfg.island.visual_layout?.capsule && on("volume_osd") && S.vol && Date.now() - S.vol.at < 1200) return [el("div", { class: "row pill" }, el("span", { class: "ic" }, S.vol.v ? "🔊" : "🔇"),
+    if (!S.cfg.island.visual_layout?.capsule && on("volume_osd") && S.vol && Date.now() - S.vol.at < 1200) return [el("div", { class: "row pill" }, el("span", { class: "ic" }, iconNode(S.vol.v ? "volume" : "volume-x", 14)),
       el("span", { class: "vol" }, el("i", { style: { width: S.vol.v + "%" } })), el("span", { class: "mono sub" }, String(S.vol.v)))];
     if (S.cfg.island.visual_layout?.capsule) return [visualCapsule()];
     const lay = capsLayout();
@@ -1043,7 +1043,7 @@ function alarmNearest() {
 function alarmPlaque() {
   const a = alarmNearest();
   if (!a) return el("div", { class: "widget" }, el("div", { class: "sub" },
-    t("Будильников нет — скажите: «будильник на 7 утра»")));
+    t("Будильников нет. Например: будильник на 7 утра")));
   return el("div", { class: "widget alarm-plaque" },
     el("div", { class: "big mono" }, a.time),
     el("div", { class: "sub", "data-tick": "alarmcd", "data-next": a.next }, "через …"),
@@ -1932,7 +1932,7 @@ export function mountIsland() {
   });
   core.on('media.lyrics',d=>{if(d?.track_id&&d.track_id!==S.media.track_id)return;if(d?.lines||d?.plain){S.lyricsData=d;syncLyric();}else S.lyric=d?.line||d?.text||'';if(mode()==='panel'||mode()==='music')render();});
   core.on("alarm.changed", (list) => { S.alarms = list || []; render(); });
-  core.on("alarm.fired", (a) => { render(); pushCard({ id: `alarm-${a.id}`, title: t("⏰ Будильник"),
+  core.on("alarm.fired", (a) => { render(); pushCard({ id: `alarm-${a.id}`, title: t("Будильник"),
     text: [a.label, a.time].filter(Boolean).join(" · "), kind: "info", icon: "hourglass", timeout: 0,
     actions: [{ id: "stop", label: t("Отключить"), primary: true, big: true }] }); });
   core.on("alarm.stopped", (a) => dropCard(`alarm-${a.id}`));
