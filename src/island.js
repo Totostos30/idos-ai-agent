@@ -1377,6 +1377,12 @@ function render() {
   const ae=document.activeElement;
   const focusedBefore=ae&&ae.matches?.("input,textarea")&&isl.contains(ae)?ae:null;
   const m = mode();
+  // Раскрытие панели/бара: первый рендер задаёт раскладку, повторные в течение 520 мс
+  // (индикаторы, погода и прочие асинхронные данные) откладываются - иконки не
+  // "дозревают" посреди анимации ширины, островок не дёргается.
+  if (S.quietUntil && Date.now() < S.quietUntil && (m === "panel" || m === "bar") && S.quietDone) {
+    S.expandQueued = true; return;
+  }
   // Большой островок (панель/командная строка) запрашивает полный ввод: Rust-хит-луп
   // отдаёт ему мышь и клавиатуру, когда курсор входит в островок, и возвращает
   // управление пользователю, когда курсор выходит.
@@ -1390,6 +1396,11 @@ function render() {
   if (vk !== lastMode) {
     islandLog(`вид: ${lastMode || "старт"} → ${vk}` + (BUSY.has(S.agent.state) ? ` (агент: ${S.agent.state})` : ""));
     if (lastMode === "panel" && m !== "panel" && fluid) fluid.resetEdge();
+    if (m === "panel" || m === "bar") {
+      S.quietUntil = Date.now() + 520; S.quietDone = false;
+      clearTimeout(render.quietFlush);
+      render.quietFlush = setTimeout(() => { if (S.expandQueued) { S.expandQueued = false; render(); } }, 540);
+    } else S.quietUntil = 0;
     isl.dataset.prev = lastMode; lastMode = vk;
     // pop/enter - только на капсулах: при раскрытии в панель наложение анимаций
     // масштаба и ширины давало подёргивание островка и иконок.
@@ -1497,6 +1508,7 @@ function render() {
   } else if (m!=="panel"&&isl.style.width) isl.style.width = "";
   renderCards();
   scheduleHit();
+  if (S.quietUntil && Date.now() < S.quietUntil) S.quietDone = true;
 }
 
 // ------------------------------------------------------------------ hit region (клики сквозь пустое место)

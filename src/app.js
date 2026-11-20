@@ -1233,7 +1233,11 @@ export function mountApp() {
   document.body.append(el("div", { class: "frame" }, buildWordField(), titlebar(), el("div", { class: "body" }, nav, main)));
   // списки в стиле интерфейса: следим за перерисовками страниц и улучшаем новые select-ы
   enhanceSelects();
-  new MutationObserver(() => enhanceSelects()).observe(document.body, { childList: true, subtree: true });
+  new MutationObserver(() => {
+    enhanceSelects();
+    // попап, чья обёртка ушла вместе с пересобранной страницей, висеть не должен
+    if (cselOpen && !cselOpen.wrap.isConnected) cselClose();
+  }).observe(document.body, { childList: true, subtree: true });
   document.addEventListener("click", (e) => { if (cselOpen && !e.target.closest(".csel-wrap, .csel-pop")) cselClose(); });
   listen("main-tab", (tab) => setTab(tab || "chat"));
   listen("emergency-stop", stopAgent);
