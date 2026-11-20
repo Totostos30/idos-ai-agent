@@ -838,20 +838,25 @@ function alarmBox(cfg) {
     const select = el("select", { class: "field", "aria-label": t("Мелодия будильника") },
       melodies.map((f) => el("option", { value: f, selected: f === current }, f.replace(/\.wav$/i, ""))));
     select.onchange = () => save("alarm.melody", select.value);
+    // числовые поля сохраняются по мере ввода (с дебаунсом) и по change — иначе
+    // значение терялось, если не увести фокус с поля перед срабатыванием будильника
+    const numberSave = (input, key, max) => {
+      const commit = () => {
+        const v = Math.max(0, Math.min(max, Number(input.value) || 0));
+        input.value = String(v);
+        save(key, v);
+      };
+      let timer = null;
+      input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(commit, 500); });
+      input.addEventListener("blur", () => { clearTimeout(timer); commit(); });
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter") { clearTimeout(timer); commit(); } });
+    };
     const volume = el("input", { class: "field small", type: "number", min: 0, max: 100,
       value: String(cfgA.volume ?? 70), "aria-label": t("Громкость будильника") });
-    volume.addEventListener("change", () => {
-      const v = Math.max(0, Math.min(100, Number(volume.value) || 0));
-      volume.value = String(v);
-      save("alarm.volume", v);
-    });
+    numberSave(volume, "alarm.volume", 100);
     const repeats = el("input", { class: "field small", type: "number", min: 0, max: 20,
       value: String(cfgA.repeats ?? 1), "aria-label": t("Повторов мелодии") });
-    repeats.addEventListener("change", () => {
-      const v = Math.max(0, Math.min(20, Number(repeats.value) || 0));
-      repeats.value = String(v);
-      save("alarm.repeats", v);
-    });
+    numberSave(repeats, "alarm.repeats", 20);
     const toastSwitch = el("label", { class: "switch" },
       el("input", { type: "checkbox", checked: cfgA.lock_toast !== false,
         onchange: (e) => save("alarm.lock_toast", e.target.checked) }), el("i"));
