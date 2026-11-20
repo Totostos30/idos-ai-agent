@@ -1808,9 +1808,46 @@ export function mountIsland() {
     if (mode() === "panel" || mode() === "bar") return;
     if (!e.target.closest("button,input")) invoke("show_main", { tab: "chat" });
   });
+  // Плавная прокрутка колесом в панели: нативные скачки по ~100 px за «щёлк» дёргают,
+  // поэтому колесо перехватывается и позиция доводится анимацией по кадрам.
+  const smoothScrolls = new WeakMap();
+  function scrollableUnder(node) {
+    while (node && node !== isl) {
+      if (node.nodeType === 1) {
+        const st = getComputedStyle(node);
+        if (/(auto|scroll)/.test(st.overflowY) && node.scrollHeight > node.clientHeight + 1) return node;
+      }
+      node = node.parentNode;
+    }
+    return null;
+  }
+  function easeIslandScroll(el) {
+    const st = smoothScrolls.get(el);
+    if (!st) return;
+    const left = st.target - el.scrollTop;
+    if (Math.abs(left) < 1) { el.scrollTop = st.target; smoothScrolls.delete(el); return; }
+    el.scrollTop += left * 0.24;
+    st.raf = requestAnimationFrame(() => easeIslandScroll(el));
+  }
+  function smoothIslandWheel(e) {
+    if (e.ctrlKey) return; // зум браузера не перехватываем
+    const el = scrollableUnder(e.target);
+    if (!el) return;
+    e.preventDefault();
+    const lines = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * el.clientHeight : e.deltaY;
+    const step = Math.max(-240, Math.min(240, lines * 0.7)); // мягче нативных ~120 px за «щёлк»
+    let st = smoothScrolls.get(el);
+    if (!st) {
+      st = { target: el.scrollTop, raf: 0 };
+      smoothScrolls.set(el, st);
+      st.raf = requestAnimationFrame(() => easeIslandScroll(el));
+    }
+    const max = el.scrollHeight - el.clientHeight;
+    st.target = Math.max(0, Math.min(max, st.target + step));
+  }
   isl.addEventListener("wheel", (e) => {
     const m = mode();
-    if (m === "panel" || m === "bar" || m === "reply" || m === "confirm") return;
+    if (m === "panel" || m === "bar" || m === "reply" || m === "confirm") { smoothIslandWheel(e); return; }
     e.preventDefault();
     clearTimeout(S.wheelT);
     S.wheelAcc = (S.wheelAcc || 0) + (e.deltaY < 0 ? 2 : -2);
