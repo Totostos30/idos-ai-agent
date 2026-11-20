@@ -1,6 +1,7 @@
 """Будильники и сон для агента: установка по голосу («установи будильник на 7 утра»),
-список, отмена, стоп звонка, мелодии и переход ноутбука в сон (отдельное действие,
-чтобы команда «усыпить ноутбук» в сценарии с будильником была однозначной)."""
+список, отмена, стоп звонка, мелодии, гибернация и сон (отдельные действия, чтобы
+команда «поставь будильник на 7:00 и введи в гибернацию» была однозначной; из
+гибернации S4 задача пробуждения будит ноутбук надёжнее, чем после простого сна)."""
 from __future__ import annotations
 
 import asyncio
@@ -21,6 +22,7 @@ ACTIONS = {
     "stop": A("Останавливаю звонок будильника"),
     "melodies": A("Смотрю доступные мелодии", "read"),
     "sleep": A("Перевожу ноутбук в сон", "danger"),
+    "hibernate": A("Перевожу в гибернацию", "danger"),
 }
 PARAMS = {
     "time": S("set: время ЧЧ:ММ, например 07:00"),
@@ -116,9 +118,15 @@ async def handler(action: str, args: dict, ctx: Any) -> Any:
         return "Звонок будильника остановлен"
     if action == "melodies":
         return await _method(feature, "alarm.melodies")()
+    if action == "hibernate":
+        from .system import power as run_power
+        # shutdown /h инициирует гибернацию и завершается - ожидания нет
+        return {"ok": True, "text": run_power("hibernate", 0)}
     if action == "sleep":
         from .system import power as run_power
-        return {"ok": True, "text": await run_power("sleep", 0)}
+        # SetSuspendState может жить до выхода машины из сна - не блокируем event-loop
+        text = await asyncio.to_thread(run_power, "sleep", 0)
+        return {"ok": True, "text": text}
     return {"error": "неизвестное действие"}
 
 
@@ -130,6 +138,6 @@ def register(reg: Any, app: Any) -> None:
         "Будильники с пробуждением компьютера: set (kind=once — ближайшее время; kind=weekly — "
         "повтор по дням недели, days=0..6 через запятую; kind=date — на конкретный день date), "
         "list, cancel (id, пусто — все), stop (остановить звонок), melodies (доступные мелодии), "
-        "sleep (перевести ноутбук в сон — использовать после установки будильника по просьбе "
-        "пользователя).",
+        "hibernate (перевести в гибернацию — после set: из гибернации S4 задача пробуждения будит "
+        "ноутбук надёжнее, чем после простого сна), sleep (обычный сон — только по явной просьбе).",
         ACTIONS, PARAMS, handler, timeout=30))

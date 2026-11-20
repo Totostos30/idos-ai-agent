@@ -74,6 +74,28 @@ class TestAlarmCardStop(AlarmCase):
         self.assertIs(alarm._sound_proc, proc)
 
 
+class TestAlarmToolHibernate(AlarmCase):
+    """Комплексная команда агента «поставь будильник и введи в гибернацию»:
+    alarm hibernate должен дергать system.power("hibernate")."""
+
+    def test_hibernate_action_calls_power(self):
+        import core.tools.alarm as alarm_tool
+        import core.tools.system as system_mod
+        alarm = self._alarm()
+        alarm_tool._APP = types.SimpleNamespace(feature=lambda name: object())
+        called: list[str] = []
+        original = system_mod.power
+        system_mod.power = lambda action, delay=30: called.append(action) or "перевожу в гибернацию"
+        try:
+            res = asyncio.run(alarm_tool.handler("hibernate", {}, None))
+        finally:
+            system_mod.power = original
+            alarm_tool._APP = None
+        self.assertEqual(called, ["hibernate"])
+        self.assertTrue(res.get("ok"), res)
+        self.assertIn("гибернацию", res["text"])
+
+
 class TestAlarmFiringState(AlarmCase):
     def test_fire_sets_state_and_state_method_exposes_it(self):
         alarm = self._alarm()
