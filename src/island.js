@@ -394,8 +394,6 @@ function capsuleDetail() {
   else if(key==="volume_osd")content=[mixerWidget()];
   else if(key==="battery")content=[text(batInfo()?`${batInfo().percent}% · ${t(batInfo().charging?"Заряжается":"Работа от батареи")}`:t(S.status.battery?.no_battery?"Питание от сети · батарея не обнаружена":"Данные питания пока недоступны")),setting("Вид питания","island-settings")];
   else if(key==="privacy")content=[text([S.privacy.mic?t("Микрофон")+": "+(S.privacy.mic_app||t("Занят")):t("Микрофон свободен"),S.privacy.camera?t("Камера")+": "+(S.privacy.camera_app||t("Занята")):t("Камера свободна")].join(" · ")),el("button",{class:"btn ghost",onclick:()=>core.try("status.mic_mute",{})},t("Включить / выключить микрофон"))];
-  else if(key==="vpn")content=[text(S.status.vpn?.on?(S.status.vpn.name||"VPN"):t("VPN не подключён"))];
-  else if(key==="caps"||key==="layout")content=[text(`${t("Раскладка клавиатуры")}: ${S.kbd.layout||"—"} · Caps Lock: ${t(S.kbd.caps?"Включён":"Выключен")}`)];
   else if(key==="coreinfo")content=[text(S.router||t("Модель пока не выбрана")),setting("Ключи и модели","models")];
   else if(key==="ticker")content=[text(S.ticker.error||t("Курс ЦБ")),tickerBlock(),el("button",{class:"btn ghost",onclick:async e=>{const button=e.currentTarget;button.disabled=true;const r=await core.try("ticker.refresh",{},30000);if(r&&!r.error)S.ticker=r;else toastCard(t("Курс валют"),r?.error||t("Не удалось обновить"));render();}},t("Обновить"))];
   else content=[text(S.online?t("Ядро подключено"):t("Ядро не подключено")),setting("Настройки")];
@@ -414,8 +412,10 @@ function visualCapsule() {
     const node=key==="orb"?orb():key==="clock"?clockNode():idleIndicators[key]?.()||CAPS_BLOCKS[key]?.();
     if(!node||["focus","sleep"].includes(key))return [key,node];
     // Existing buttons keep their direct actions; passive blocks open their controls inside the island.
+    // Чипы без содержательного виджета (раскладка, Caps Lock, VPN, статус ядра) просто раскрывают
+    // островок — окна-заглушки с одной строкой текста больше нет.
     if(node.tagName==="BUTTON")return [key,node];
-    return [key,el("button",{class:"capsule-action",title:t(label),"aria-label":t(label),onclick:e=>{e.stopPropagation();if(key==="orb")invoke("show_main",{tab:"chat"});else if(key==="clock")openExpandedIsland();else openCapsuleDetail(key);}},node)];
+    return [key,el("button",{class:"capsule-action",title:t(label),"aria-label":t(label),onclick:e=>{e.stopPropagation();if(key==="orb")invoke("show_main",{tab:"chat"});else if(["clock","layout","caps","vpn","core_status"].includes(key))openExpandedIsland();else openCapsuleDetail(key);}},node)];
   }));
 }
 
