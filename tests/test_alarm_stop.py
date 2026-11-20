@@ -134,6 +134,8 @@ class TestAlarmWakeTrigger(AlarmCase):
         self.assertTrue(result["ok"], result)
         self.assertIn(tomorrow, captured[0], captured)
         self.assertIn("07:00:00", captured[0])
+        self.assertIn("07:01:00", captured[0])  # дублирующие триггеры +60/+120 с:
+        self.assertIn("07:02:00", captured[0])  # S0 Modern Standby молча пропускает таймеры
         self.assertIn("WakeToRun", captured[0])
 
     def test_once_past_next_recomputes_forward(self):

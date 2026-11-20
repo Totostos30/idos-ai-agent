@@ -231,13 +231,19 @@ class Alarm(Feature):
         """Задача планировщика с WakeToRun: будит компьютер к моменту будильника.
         Для once/date время берём из реального next (завтра, если будильник на утро):
         триггер «сегодня HH:MM», поставленный вечером, уходит в прошлое, задача
-        становится просроченной и машину больше не будит никогда."""
+        становится просроченной и машину больше не будит никогда.
+        На Modern Standby (S0) платформа МОЛЧА пропускает таймер пробуждения -
+        поэтому триггеров три: в момент будильника и +60/+120 секунд."""
         aid = alarm["id"]
         hh, mm = str(alarm["time"]).split(":")[:2]
         kind = alarm.get("kind", "once")
+        triggers = []
         if kind == "weekly":
             days = ",".join(DAYS_EN[int(d)] for d in (alarm.get("days") or [0]))
-            trigger = f"New-ScheduledTaskTrigger -Weekly -DaysOfWeek {days} -At '{hh}:{mm}:00'"
+            base = datetime.datetime(2000, 1, 1, hh, mm)
+            for delta in (0, 60, 120):
+                at = (base + timedelta(seconds=delta)).strftime("%H:%M:%S")
+                triggers.append(f"New-ScheduledTaskTrigger -Weekly -DaysOfWeek {days} -At '{at}'")
         else:
             nxt = None
             try:
@@ -248,10 +254,12 @@ class Alarm(Feature):
                 nxt = _next_fire(alarm, _now())
             if not nxt:
                 return {"ok": False, "error": "нет будущего времени срабатывания"}
-            trigger = f"New-ScheduledTaskTrigger -Once -At '{nxt.strftime('%Y-%m-%d')}T{hh}:{mm}:00'"
+            for delta in (0, 60, 120):
+                at = (nxt + timedelta(seconds=delta)).strftime("%Y-%m-%dT%H:%M:%S")
+                triggers.append(f"New-ScheduledTaskTrigger -Once -At '{at}'")
         stub = self._ensure_stub()
         ps = (f"$a=New-ScheduledTaskAction -Execute 'wscript.exe' -Argument '//B \"{stub}\"'; "
-              f"$t={trigger}; "
+              f"$t=@({'; '.join(triggers)}); "
               f"$s=New-ScheduledTaskSettingsSet -WakeToRun -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
               f"-StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 2); "
               f"Register-ScheduledTask -TaskName '{self._task_name(aid)}' -Action $a -Trigger $t "
@@ -383,12 +391,15 @@ class Alarm(Feature):
 
     def _wake_display(self) -> None:
         """Зажечь экран: задача планировщика будит машину с выключенным дисплеем.
-        Имитация микродвижения мыши будит дисплей (SetThreadExecutionState его
-        не включает, только не даёт уснуть)."""
+        На Modern Standby микродвижение мыши (1px) фильтруется как случайное -
+        двигаем заметно и возвращаем, плюс короткий тап Shift: input-событие
+        гарантированно будит дисплей и ничего не меняет на экране входа."""
         try:
             user32 = ctypes.windll.user32
-            user32.mouse_event(0x0001, 1, 0, 0, 0)            # MOUSEEVENTF_MOVE на 1px
-            user32.mouse_event(0x0001, -1, 0, 0, 0)           # и обратно
+            user32.mouse_event(0x0001, 24, 10, 0, 0)          # MOUSEEVENTF_MOVE
+            user32.mouse_event(0x0001, -24, -10, 0, 0)        # и обратно
+            user32.keybd_event(0x10, 0, 0, 0)                 # Shift down
+            user32.keybd_event(0x10, 0, 2, 0)                 # Shift up (KEYEVENTF_KEYUP)
         except Exception:  # noqa: BLE001 - дисплей может уже гореть
             pass
 
@@ -435,7 +446,13 @@ class Alarm(Feature):
                 continue
 
     def _fire(self, alarm: dict[str, Any]) -> None:
-        log.info("alarm fired: id=%s time=%s label=%r", alarm.get("id"), alarm.get("time"), alarm.get("label"))
+        late = 0.0
+        try:
+            late = (_now() - datetime.fromisoformat(str(alarm.get("next")))).total_seconds()
+        except Exception:  # noqa: BLE001 - next мог не сохраниться
+            pass
+        log.info("alarm fired: id=%s time=%s label=%r late=%.0fs", alarm.get("id"),
+                 alarm.get("time"), alarm.get("label"), max(0.0, late))
         self._firing = {"id": alarm.get("id"), "label": alarm.get("label") or "",
                         "time": alarm.get("time")}
         bus.emit("alarm.fired", {"id": alarm.get("id"), "label": alarm.get("label"),
