@@ -1074,7 +1074,7 @@ function buildWordField() {
     row.style.top = (r * laneH) + "%";
     row.style.height = laneH + "%";
     let half = "", i = r, width = 0;
-    const target = Math.max(1400, (window.innerWidth || 1200) * 1.25);
+    const target = Math.max(1000, (window.innerWidth || 1200) * 1.1);
     while (width < target && i < 500) {
       const w = pool[i % BG_WORDS.length];
       i += 3;
@@ -1219,6 +1219,14 @@ export function mountApp() {
     try { invoke("js_log", { message: line }); } catch (_) { /* браузер без Tauri */ }
   };
   appLog("окно приложения открыто: " + location.href);
+  // Фон-слова (5-9 бесконечных слоёв) замораживаются на время прокрутки любой страницы:
+  // композитор занят только скроллом, ленты дорисовываются через 200 мс после останова.
+  let bgStillT = 0;
+  document.addEventListener("scroll", () => {
+    document.body.classList.add("bg-still");
+    clearTimeout(bgStillT);
+    bgStillT = setTimeout(() => document.body.classList.remove("bg-still"), 200);
+  }, { capture: true, passive: true });
   nav = el("nav", { class: "nav" }, TABS.map((tab) => el("button", { "data-tab": tab.id, title: t(tab.myth), onclick: () => setTab(tab.id) }, el("span", { class: "ic" }, iconNode(tab.icon, 18)), el("span", {}, t(tab.name)))));
   main = el("main", { class: "main" });
   document.body.append(el("div", { class: "frame" }, buildWordField(), titlebar(), el("div", { class: "body" }, nav, main)));
