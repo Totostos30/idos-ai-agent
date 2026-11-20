@@ -234,13 +234,12 @@ async function renderChat() {
 // любая другая строка — принудительно только эта модель (ключи при этом всё равно чередуются).
 function modelPicker() {
   const sel = el("select", { class: "modelpick", title: t("Модель для чата") }, el("option", { value: "" }, "Auto"));
-  const wrap = el("span", { class: "modelpick-wrap" }, el("span", { class: "dot" }), sel); // не label: label пересылает клик скрытому select
+  // не label: label пересылает клик скрытому select; стрелка — своя иконка, одна (csel-chev в пилюле не рисуется)
+  const wrap = el("span", { class: "modelpick-wrap" }, el("span", { class: "dot" }), sel, el("span", { class: "pick-chev" }, iconNode("chev", 12)));
   const paint = () => {
     wrap.classList.toggle("forced", !!sel.value);
-    const o = sel.selectedOptions[0];
     wrap.title = sel.value ? t("Принудительно: ") + sel.value + t(" — без переключения на другие модели")
       : t("Auto: основная модель, при лимитах и ошибках — резервные") + (A.modelActive ? " (сейчас " + A.modelActive + ")" : "");
-    sel.style.width = Math.max(56, Math.min(230, ((o && o.textContent) || "Auto").length * 7.4 + 30)) + "px";
   };
   const fill = async () => {
     if (cselOpen && !cselOpen.wrap.isConnected) cselClose(); // попап от пересобранной обёртки висеть не должен
@@ -1157,7 +1156,9 @@ function enhanceSelect(sel) {
   sel.before(wrap);
   wrap.append(sel);
   const label = el("span", { class: "csel-label" });
-  wrap.append(label, el("i", { class: "csel-chev" }));
+  wrap.append(label);
+  // у пикера модели стрелка — иконка в самой пилюле, второй шеврон сюда не нужен
+  if (!sel.closest(".modelpick-wrap")) wrap.append(el("i", { class: "csel-chev" }));
   const d = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value");
   Object.defineProperty(sel, "value", {
     get() { return d.get.call(sel); },

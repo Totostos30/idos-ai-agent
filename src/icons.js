@@ -19,6 +19,7 @@ const P = {
   stop: '<path d="M8.2 3.5h7.6l4.7 4.7v7.6l-4.7 4.7H8.2L3.5 15.8V8.2L8.2 3.5Z"/><path d="M12 7.6v4.6"/><circle cx="12" cy="15.6" r=".7" fill="currentColor" stroke="none"/>',
   end: '<rect x="3" y="7.5" width="18" height="9" rx="4.5"/><rect x="9.4" y="9.4" width="5.2" height="5.2" rx="1.2" fill="currentColor" stroke="none"/>',
   check: '<path d="M5 12.6l4.4 4.4L19 7.2"/>',
+  chev: '<path d="m7.5 10 4.5 4.8 4.5-4.8"/>',
   alert: '<path d="M12 4.5 21 19.5H3Z"/><path d="M12 10.2v4"/><circle cx="12" cy="16.6" r=".4" fill="currentColor"/>',
   search: '<circle cx="11" cy="11" r="6"/><path d="M15.6 15.6 20 20"/>',
   spinner: '<circle cx="12" cy="12" r="8" stroke-dasharray="38 12"/>',
