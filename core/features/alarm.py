@@ -48,6 +48,7 @@ parent_pid = int(sys.argv[5])
 alias = "idalarm"
 winmm = ctypes.windll.winmm
 kernel32 = ctypes.windll.kernel32
+user32 = ctypes.windll.user32
 
 def parent_gone():
     """Ядро умерло (закрыли программу/крш) - сирота звонить не обязана."""
@@ -75,8 +76,34 @@ def get_master():
     unknown = raw.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
     return round(unknown.QueryInterface(IAudioEndpointVolume).GetMasterVolumeLevelScalar() * 100)
 
+def display_on():
+    """Зажечь дисплей: broadcast SC_MONITORPOWER(-1) + джигглер мыши.
+    Введённый ввод при заблокированной станции платформой игнорируется,
+    broadcast проходит. Повторяется каждые ~2 с первые 12 с звонка."""
+    try:
+        user32.SendMessageTimeoutW(0xFFFF, 0x0112, 0xF170, -1, 0x0002, 1000, None)  # HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, on
+    except Exception:
+        pass
+    try:
+        user32.mouse_event(0x0001, 24, 10, 0, 0)
+        user32.mouse_event(0x0001, -24, -10, 0, 0)
+    except Exception:
+        pass
+
 try:
     kernel32.SetThreadExecutionState(0x80000000 | 0x1 | 0x2)  # машина и экран не спят, пока звоним
+except Exception:
+    pass
+# PowerRequestDisplayRequired - то, чем медиа-приложения держат дисплей на
+# Modern Standby: ES_DISPLAY_REQUIRED в S0 не включает уже погасший экран.
+h_display = None
+try:
+    class _REASON(ctypes.Structure):
+        _fields_ = [("Version", ctypes.c_ulong), ("Flags", ctypes.c_ulong), ("Reason", ctypes.c_wchar_p)]
+    rc = _REASON(0, 1, "идос: будильник")  # POWER_REQUEST_CONTEXT_VERSION_SIMPLE, SIMPLE_STRING
+    h_display = kernel32.PowerCreateRequest(ctypes.byref(rc))
+    if h_display:
+        kernel32.PowerSetRequest(h_display, 1)  # PowerRequestDisplayRequired
 except Exception:
     pass
 try:
@@ -86,6 +113,7 @@ except Exception:
     pass
 
 buf = ctypes.create_unicode_buffer(32)
+display_on()
 opened = False
 for _attempt in range(4):  # после пробуждения аудио готовится не сразу
     if parent_gone():
@@ -110,6 +138,7 @@ try:
         except Exception:
             prev = None  # громкость недоступна - играет как играет
     start = time.time()
+    tick = 0
     while time.time() - start < 10.0:  # подъём до целевой громкости ~10 с
         frac = min(1.0, (time.time() - start) / 10.0)
         if prev is not None:
@@ -117,11 +146,15 @@ try:
                 set_master(round(start_vol + (volume - start_vol) * frac))
             except Exception:
                 prev = None
+        tick += 1
+        if tick % 4 == 0:
+            display_on()  # каждые ~2 с - экран должен загореться и не погаснуть
         if os.path.exists(stop_flag) or parent_gone():
             sys.exit(0)
         time.sleep(0.5)
     limit = repeats if repeats > 0 else None  # 0 - до отключения
     done = 0
+    tick = 0
     while limit is None or done < limit:
         if os.path.exists(stop_flag) or parent_gone():
             sys.exit(0)
@@ -131,10 +164,18 @@ try:
             if limit is not None and done >= limit:
                 break
             winmm.mciSendStringW("play %s from 0" % alias, None, 0, 0)
+        tick += 1
+        if tick % 10 == 0:
+            display_on()  # каждые ~3 с - дисплей горит, пока звоним
         time.sleep(0.3)
 finally:
     winmm.mciSendStringW("stop %s" % alias, None, 0, 0)
     winmm.mciSendStringW("close %s" % alias, None, 0, 0)
+    try:
+        if h_display and kernel32.PowerClearRequest(h_display, 1):
+            kernel32.CloseHandle(h_display)
+    except Exception:
+        pass
     if prev is not None:
         try:
             set_master(prev)  # при естественном завершении громкость возвращаем сами
@@ -407,13 +448,18 @@ class Alarm(Feature):
 
     def _wake_display(self) -> None:
         """Зажечь экран и продвинуть экран входа: задача планировщика будит машину
-        с выключенным дисплеем. На Modern Standby микродвижение мыши (1px)
-        фильтруется как случайное - двигаем заметно и возвращаем. Enter шлём
-        ТОЛЬКО на заблокированной станции: без пароля это мгновенный вход в
-        сессию, с паролем - сразу поле ввода. Разблокированную станцию Enter не
-        касается (упал бы в сфокусированное приложение) - только мышь."""
+        с выключенным дисплеем. Введённый ввод при заблокированной станции
+        платформой игнорируется, поэтому сначала broadcast SC_MONITORPOWER(-1) -
+        команда «монитор включить», - затем джигглер мыши. Enter шлём ТОЛЬКО на
+        заблокированной станции: без пароля это мгновенный вход в сессию, с
+        паролем - сразу поле ввода. Разблокированную станцию Enter не касается
+        (упал бы в сфокусированное приложение)."""
         try:
             user32 = ctypes.windll.user32
+            try:
+                user32.SendMessageTimeoutW(0xFFFF, 0x0112, 0xF170, -1, 0x0002, 1000, None)  # SC_MONITORPOWER on
+            except Exception:  # noqa: BLE001 - не все системы отвечают на broadcast
+                pass
             user32.mouse_event(0x0001, 24, 10, 0, 0)          # MOUSEEVENTF_MOVE
             user32.mouse_event(0x0001, -24, -10, 0, 0)        # и обратно
             if self._workstation_locked():
