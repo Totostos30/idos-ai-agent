@@ -304,16 +304,8 @@ class Alarm(Feature):
         card_id, action = str(data.get("card_id") or ""), str(data.get("action") or "")
         if not card_id.startswith("alarm-"):
             return
-        alarm_id = card_id[len("alarm-"):]
-        alarm = next((a for a in self.alarms if a["id"] == alarm_id), None)
         if action == "stop":
             self._stop_sound.set()
-        elif action == "snooze" and alarm:
-            self._stop_sound.set()  # «Ещё 5 минут» сразу гасит звонок
-            # машина уже проснулась — задача планировщика не нужна, ядро само сработает по времени
-            alarm["next"] = (_now() + timedelta(minutes=5)).replace(second=0, microsecond=0).isoformat()
-            alarm["last_fired"] = None
-            self._save()
 
     async def _loop(self) -> None:
         while True:
