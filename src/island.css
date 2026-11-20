@@ -63,7 +63,7 @@ body.view-island.demo { background: linear-gradient(135deg, #3b4c7a, #8a5a8f 55%
 .row.pill { height: 24px; }
 /* капсула запуска ядра: одна надпись с мягкой пульсацией, волны рисует fluid под капсулой */
 .row.booting { justify-content: center; gap: 8px; padding: 0 18px; }
-.row.booting .label { color: var(--mut); animation: bootPulse 1.6s ease-in-out infinite; }
+.row.booting .label { color: var(--mut); animation: bootPulse 1.6s ease-in-out infinite; transform: translateY(3px); }
 @keyframes bootPulse { 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) { .row.booting .label { animation: none; } }
 .grow { flex: 1; }
