@@ -1355,6 +1355,10 @@ function cssStamp() {
   } catch (_) { return "CSS ?"; }
 }
 
+// состояние плавной прокрутки: модульного уровня - render() тоже проверяет активную прокрутку
+const smoothScrolls = new Map();
+let scrollRaf = 0, scrollLast = 0;
+
 function render() {
   if (!isl||S.resizing) return;
   // Активная прокрутка панели: полный render() сносит скроллируемый DOM и рвёт ленту -
@@ -1822,8 +1826,6 @@ export function mountIsland() {
   // Плавная прокрутка колесом в панели: нативные скачки по ~100 px за «щёлк» дёргают.
   // Позиция обновляется тикером requestAnimationFrame (кадр = vsync) с постоянной скоростью,
   // нормированной к реальному dt, — ровно на любой герцовке и без пульсаций.
-  const smoothScrolls = new Map();
-  let scrollRaf = 0, scrollLast = 0;
   function scrollableUnder(node) {
     while (node && node !== isl) {
       if (node.nodeType === 1) {
