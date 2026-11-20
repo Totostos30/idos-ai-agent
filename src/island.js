@@ -1941,11 +1941,12 @@ export function mountIsland() {
     S.online = true;
     // S.coreStarting держим true до конца загрузки пачки: все промежуточные рендеры
     // показывают «Ядро запускается», готовые иконки появляются одним плавным кадром.
-    const [cfg, media, status, weather, timers, rec, router, calendar, downloads, ticker, mixer, sysmon, notes, alarms] = await Promise.all([
+    const [cfg, media, status, weather, timers, rec, router, calendar, downloads, ticker, mixer, sysmon, notes, alarms, astate] = await Promise.all([
       core.try("settings.get"), core.try("media.state"), core.try("status.state"), core.try("weather.state"),
       core.try("island.timers"), core.try("recorder.state"), core.try("router.status"),
       core.try("calendar.state"), core.try("downloads.state"), core.try("ticker.state"),
-      core.try("mixer.state"), core.try("sysmon.state"), core.try("notes.list", {}), core.try("alarm.list")]);
+      core.try("mixer.state"), core.try("sysmon.state"), core.try("notes.list", {}), core.try("alarm.list"),
+      core.try("alarm.state")]);
     if (media && !media.error) {S.media=media;loadTrackLyrics();}
     if (status && !status.error) S.status = status;
     if (weather && !weather.error) S.weather = weather;
@@ -1959,6 +1960,9 @@ export function mountIsland() {
     if (sysmon && !sysmon.error) S.sysmon = sysmon;
     if (Array.isArray(notes)) S.notes = notes;
     if (alarms && !alarms.error) S.alarms = alarms.alarms || [];
+    // будильник мог зазвонить, пока островок был отключён (сон/пробуждение) —
+    // разовое событие потеряно, поэтому состояние «звонит» тянем при подключении
+    if (astate && !astate.error && astate.firing) alarmCard(astate.firing);
     S.healthAt = Date.now();
     const indicators=await core.try("status.indicators");if(indicators&&!indicators.error){S.kbd=indicators.keyboard||{};S.privacy=indicators.privacy||{};}
     await applyConfig(cfg && !cfg.error ? cfg : {});
@@ -2065,9 +2069,10 @@ export function mountIsland() {
   });
   core.on('media.lyrics',d=>{if(d?.track_id&&d.track_id!==S.media.track_id)return;if(d?.lines||d?.plain){S.lyricsData=d;syncLyric();}else S.lyric=d?.line||d?.text||'';if(mode()==='panel'||mode()==='music')render();});
   core.on("alarm.changed", (list) => { S.alarms = list || []; render(); });
-  core.on("alarm.fired", (a) => { render(); pushCard({ id: `alarm-${a.id}`, title: t("Будильник"),
+  const alarmCard = (a) => pushCard({ id: `alarm-${a.id}`, title: t("Будильник"),
     text: [a.label, a.time].filter(Boolean).join(" · "), kind: "info", icon: "hourglass", timeout: 0,
-    actions: [{ id: "stop", label: t("Отключить"), primary: true, big: true }] }); });
+    actions: [{ id: "stop", label: t("Отключить"), primary: true, big: true }] });
+  core.on("alarm.fired", (a) => { render(); alarmCard(a); });
   core.on("alarm.stopped", (a) => dropCard(`alarm-${a.id}`));
   core.on("recorder.state", (r) => { const was = S.rec.recording; S.rec = r || {}; if (was && !S.rec.recording && S.rec.path) pushCard({ title: t("Запись сохранена"), text: S.rec.path, kind: "ok", icon: "rec" }); render(); });
   core.on("obs.state", (o) => { S.obs = o || {}; render(); });

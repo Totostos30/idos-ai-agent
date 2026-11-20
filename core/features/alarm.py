@@ -72,6 +72,7 @@ class Alarm(Feature):
         self.alarms: list[dict[str, Any]] = []
         self._stop_sound = threading.Event()
         self._sound_thread: threading.Thread | None = None
+        self._firing: dict[str, Any] | None = None  # будильник, звонящий прямо сейчас
         self._load()
 
     # ------------------------------------------------------------ хранение
@@ -108,27 +109,38 @@ class Alarm(Feature):
     def _ensure_stub(self) -> str:
         """Заглушка-действие задачи: wscript — GUI-процесс, планировщик открывает его без консоли."""
         path = self._stub_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
         if not path.exists():
             path.write_text("WScript.Quit 0\r\n", encoding="ascii")
         return str(path)
 
     def _register_task(self, alarm: dict[str, Any]) -> dict[str, Any]:
-        """Задача планировщика с WakeToRun: будит компьютер к моменту будильника."""
+        """Задача планировщика с WakeToRun: будит компьютер к моменту будильника.
+        Для once/date время берём из реального next (завтра, если будильник на утро):
+        триггер «сегодня HH:MM», поставленный вечером, уходит в прошлое, задача
+        становится просроченной и машину больше не будит никогда."""
         aid = alarm["id"]
         hh, mm = str(alarm["time"]).split(":")[:2]
         kind = alarm.get("kind", "once")
         if kind == "weekly":
             days = ",".join(DAYS_EN[int(d)] for d in (alarm.get("days") or [0]))
             trigger = f"New-ScheduledTaskTrigger -Weekly -DaysOfWeek {days} -At '{hh}:{mm}:00'"
-        elif kind == "date":
-            trigger = f"New-ScheduledTaskTrigger -Once -At '{alarm.get('date')}T{hh}:{mm}:00'"
         else:
-            trigger = f"New-ScheduledTaskTrigger -Once -At '{_now().strftime('%Y-%m-%d')}T{hh}:{mm}:00'"
+            nxt = None
+            try:
+                nxt = datetime.fromisoformat(str(alarm.get("next") or ""))
+            except ValueError:
+                nxt = None
+            if not nxt or nxt <= _now():
+                nxt = _next_fire(alarm, _now())
+            if not nxt:
+                return {"ok": False, "error": "нет будущего времени срабатывания"}
+            trigger = f"New-ScheduledTaskTrigger -Once -At '{nxt.strftime('%Y-%m-%d')}T{hh}:{mm}:00'"
         stub = self._ensure_stub()
         ps = (f"$a=New-ScheduledTaskAction -Execute 'wscript.exe' -Argument '//B \"{stub}\"'; "
               f"$t={trigger}; "
               f"$s=New-ScheduledTaskSettingsSet -WakeToRun -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
-              f"-ExecutionTimeLimit (New-TimeSpan -Minutes 2); "
+              f"-StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 2); "
               f"Register-ScheduledTask -TaskName '{self._task_name(aid)}' -Action $a -Trigger $t "
               f"-Settings $s -Force | Out-Null")
         code, _, err = powershell(ps, 30)
@@ -240,6 +252,14 @@ class Alarm(Feature):
             # остановили ещё до старта звука: карточка не должна зависнуть навсегда
             bus.emit("alarm.stopped", {"id": alarm.get("id"), "label": alarm.get("label")})
             return
+        # Пробуждённая задачей машина без пользователя уснёт обратно через ~2 минуты
+        # (unattended idle timeout) — на время звонка держим систему и дисплей
+        # включёнными, иначе мелодия умрёт посреди звонка.
+        try:
+            ctypes.windll.kernel32.SetThreadExecutionState(
+                0x80000000 | 0x00000001 | 0x00000002)  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+        except Exception:  # noqa: BLE001 - без удержания всё равно звоним
+            pass
         try:
             if not wav:
                 bus.card("Будильник", "Не удалось подготовить мелодию - играет системный звук", kind="warn")
@@ -301,23 +321,52 @@ class Alarm(Feature):
             if not self._stop_sound.is_set():
                 bus.card("Будильник", "Звук не удалось воспроизвести - проверьте аудиоустройство", kind="error")
         finally:
+            try:  # отпускаем удержание системы, чтобы машина могла уснуть снова
+                ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)  # ES_CONTINUOUS
+            except Exception:  # noqa: BLE001 - не критично
+                pass
+            self._firing = None
             try:  # восстановление громкости не должно съесть сигнал остановки
                 _set_impl(0, prev_volume, None)
             except Exception:  # noqa: BLE001 - громкость молчит, карточка важнее
                 pass
             bus.emit("alarm.stopped", {"id": alarm.get("id"), "label": alarm.get("label")})
 
+    def _wake_display(self) -> None:
+        """Зажечь экран: задача планировщика будит машину с выключенным дисплеем.
+        Имитация микродвижения мыши будит дисплей (SetThreadExecutionState его
+        не включает, только не даёт уснуть)."""
+        try:
+            user32 = ctypes.windll.user32
+            user32.mouse_event(0x0001, 1, 0, 0, 0)            # MOUSEEVENTF_MOVE на 1px
+            user32.mouse_event(0x0001, -1, 0, 0, 0)           # и обратно
+        except Exception:  # noqa: BLE001 - дисплей может уже гореть
+            pass
+
+    def _halt_sound(self) -> None:
+        """Экстренный стоп звука: событие + прямой глуш MCI. Поток-плейер после
+        пробуждения может стоять в блокирующем COM-вызове микшера и не увидеть
+        событие — winmm не требует COM, гасим алиас из вызывающего контекста."""
+        self._stop_sound.set()
+        self._mci("stop idalarm")
+        self._mci("close idalarm")
+        self._firing = None
+
     def _fire(self, alarm: dict[str, Any]) -> None:
+        self._firing = {"id": alarm.get("id"), "label": alarm.get("label") or "",
+                        "time": alarm.get("time")}
         bus.emit("alarm.fired", {"id": alarm.get("id"), "label": alarm.get("label"),
                                  "time": alarm.get("time")})
+        # экран зажигаем и звук запускаем до тоста: PowerShell после пробуждения
+        # может висеть до 15 с, а мелодия — главный канал будильника
+        self._wake_display()
+        if not (self._sound_thread and self._sound_thread.is_alive()):
+            self._stop_sound.clear()
+            self._sound_thread = threading.Thread(target=self._play, args=(dict(alarm),),
+                                                  name="alarm-sound", daemon=True)
+            self._sound_thread.start()
         if self._cfg().get("lock_toast"):
             self._toast(alarm)
-        if self._sound_thread and self._sound_thread.is_alive():
-            return  # предыдущая мелодия ещё играет — не наслаиваем
-        self._stop_sound.clear()
-        self._sound_thread = threading.Thread(target=self._play, args=(dict(alarm),),
-                                              name="alarm-sound", daemon=True)
-        self._sound_thread.start()
 
     def _toast(self, alarm: dict[str, Any]) -> None:
         """Тост на экране блокировки (best effort: требует разрешения Windows)."""
@@ -331,7 +380,7 @@ class Alarm(Feature):
             "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, "
             "ContentType=WindowsRuntime] | Out-Null; "
             "$xml = New-Object Windows.Data.Xml.Dom.XmlDocument; "
-            f"$xml.LoadXml(\"<toast><text id='1'>Эйдос</text><text id='2'>{label}</text></toast>\"); "
+            f"$xml.LoadXml(\"<toast scenario='alarm'><text id='1'>Эйдос</text><text id='2'>{label}</text></toast>\"); "
             "$toast = New-Object Windows.UI.Notifications.ToastNotification($xml); "
             f"[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{WAKE_TOAST_APPID}').Show($toast)"
         )
@@ -360,13 +409,7 @@ class Alarm(Feature):
         if not card_id.startswith("alarm-"):
             return
         if action == "stop":
-            self._stop_sound.set()
-            # Глушим звук немедленно, не полагаясь на поток-плейер: после выхода
-            # ноутбука из сна тот может стоять в блокирующем COM-вызове микшера
-            # и не увидеть событие. winmm не требует COM — гасим алиас прямо
-            # здесь, поток потом сам доиграет свою уборку (повторы ошибок безвредны).
-            self._mci("stop idalarm")
-            self._mci("close idalarm")
+            self._halt_sound()
             bus.emit("alarm.stopped", {"id": card_id[len("alarm-"):], "label": ""})
 
     async def _loop(self) -> None:
@@ -392,10 +435,15 @@ class Alarm(Feature):
             if now < fire:
                 continue
             if now - fire > timedelta(hours=6):
-                # пропущенный будильник (машина была выключена): еженедельный переносится
+                # пропущенный будильник (машина была выключена): еженедельный переносится,
+                # разовые/date выключаются — иначе enabled-будильник с прошлым next зомби
                 if alarm.get("kind") == "weekly":
                     alarm["next"] = (_next_fire(alarm, now) or _now() + timedelta(days=1)).isoformat()
-                    changed = True
+                else:
+                    alarm["enabled"] = False
+                    threading.Thread(target=self._unregister_task, args=(alarm["id"],),
+                                     name="alarm-unregister", daemon=True).start()
+                changed = True
                 continue
             if alarm.get("last_fired") == nxt:
                 continue
@@ -403,9 +451,10 @@ class Alarm(Feature):
             changed = True
             threading.Thread(target=self._fire, args=(dict(alarm),), name="alarm-fire",
                              daemon=True).start()
-            if alarm.get("kind") == "once":
+            if alarm.get("kind") in ("once", "date"):
                 alarm["enabled"] = False
-                self._unregister_task(alarm["id"])
+                threading.Thread(target=self._unregister_task, args=(alarm["id"],),
+                                 name="alarm-unregister", daemon=True).start()
             elif alarm.get("kind") == "weekly":
                 alarm["next"] = (_next_fire(alarm, _now()) or _now() + timedelta(days=1)).isoformat()
         if changed:
@@ -471,8 +520,16 @@ class Alarm(Feature):
         async def alarm_list() -> dict[str, Any]:
             return {"alarms": self.public()}
 
+        async def alarm_state() -> dict[str, Any]:
+            # островок тянет при подключении: если звонок начался, пока остров
+            # был отключён (сон/пробуждение), карточка всё равно появится
+            return {"firing": self._firing}
+
         async def alarm_stop() -> dict[str, Any]:
-            self._stop_sound.set()
+            firing = self._firing
+            self._halt_sound()
+            if firing:
+                bus.emit("alarm.stopped", firing)
             return {"ok": True}
 
         async def alarm_melodies() -> dict[str, Any]:
@@ -495,10 +552,11 @@ class Alarm(Feature):
             return {"melodies": sounds + files, "media_dir": MEDIA_DIR, "sounds_dir": str(config.DATA / "sounds")}
 
         return {"alarm.set": alarm_set, "alarm.cancel": alarm_cancel, "alarm.list": alarm_list,
-                "alarm.stop": alarm_stop, "alarm.melodies": alarm_melodies, "alarm.toggle": alarm_toggle}
+                "alarm.stop": alarm_stop, "alarm.state": alarm_state,
+                "alarm.melodies": alarm_melodies, "alarm.toggle": alarm_toggle}
 
     def close(self) -> None:
-        self._stop_sound.set()
+        self._halt_sound()
         try:
             import winsound
             winsound.PlaySound(None, winsound.SND_PURGE)
