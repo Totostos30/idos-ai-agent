@@ -220,8 +220,6 @@ class Alarm(Feature):
             comtypes.CoInitialize()
         except Exception:  # noqa: BLE001 - без COM громкость не трогаем, звук всё равно играет
             pass
-        import time
-        import wave as wavemod
 
         cfg = self._cfg()
         wav = self._convert_to_wav(self._melody_path(str(cfg.get("melody") or "Kalimbells.mp3")))
@@ -230,7 +228,13 @@ class Alarm(Feature):
         alias = "idalarm"
 
         from .mixer import _sessions_impl, _set_impl
-        prev_volume = _sessions_impl().get("master")
+        try:
+            prev_volume = _sessions_impl().get("master")
+        except Exception:  # noqa: BLE001 - после сна микшер может молчать, звук важнее
+            prev_volume = None
+        # Предохранитель микшера: после пробуждения COM-вызовы к аудиослужбе могут
+        # висеть секунды или падать — зацикленный звук должен жить и без громкости.
+        mixer_ok = True
 
         if self._stop_sound.wait(timeout=5.0):
             # остановили ещё до старта звука: карточка не должна зависнуть навсегда
@@ -262,13 +266,20 @@ class Alarm(Feature):
             try:
                 # старт тихо и подъём до целевой громкости примерно за 10 с
                 start_vol = max(1, min(30, round(volume * 0.2)))
-                _set_impl(0, start_vol, None)
+                try:
+                    _set_impl(0, start_vol, None)
+                except Exception:  # noqa: BLE001 - дальше громкость не трогаем
+                    mixer_ok = False
                 self._mci(f"play {alias} from 0")
                 started = time.time()
                 deadline = started + 10.0
                 while time.time() < deadline and not self._stop_sound.is_set():
                     frac = min(1.0, 1.0 - (deadline - time.time()) / 10.0)
-                    _set_impl(0, round(start_vol + (volume - start_vol) * frac), None)
+                    if mixer_ok:
+                        try:
+                            _set_impl(0, round(start_vol + (volume - start_vol) * frac), None)
+                        except Exception:  # noqa: BLE001 - звук играет и без микшера
+                            mixer_ok = False
                     self._stop_sound.wait(0.5)
                 # повторы: трек кончился - начинаем снова; 0 - без конца, до отключения
                 limit = repeats if repeats > 0 else None
@@ -290,7 +301,10 @@ class Alarm(Feature):
             if not self._stop_sound.is_set():
                 bus.card("Будильник", "Звук не удалось воспроизвести - проверьте аудиоустройство", kind="error")
         finally:
-            _set_impl(0, prev_volume, None)
+            try:  # восстановление громкости не должно съесть сигнал остановки
+                _set_impl(0, prev_volume, None)
+            except Exception:  # noqa: BLE001 - громкость молчит, карточка важнее
+                pass
             bus.emit("alarm.stopped", {"id": alarm.get("id"), "label": alarm.get("label")})
 
     def _fire(self, alarm: dict[str, Any]) -> None:
@@ -347,6 +361,13 @@ class Alarm(Feature):
             return
         if action == "stop":
             self._stop_sound.set()
+            # Глушим звук немедленно, не полагаясь на поток-плейер: после выхода
+            # ноутбука из сна тот может стоять в блокирующем COM-вызове микшера
+            # и не увидеть событие. winmm не требует COM — гасим алиас прямо
+            # здесь, поток потом сам доиграет свою уборку (повторы ошибок безвредны).
+            self._mci("stop idalarm")
+            self._mci("close idalarm")
+            bus.emit("alarm.stopped", {"id": card_id[len("alarm-"):], "label": ""})
 
     async def _loop(self) -> None:
         while True:
