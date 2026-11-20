@@ -687,7 +687,10 @@ button:active > .gmic-wrap .gmic { transform: scale(.86); }
 
 /* Content grows the window; only the panel body scrolls at the screen limit. */
 .island[data-mode="panel"] > .panel-body { flex:0 1 auto; overflow-x:hidden; overflow-y:auto; scrollbar-gutter:auto; }
-.island[data-mode="panel"] .region-now { grid-auto-rows:minmax(48px,1fr); }
+/* Ряды по собственному содержимому (мин. 48px): 1fr в гриде с авто-высотой
+   раздувает ВСЕ ряды до высоты самого высокого блока (плашка будильников),
+   поэтому размер трека привязан к контенту, как в 329299a. */
+.island[data-mode="panel"] .region-now { grid-auto-rows:minmax(48px,auto); }
 .island[data-mode="panel"] .region-now .island-cell { overflow:visible; }
 .region-now .island-cell:has(> .widget) { padding:0; }
 .island[data-mode="panel"] .region-now .island-cell > .widget { height:100%; min-height:min-content; overflow:visible; }
