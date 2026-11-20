@@ -439,7 +439,8 @@ button.cblk:hover { color: var(--fg); }
 @keyframes twinkle { 50% { transform: scale(0.6) rotate(45deg); opacity: 0.6; } }
 /* автоскрытие: остров уходит за край и возвращается, когда курсор упирается в верхний край */
 .lip { position: absolute; top: 0; left: 50%; width: var(--lip-width, 220px); height: 12px; transform: translateX(-50%); pointer-events: none; z-index: 5; }
-.stage.hidden > .lip { pointer-events: auto; }
+.stage.hidden > .lip {
+  /* Esc-скрытие: мгновенно, без анимаций перехода */ pointer-events: auto; }
 /* сама полоска: тонкая капсула под верхним краем */
 .lip::before {
   content: ""; position: absolute; top: 0; left: 50%; width: 100%; height: 5px; transform: translate(-50%, -8px) scaleX(0.4);
@@ -733,3 +734,5 @@ button:hover > .gmic-wrap .g-spark { transform: rotate(45deg) scale(1.25); }
 /* Weather remains readable at compact sizes; panel waves use the whole available width. */
 .weather-summary .big { font-size:26px; line-height:1.15; }
 .weather-summary .sub { font-size:13px; line-height:1.35; white-space:normal; overflow-wrap:anywhere; }
+
+.stage.no-anim .island, .stage.no-anim .fluid, .stage.no-anim .cards, .stage.no-anim .lip { transition: none !important; }

@@ -184,7 +184,7 @@ function clockNode() {
 // Тиковые обновления панели «Сейчас»: правка существующих узлов вместо пересборки DOM,
 // чтобы живой элемент скролла не сносился под колесом (см. фикс прокрутки).
 function tickNow() {
-  if (!isl || (isl.dataset.mode !== "panel" && isl.dataset.mode !== "agent")) return;
+  if (!isl || !["panel", "agent", "idle"].includes(isl.dataset.mode)) return;
   const d = new Date();
   const hh = String(d.getHours()).padStart(2, "0"), mm = String(d.getMinutes()).padStart(2, "0");
   isl.querySelectorAll('[data-tick="clock"]').forEach((n) => {
@@ -1389,7 +1389,13 @@ function render() {
   const vk = S.coreStarting ? "booting:" + m : m;
   if (vk !== lastMode) {
     islandLog(`вид: ${lastMode || "старт"} → ${vk}` + (BUSY.has(S.agent.state) ? ` (агент: ${S.agent.state})` : ""));
-    isl.dataset.prev = lastMode; lastMode = vk; isl.classList.remove("pop", "enter"); void isl.offsetWidth; isl.classList.add("pop", "enter"); clearTimeout(render.enterT); render.enterT = setTimeout(() => isl.classList.remove("enter"), 380);
+    if (lastMode === "panel" && m !== "panel" && fluid) fluid.resetEdge();
+    isl.dataset.prev = lastMode; lastMode = vk;
+    // pop/enter - только на капсулах: при раскрытии в панель наложение анимаций
+    // масштаба и ширины давало подёргивание островка и иконок.
+    if (["idle", "music", "timer", "rec", "mic"].includes(m)) {
+      isl.classList.remove("pop", "enter"); void isl.offsetWidth; isl.classList.add("pop", "enter"); clearTimeout(render.enterT); render.enterT = setTimeout(() => isl.classList.remove("enter"), 380);
+    }
   }
   isl.dataset.mode = m;
   isl.dataset.edge = S.cfg.island.eq_edge === false ? "off" : "on";
@@ -1898,6 +1904,18 @@ export function mountIsland() {
     render();
   });
 
+  // Esc - мгновенное скрытие островка (панель/бар держат фокус клавиатуры).
+  // Без анимации: переходы отключаются классом no-anim на время перестройки.
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || S.bar.open) return;
+    const m = mode();
+    if (m !== "panel" && m !== "bar") return;
+    e.preventDefault();
+    S.forceTuck = true; S.expanded = false; S.pinned = false;
+    root.classList.add("no-anim");
+    render();
+    setTimeout(() => root.classList.remove("no-anim"), 150);
+  });
   listen("hotkey", (name) => hotkey(typeof name === "string" ? name : name && name.name));
   listen("emergency-stop", stopAll);
   listen("island-hover", (inside) => {
@@ -2084,7 +2102,10 @@ export function mountIsland() {
       sleepTick();
       // Панель «Сейчас» и шаги агента обновляются тиками (tickNow): DOM не пересобирается,
       // и живой элемент скролла не сносится под колесом.
-      if ((m === "panel" && S.tab === "now") || m === "agent") tickNow();
+      // idle тоже тикает (часы/дата), а не перерисовывается: полный render() сносил DOM
+      // капсулы каждую секунду и :hover на островке мигал. render() нужен только когда
+      // идёт фокус-сессия (обратный отсчёт в капсуле).
+      if ((m === "panel" && S.tab === "now") || m === "agent" || (m === "idle" && !S.focus)) tickNow();
       else render();
       // Раскладка/приватность: страховочный опрос раз в секунду на случай пропущенных
       // событий (обрыв WS, рестарт ядра) — иначе чип раскладки застывает на старом значении.

@@ -41,6 +41,14 @@ export class Fluid {
 
   setCursor(x, y) { this.cursor = { x, y, at: performance.now() }; }
 
+  resetEdge() {
+    // Мгновенный сброс капель и тяготения края при сворачивании панели в капсулу:
+    // иначе капли "догоняют" уменьшившийся островок и медленно исчезают.
+    this.beads.length = 0;
+    this.reach = 0; this.reachX = -1; this.sag = 0;
+    this._geoAt = 0;
+  }
+
   // Капли (успех/дождь) живут только на капсуле: в раскрытой панели-иконки их нет.
   bead(strength = 1) {
     if (!this.get().pill) return;
@@ -235,16 +243,11 @@ export class Fluid {
     if (!cv || !ctx) return;
     const waves = st.waves || {};
     const hiddenNow = !!st.hidden;
-    const justCollapsed = hiddenNow && !this.wasHidden;
     this.wasHidden = hiddenNow;
     const reducedMotion = waves.respect_reduced_motion !== false && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    // A collapse pulse must not survive reopening or continue after playback stops.
+    // Коллапс-пульс убран: при сворачивании островка капли должны исчезать мгновенно.
     if (!hiddenNow || !st.playing || waves.full_width_enabled === false || reducedMotion) {
       this.wideWaveStarted = null;
-      this.wideWaveOriginRatio = null;
-    }
-    if (justCollapsed && st.playing && waves.full_width_enabled !== false && !reducedMotion) {
-      this.wideWaveStarted = now;
       this.wideWaveOriginRatio = null;
     }
     const duration = Math.max(0.8, Math.min(8, Number(waves.full_width_duration_s ?? 3))) * 1000;
