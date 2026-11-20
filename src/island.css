@@ -189,7 +189,9 @@ button:disabled { opacity: 0.35; cursor: default; }
 .widget .tmain { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .widget .tside { display: flex; align-items: flex-start; gap: 6px; flex: none; flex-wrap: wrap; justify-content: flex-end; padding-top: 2px; }
 .widget .tside .btn { font-size: 11.5px; padding: 4px 10px; border-radius: 11px; }
-.alarm-plaque .add-alarm { margin-top: 10px; align-self: flex-start; }
+/* пустое состояние и кнопка добавления: воздух вокруг «Нет будильников» */
+.alarm-days > .sub { margin-top: 6px; margin-bottom: 2px; }
+.alarm-days .add-alarm { margin-top: 16px; align-self: flex-start; }
 .widget.timer.done { background: rgba(53, 208, 127, 0.18); }
 .widget .x { position: absolute; top: 6px; right: 8px; color: var(--mut); }
 .grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
