@@ -243,9 +243,9 @@ button.icon.mic .gmic-wrap { flex: none; }
 
 /* Микрофон Эйдоса в фирменных цветах */
 .gmic-wrap { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; }
-.gmic { position: relative; z-index: 2; display: inline-flex; width: 21px; height: 21px; transition: transform .35s cubic-bezier(.34,1.56,.64,1); }
+.gmic { position: relative; z-index: 2; display: inline-flex; width: 21px; height: 21px; color: var(--accent); transition: transform .35s cubic-bezier(.34,1.56,.64,1); }
 .gmic svg { width: 100%; height: 100%; display: block; overflow: visible; }
-.gmic svg path { transition: transform .35s cubic-bezier(.34,1.56,.64,1), opacity .25s; transform-box: fill-box; }
+.gmic svg path, .gmic svg rect { transition: transform .35s cubic-bezier(.34,1.56,.64,1), opacity .25s; transform-box: fill-box; }
 .gmic .g-cap { transform-origin: 50% 100%; }
 .gmic .g-left { transform-origin: 100% 0%; }
 .gmic .g-right { transform-origin: 0% 0%; }
@@ -256,20 +256,20 @@ button:hover > .gmic-wrap .g-right { transform: translateX(.4px) rotate(4deg); }
 button:active > .gmic-wrap .gmic { transform: scale(.86); }
 /* слушаю: капсула растёт под громкость голоса, вокруг расходятся цветные волны */
 .gwaves { position: absolute; inset: -6px; z-index: 0; pointer-events: none; }
-.gwaves i { position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--brand-1); opacity: 0; }
-.gwaves i:nth-child(2) { border-color: var(--brand-2); }
-.gwaves i:nth-child(3) { border-color: var(--brand-3); }
+.gwaves i { position: absolute; inset: 0; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--accent) 85%, transparent); opacity: 0; }
+.gwaves i:nth-child(2) { border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
+.gwaves i:nth-child(3) { border-color: color-mix(in srgb, var(--accent) 38%, transparent); }
 [data-state="listening"] .gwaves i { animation: gwave 1.8s cubic-bezier(.2,.7,.3,1) infinite; }
 [data-state="listening"] .gwaves i:nth-child(2) { animation-delay: .6s; }
 [data-state="listening"] .gwaves i:nth-child(3) { animation-delay: 1.2s; }
 @keyframes gwave { 0% { transform: scale(.55); opacity: .75; } 100% { transform: scale(1.45); opacity: 0; } }
 [data-state="listening"] .gmic { transform: scale(calc(1 + var(--lvl, 0) * .22)); transition-duration: .08s; }
 [data-state="listening"] .g-cap { animation: gbreath 1.4s ease-in-out infinite; }
-[data-state="listening"] .g-stem { stroke: var(--brand-3); filter: drop-shadow(0 0 3px rgba(79,209,255,.8)); }
+[data-state="listening"] .g-stem { stroke: var(--accent); filter: drop-shadow(0 0 3px color-mix(in srgb, var(--accent) 80%, transparent)); }
 @keyframes gbreath { 50% { transform: scaleY(1.07); } }
 /* распознаю: четырёхцветное кольцо крутится, микрофон слегка приглушён */
 .gspin { position: absolute; inset: -5px; z-index: 1; border-radius: 50%; opacity: 0; pointer-events: none;
-  background: conic-gradient(var(--brand-1) 0 25%, var(--brand-2) 0 50%, var(--brand-3) 0 75%, var(--brand-4) 0);
+  background: conic-gradient(var(--accent) 0 25%, color-mix(in srgb, var(--accent) 55%, transparent) 0 50%, var(--accent) 0 75%, color-mix(in srgb, var(--accent) 30%, transparent) 0);
   -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
   mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); transition: opacity .25s; }
 [data-state="transcribing"] .gspin { opacity: 1; animation: gspin .9s linear infinite; }
@@ -453,12 +453,8 @@ input:-webkit-autofill, textarea:-webkit-autofill { -webkit-text-fill-color: var
 .icon.del.armed { width: auto; padding: 0 8px; color: var(--err); background: rgba(255, 90, 95, 0.14); border-radius: 9px; }
 .chatitem .icon.armed { opacity: 1; width: auto; padding: 0 6px; color: var(--err); }
 
-.gmic .g-spark { transform-origin: 50% 50%; transition: transform .35s cubic-bezier(.34,1.56,.64,1), opacity .25s; }
-button:hover > .gmic-wrap .g-spark { transform: rotate(45deg) scale(1.25); }
-[data-state="listening"] .g-spark { animation: idos-spark 1.4s ease-in-out infinite; }
-@keyframes idos-spark { 0%, 100% { opacity: .5; transform: scale(.8); } 50% { opacity: 1; transform: rotate(90deg) scale(1.3); } }
-.gmic svg { filter: drop-shadow(0 0 4px rgba(124, 140, 255, .35)); }
-[data-state="listening"] .gmic svg { filter: drop-shadow(0 0 calc(4px + var(--lvl, 0) * 10px) rgba(124, 140, 255, .75)); }
+/* в покое иконка плоская, как все монолинейные; при слушании — акцентное свечение под громкость */
+[data-state="listening"] .gmic svg { filter: drop-shadow(0 0 calc(4px + var(--lvl, 0) * 10px) color-mix(in srgb, var(--accent) 75%, transparent)); }
 
 /* выбор модели в окне чата: пилюля целиком окрашивается акцентом активной темы
    (фон, рамка, точка, подпись, стрелка); enhanceSelect кладёт класс modelpick и на

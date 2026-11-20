@@ -80,20 +80,16 @@ export function toast(text, kind = "info") {
   setTimeout(() => t.remove(), 3700);
 }
 
-// Собственный микрофон Эйдоса: капсула с градиентом фирменных цветов (голубой → синий → фиолетовый),
-// блик-«искра» и дужка держателя. Состояния (data-state на кнопке): idle — покой, listening — капсула
-// «дышит» под громкость голоса и расходятся волны, transcribing — вокруг бежит градиентное кольцо.
-const GMIC_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true">' +
-  '<defs>' +
-  '<linearGradient id="idosMicCap" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" stop-color="#4fd1ff"/><stop offset="0.55" stop-color="#7c8cff"/><stop offset="1" stop-color="#b46cff"/></linearGradient>' +
-  '<linearGradient id="idosMicArc" gradientUnits="userSpaceOnUse" x1="5" y1="12" x2="19" y2="12"><stop offset="0" stop-color="#7c8cff"/><stop offset="1" stop-color="#b46cff"/></linearGradient>' +
-  '</defs>' +
-  '<path class="g-cap" fill="url(#idosMicCap)" d="M12 2.4a3.6 3.6 0 0 1 3.6 3.6v5.9a3.6 3.6 0 0 1-7.2 0V6A3.6 3.6 0 0 1 12 2.4z"/>' +
-  '<path class="g-shine" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="1.3" stroke-linecap="round" d="M10.5 5.6v2.6"/>' +
-  '<path class="g-spark" fill="#fff" fill-opacity=".85" d="M13.6 4.3l.32.78.78.32-.78.32-.32.78-.32-.78-.78-.32.78-.32z"/>' +
-  '<path class="g-left" fill="none" stroke="url(#idosMicArc)" stroke-width="1.9" stroke-linecap="round" d="M5.6 11.6a6.4 6.4 0 0 0 6.4 6.4"/>' +
-  '<path class="g-right" fill="none" stroke="url(#idosMicArc)" stroke-width="1.9" stroke-linecap="round" d="M12 18a6.4 6.4 0 0 0 6.4-6.4"/>' +
-  '<path class="g-stem" fill="none" stroke="#b46cff" stroke-width="1.9" stroke-linecap="round" d="M12 18v3.1M9.4 21.3h5.2"/>' +
+// Собственный микрофон Эйдоса в общем монолинейном стиле гайдбука: сетка 24, stroke 1.7,
+// currentColor — цвет ведёт себя как у всех иконок и следует акценту активной темы.
+// Классы g-cap/g-left/g-right/g-stem читает app.css и island.css (анимации состояний).
+// Состояния (data-state на кнопке): idle — покой, listening — капсула «дышит» под громкость
+// голоса и расходятся волны, transcribing — вокруг бежит кольцо распознавания.
+const GMIC_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<rect class="g-cap" x="9.2" y="3.3" width="5.6" height="10.4" rx="2.8"/>' +
+  '<path class="g-left" d="M5.6 11.6a6.4 6.4 0 0 0 6.4 6.4"/>' +
+  '<path class="g-right" d="M12 18a6.4 6.4 0 0 0 6.4-6.4"/>' +
+  '<path class="g-stem" d="M12 18v3.1M9.4 21.3h5.2"/>' +
   '</svg>';
 
 export function micIcon() {
