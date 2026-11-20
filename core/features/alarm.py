@@ -150,7 +150,9 @@ class Alarm(Feature):
     # ------------------------------------------------------------ громкость и звук
 
     def _cfg(self) -> dict[str, Any]:
-        raw = self.settings.get("alarm") if isinstance(self.settings, dict) else {}
+        # self.settings — объект Settings (не dict): dotted get возвращает группу с учётом пользовательских значений
+        get = getattr(self.settings, "get", None)
+        raw = get("alarm") if callable(get) else {}
         cfg = dict(raw) if isinstance(raw, dict) else {}
         cfg.setdefault("melody", "Kalimbells.mp3")
         cfg.setdefault("volume", 70)
@@ -191,7 +193,10 @@ class Alarm(Feature):
 
     def _play(self, alarm: dict[str, Any]) -> None:
         """Звук будильника: старт через 5 с после пробуждения (аудио-драйвер
-        инициализируется пару секунд), громкость через мастер-канал, повторы."""
+        инициализируется пару секунд), громкость нарастает ~10 с до целевой,
+        повторы: N ≥ 1 — суммарно N длин трека, 0 — играет до отключения."""
+        import time
+        import wave as wavemod
         import winsound
 
         cfg = self._cfg()
@@ -206,24 +211,39 @@ class Alarm(Feature):
             # остановили ещё до старта звука: карточка не должна зависнуть навсегда
             bus.emit("alarm.stopped", {"id": alarm.get("id"), "label": alarm.get("label")})
             return
-        _set_impl(0, volume, None)
         try:
             if not wav:
                 bus.card("Будильник", "Не удалось подготовить мелодию — играет системный звук", kind="warn")
                 wav = os.path.join(MEDIA_DIR, "Alarm01.wav")
-            if repeats <= 0:  # бесконечно, пока не остановят
-                while not self._stop_sound.is_set():
-                    winsound.PlaySound(wav, winsound.SND_FILENAME)
+            try:
+                with wavemod.open(wav, "rb") as w:
+                    track = w.getnframes() / max(1, w.getframerate())
+            except Exception:  # noqa: BLE001 — не WAV/не читается: ориентир 30 с
+                track = 30.0
+
+            # старт тихо и подъём до целевой громкости примерно за 10 с
+            start_vol = max(1, min(30, round(volume * 0.2)))
+            _set_impl(0, start_vol, None)
+            winsound.PlaySound(wav, winsound.SND_FILENAME | winsound.SND_LOOP | winsound.SND_ASYNC)
+            started = time.time()
+            deadline = started + 10.0
+            while time.time() < deadline and not self._stop_sound.is_set():
+                frac = min(1.0, 1.0 - (deadline - time.time()) / 10.0)
+                _set_impl(0, round(start_vol + (volume - start_vol) * frac), None)
+                self._stop_sound.wait(0.5)
+            # LOOP играет, пока не остановят; конечное число повторов — по суммарной длительности
+            if repeats > 0:
+                stop_at = started + repeats * max(1.0, track)
+                while time.time() < stop_at and not self._stop_sound.is_set():
+                    self._stop_sound.wait(0.5)
             else:
-                for _ in range(max(1, repeats)):
-                    if self._stop_sound.is_set():
-                        break
-                    winsound.PlaySound(wav, winsound.SND_FILENAME)
+                self._stop_sound.wait()
         except Exception:  # noqa: BLE001 — после пробуждения аудио готовится не сразу: один повтор
             log.warning("alarm sound failed", exc_info=True)
             if not self._stop_sound.is_set():
                 try:
                     self._stop_sound.wait(3.0)
+                    _set_impl(0, volume, None)
                     winsound.PlaySound(wav, winsound.SND_FILENAME)
                 except Exception:  # noqa: BLE001
                     bus.card("Будильник", "Звук не удалось воспроизвести — проверьте аудиоустройство", kind="error")
