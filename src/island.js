@@ -1526,7 +1526,16 @@ function scheduleHit() {
       // бы под раскрытой капсулой: до .cards в потоке 6(margin)+H(остров)-3+64(canvas),
       // целевая высота 14px — сразу под 12px-полоской. Возврат на место — по CSS-переходу.
       cardsBox.style.marginTop = `${-(isl.offsetHeight + 53)}px`;
-      const lr = lip.getBoundingClientRect(); invoke("set_hit_region", { x: Math.round(lr.left), y: 0, width: Math.round(lr.width), height: 12 }); return;
+      // Регион кликов обязан накрывать и всплывшие карточки: иначе кнопки карточки
+      // (Отключить/закрыть) мертвы — клики проходят сквозь окно мимо 12px-полоски.
+      const lr = lip.getBoundingClientRect();
+      let x1 = lr.left, x2 = lr.right, y2 = 12;
+      for (const c of cardsBox.children) {
+        const cr = c.getBoundingClientRect();
+        x1 = Math.min(x1, cr.left); x2 = Math.max(x2, cr.right); y2 = Math.max(y2, cr.bottom);
+      }
+      invoke("set_hit_region", { x: Math.round(x1) - 4, y: 0, width: Math.round(x2 - x1) + 8, height: Math.round(y2) + 8 });
+      return;
     }
     cardsBox.style.marginTop = "";
     let x1 = r.left, y1 = r.top, x2 = r.right, y2 = r.bottom;

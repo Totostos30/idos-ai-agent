@@ -39,14 +39,23 @@ CREATE_NO_WINDOW = 0x08000000
 # Плейер звука: отдельный процесс — держит машину и экран включёнными, играет
 # MCI-алиасом, плавно поднимает громкость; стоп-файл просит его выйти мягко
 # (с восстановлением громкости), при затыке ядро добивает его terminate/kill.
-_SOUND_HELPER_SRC = '''"""Плеер будильника Эйдоса: argv = wav, громкость, повторы, путь стоп-файла."""
+_SOUND_HELPER_SRC = '''"""Плеер будильника Эйдоса: argv = wav, громкость, повторы, стоп-файл, pid ядра."""
 import ctypes, os, sys, time
 
 wav, volume, repeats = sys.argv[1], int(sys.argv[2]), max(0, int(sys.argv[3]))
 stop_flag = sys.argv[4]
+parent_pid = int(sys.argv[5])
 alias = "idalarm"
 winmm = ctypes.windll.winmm
 kernel32 = ctypes.windll.kernel32
+
+def parent_gone():
+    """Ядро умерло (закрыли программу/крш) - сирота звонить не обязана."""
+    h = kernel32.OpenProcess(0x1000, False, parent_pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return True
+    kernel32.CloseHandle(h)
+    return False
 
 def set_master(v):
     from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
@@ -79,6 +88,8 @@ except Exception:
 buf = ctypes.create_unicode_buffer(32)
 opened = False
 for _attempt in range(4):  # после пробуждения аудио готовится не сразу
+    if parent_gone():
+        sys.exit(0)
     if winmm.mciSendStringW('open "%s" type waveaudio alias %s' % (wav, alias), None, 0, 0) == 0:
         opened = True
         break
@@ -106,13 +117,13 @@ try:
                 set_master(round(start_vol + (volume - start_vol) * frac))
             except Exception:
                 prev = None
-        if os.path.exists(stop_flag):
+        if os.path.exists(stop_flag) or parent_gone():
             sys.exit(0)
         time.sleep(0.5)
     limit = repeats if repeats > 0 else None  # 0 - до отключения
     done = 0
     while limit is None or done < limit:
-        if os.path.exists(stop_flag):
+        if os.path.exists(stop_flag) or parent_gone():
             sys.exit(0)
         winmm.mciSendStringW("status %s mode" % alias, buf, 32, 0)
         if buf.value == "stopped":
@@ -246,7 +257,21 @@ class Alarm(Feature):
               f"Register-ScheduledTask -TaskName '{self._task_name(aid)}' -Action $a -Trigger $t "
               f"-Settings $s -Force | Out-Null")
         code, _, err = powershell(ps, 30)
-        return {"ok": code == 0, "error": err.strip()[:200]}
+        if code != 0:
+            return {"ok": False, "error": err.strip()[:200]}
+        # диагностика пробуждения: задача обязана существовать, уметь будить
+        # (WakeToRun) и иметь будущий NextRunTime - иначе машина не проснётся
+        check = (f"$t=Get-ScheduledTask -TaskName '{self._task_name(aid)}' -ErrorAction SilentlyContinue; "
+                 f"if($t){{ $i=Get-ScheduledTaskInfo -TaskName '{self._task_name(aid)}'; "
+                 f"Write-Output ('waketrun=' + $t.Settings.WakeToRun + ' nextrun=' + $i.NextRunTime) }} "
+                 f"else {{ Write-Output 'MISSING' }}")
+        c2, out2, _ = powershell(check, 20)
+        info = out2.strip()
+        if "waketrun=False" in info or "MISSING" in info:
+            log.warning("alarm wake task %s: %s", aid, info)
+        else:
+            log.info("alarm wake task %s: %s", aid, info)
+        return {"ok": True, "error": "", "task": info}
 
     def _unregister_task(self, alarm_id: str) -> None:
         ps = (f"Unregister-ScheduledTask -TaskName '{self._task_name(alarm_id)}' "
@@ -339,7 +364,7 @@ class Alarm(Feature):
         try:
             helper = self._ensure_sound_helper()
             self._sound_proc = subprocess.Popen(
-                [sys.executable, helper, wav, str(volume), str(repeats), str(flag)],
+                [sys.executable, helper, wav, str(volume), str(repeats), str(flag), str(os.getpid())],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 creationflags=CREATE_NO_WINDOW)
             log.info("alarm sound: helper pid %s", self._sound_proc.pid)
@@ -389,7 +414,28 @@ class Alarm(Feature):
             hard.daemon = True
             hard.start()
 
+    def _kill_stale_helpers(self) -> None:
+        """Сироты: плейер пережил смерть ядра (ядро убили без graceful-close).
+        При старте нового ядра гасим всех оставшихся - иначе звонят вечно
+        (повторы 0 = до отключения)."""
+        try:
+            import psutil
+        except ImportError:  # noqa: BLE001 - без psutil сирот не найти, не критично
+            return
+        me = os.getpid()
+        for p in psutil.process_iter(["pid", "cmdline"]):
+            try:
+                cmd = p.info.get("cmdline") or []
+                if p.info["pid"] == me:
+                    continue
+                if any(isinstance(a, str) and a.endswith("alarm_sound.py") for a in cmd):
+                    log.warning("alarm: killing orphaned sound helper pid %s", p.info["pid"])
+                    p.terminate()
+            except Exception:  # noqa: BLE001 - процесс мог исчезнуть
+                continue
+
     def _fire(self, alarm: dict[str, Any]) -> None:
+        log.info("alarm fired: id=%s time=%s label=%r", alarm.get("id"), alarm.get("time"), alarm.get("label"))
         self._firing = {"id": alarm.get("id"), "label": alarm.get("label") or "",
                         "time": alarm.get("time")}
         bus.emit("alarm.fired", {"id": alarm.get("id"), "label": alarm.get("label"),
@@ -428,6 +474,7 @@ class Alarm(Feature):
     async def start(self) -> None:
         self.spawn(self._loop(), "alarm-loop")
         self._unsubscribe.append(bus.on("island.action", self._on_card_action))
+        await asyncio.to_thread(self._kill_stale_helpers)  # сироты прошлой сессии
         # перерегистрация включённых будильников: обновляет действие задачи
         # (например, миграция cmd.exe → wscript у задач, созданных прежней версией)
         for a in self.alarms:
