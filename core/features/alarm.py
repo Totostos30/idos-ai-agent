@@ -227,6 +227,7 @@ class Alarm(Feature):
         self.alarms: list[dict[str, Any]] = []
         self._sound_proc: subprocess.Popen | None = None
         self._firing: dict[str, Any] | None = None  # будильник, звонящий прямо сейчас
+        self._wake_hold = False  # ES_SYSTEM_REQUIRED удерживается (окно перед звонком)
         self._load()
 
     # ------------------------------------------------------------ хранение
@@ -510,6 +511,51 @@ class Alarm(Feature):
             except Exception:  # noqa: BLE001 - процесс мог исчезнуть
                 continue
 
+    def _hold_needed(self) -> bool:
+        """Есть ли включённый будильник в ближайшие 5 минут."""
+        now = _now()
+        for a in self.alarms:
+            if not a.get("enabled"):
+                continue
+            nxt = a.get("next")
+            if not nxt:
+                continue
+            try:
+                fire = datetime.fromisoformat(str(nxt))
+            except ValueError:
+                continue
+            if 0 <= (fire - now).total_seconds() <= 300:
+                return True
+        return False
+
+    def _apply_wake_hold(self, hold: bool) -> None:
+        """ES-состояние per-thread: вызываем всегда на потоке event-loop,
+        чтобы set и clear гарантированно попали в один и тот же поток."""
+        if hold == self._wake_hold:
+            return
+        self._wake_hold = hold
+        try:
+            ctypes.windll.kernel32.SetThreadExecutionState(
+                (0x80000000 | 0x00000001) if hold else 0x80000000)  # ES_CONTINUOUS (+ SYSTEM_REQUIRED)
+        except Exception:  # noqa: BLE001
+            pass
+        log.info("alarm: %s holding system awake (pre-alarm window)",
+                 "start" if hold else "stop")
+
+    async def _wake_hold_loop(self) -> None:
+        """S0 Modern Standby молча пропускает таймеры пробуждения: если машина
+        ушла в standby по простою незадолго до звонка, будильник прозвучит
+        только после ручного пробуждения. За 5 минут до звонка держим
+        ES_SYSTEM_REQUIRED - машина не уйдёт в standby к моменту будильника.
+        Ручной сон это не отменяет (платформа не позволяет), из гибернации (S4)
+        таймеры будят надёжнее."""
+        while True:
+            try:
+                self._apply_wake_hold(self._hold_needed())
+            except Exception:  # noqa: BLE001
+                pass
+            await asyncio.sleep(5)
+
     def _fire(self, alarm: dict[str, Any]) -> None:
         late = 0.0
         try:
@@ -555,6 +601,7 @@ class Alarm(Feature):
 
     async def start(self) -> None:
         self.spawn(self._loop(), "alarm-loop")
+        self.spawn(self._wake_hold_loop(), "alarm-wake-hold")
         self._unsubscribe.append(bus.on("island.action", self._on_card_action))
         await asyncio.to_thread(self._kill_stale_helpers)  # сироты прошлой сессии
         # перерегистрация включённых будильников: обновляет действие задачи

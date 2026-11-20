@@ -193,6 +193,20 @@ class TestSoundHelper(unittest.TestCase):
         self.assertIsNotNone(alarm._sound_proc)
 
 
+class TestPreAlarmHold(AlarmCase):
+    def test_hold_needed_inside_and_outside_window(self):
+        alarm = self._alarm()
+        now = datetime.datetime.now()
+        inside = {"id": "h1", "kind": "once", "time": "00:00", "enabled": True,
+                  "next": (now + datetime.timedelta(minutes=3)).isoformat()}
+        alarm.alarms = [inside]
+        self.assertTrue(alarm._hold_needed())
+        alarm.alarms[0]["next"] = (now + datetime.timedelta(minutes=10)).isoformat()
+        self.assertFalse(alarm._hold_needed())
+        alarm.alarms[0]["enabled"] = False
+        self.assertFalse(alarm._hold_needed())  # выключенный будильник не держит машину
+
+
 class TestNextFireBasics(unittest.TestCase):
     def test_once_evening_sets_tomorrow_morning(self):
         now = datetime.datetime(2026, 11, 20, 23, 50)
