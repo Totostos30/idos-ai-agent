@@ -108,6 +108,7 @@ function setTab(tab) {
   const changed = A.tab !== tab || !main.firstChild;
   A.tab = tab;
   const tok = (A.tok = (A.tok || 0) + 1);
+  document.body.dataset.tab = tab; // фон-слова анимируются только на «Диалоге» (см. app.css)
   nav.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
   // Сразу показываем, что вкладка переключилась, даже если ядро отвечает долго.
   if (changed) main.replaceChildren(el("div", { class: "page" }, el("div", { class: "empty" }, t("Загрузка…"))));

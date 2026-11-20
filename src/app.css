@@ -8,6 +8,9 @@ body.view-app { margin: 0; background: transparent; color: var(--fg); font: 14px
   will-change: transform; animation: words-run 90s linear infinite; }
 .word-field .row span { color: var(--accent); font-weight: 600; letter-spacing: 0.06em; }
 .word-field .row:nth-child(odd) { animation-direction: reverse; }
+/* 5-9 бесконечных анимаций под тяжёлыми страницами рвали прокрутку: бегущие слова
+   нужны только на «Диалоге», на остальных вкладках фон замирает (рисунок не меняется) */
+body[data-tab]:not([data-tab="chat"]) .word-field .row { animation-play-state: paused; }
 @keyframes words-run { from { transform: translateX(0); } to { transform: translateX(-50%); } }
 .titlebar { position: relative; z-index: 2; height: 42px; display: flex; align-items: center; gap: 10px; padding: 0 6px 0 14px; flex: none; user-select: none;
   background: color-mix(in srgb, var(--surface-1) 27%, transparent); border-bottom: 1px solid var(--line); }
