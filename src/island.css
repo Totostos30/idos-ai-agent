@@ -297,8 +297,14 @@ button:disabled { opacity: 0.35; cursor: default; }
 /* расплытая обложка как фон раскрытого плеера */
 .island[data-mode="panel"]::before {
   content: ""; position: absolute; inset: 0; z-index: -1; background: var(--cover) center / cover;
-  filter: blur(42px) saturate(1.6); opacity: 0.32; pointer-events: none; transition: opacity 0.6s;
+  opacity: 0.32; pointer-events: none; transition: opacity 0.6s;
 }
+/* размытая обложка готовится один раз на трек (24px-канвас) и накладывается статичным
+   фоном - не пересчитывается при перемещениях островка; cover-подгонка исключает полосы */
+.island[data-mode="panel"].cover-blur-ok::before {
+  background: var(--cover-blur) center / cover; filter: none; image-rendering: auto;
+}
+.island[data-mode="panel"]:not(.cover-blur-ok)::before { filter: blur(42px) saturate(1.6); }
 .island[data-mode="panel"][data-playing="0"]::before { opacity: 0.16; }
 .island[data-mode="music"]::before {
   content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;

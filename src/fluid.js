@@ -62,6 +62,8 @@ export class Fluid {
   loop(now) {
     requestAnimationFrame(this.loop);
     const st = this.get();
+    // Прокрутка панели: держим последний кадр, не конкурируя с тикером скролла.
+    if (st.scrolling) { this.last = now; return; }
     const waves = st.waves || {};
     const reducedMotion = waves.respect_reduced_motion !== false && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const dt = Math.min(48, now - this.last) / 16.7;

@@ -1336,7 +1336,9 @@ let lastMode = "";
 // Штамп сборки в каждой строке сразу показывает, какой бандл загрузило окно.
 const ISLAND_BUILD = "island-2026-11-19-agent-cards";
 let logHidden = null, logWaiting = false;
+const DEBUG_LOGS = false; // диагностика: true - события островка в консоль и терминал ядра
 function islandLog(message) {
+  if (!DEBUG_LOGS) return;
   const line = `[${ISLAND_BUILD}] ${message}`;
   try { console.log(line); } catch (_) { /* DevTools закрыт */ }
   try { invoke("js_log", { message: line }); } catch (_) { /* браузер без Tauri */ }
@@ -1355,6 +1357,9 @@ function cssStamp() {
 
 function render() {
   if (!isl||S.resizing) return;
+  // Активная прокрутка панели: полный render() сносит скроллируемый DOM и рвёт ленту -
+  // откладываем до окончания (последний вызов побеждает, тикер сам дотягивает и вызывает).
+  if (smoothScrolls.size) { S.renderQueued = true; return; }
   const scrollNodes=()=>[isl,...isl.querySelectorAll('.panel-body,.island-cell,.lyrics-full,.agent-reply')];
   const oldTab=isl.dataset.panelTab;
   const oldDetail=isl.dataset.panelDetail||"";
@@ -1665,15 +1670,20 @@ function toggleFocus() {
 function focusTick() {
   const f = S.focus;
   if (!f || !f.endsAt || f.endsAt - Date.now() / 1000 > 0) return;
+  // карточки смены фаз — те же «напоминания о перерывах»: выключены по умолчанию,
+  // включаются настройкой «Здоровье и фокус» в общих настройках
+  const notify = !!(S.cfg.island && S.cfg.island.health && S.cfg.island.health.enabled);
   if (f.phase === "focus") {
     f.phase = "break";
     f.endsAt = Date.now() / 1000 + (f.breakMin || 5) * 60;
-    pushCard({ title: t("Перерыв"), text: t("Фокус-сессия завершена — {n} минут перерыва", { n: f.breakMin || 5 }), kind: "ok", icon: "ring", timeout: 6 });
-    if (fluid) fluid.bead();
+    if (notify) {
+      pushCard({ title: t("Перерыв"), text: t("Фокус-сессия завершена — {n} минут перерыва", { n: f.breakMin || 5 }), kind: "ok", icon: "ring", timeout: 6 });
+      if (fluid) fluid.bead();
+    }
   } else {
     f.phase = "focus";
     f.endsAt = Date.now() / 1000 + (f.focusMin || 25) * 60;
-    pushCard({ title: t("Фокус-сессия"), text: t("Перерыв закончен — за работу"), kind: "info", icon: "ring", timeout: 5 });
+    if (notify) pushCard({ title: t("Фокус-сессия"), text: t("Перерыв закончен — за работу"), kind: "info", icon: "ring", timeout: 5 });
   }
   saveFocus();
 }
@@ -1758,6 +1768,7 @@ export function mountIsland() {
       booting: !!S.coreStarting,
       idle: m === "idle",
       accent: (waves.color || cs.getPropertyValue("--accent") || "#7c8cff").trim(), bg: cs.backgroundColor,
+      scrolling: smoothScrolls.size > 0,
       rainColor: "rgba(150,190,255,0.9)", away: S.away, rain: S.weather && ["rain", "sleet", "thunder", "snow"].includes(S.weather.kind),
     };
   }, wideDrops);
@@ -1809,11 +1820,10 @@ export function mountIsland() {
     if (!e.target.closest("button,input")) invoke("show_main", { tab: "chat" });
   });
   // Плавная прокрутка колесом в панели: нативные скачки по ~100 px за «щёлк» дёргают.
-  // Позиция обновляется фиксированным тикером 60 раз в секунду с постоянной скоростью —
-  // без экспоненциальных пульсаций (рывок после щелчка и затухание) и без привязки к
-  // герцовке экрана, поэтому глаз не видит подёргиваний.
+  // Позиция обновляется тикером requestAnimationFrame (кадр = vsync) с постоянной скоростью,
+  // нормированной к реальному dt, — ровно на любой герцовке и без пульсаций.
   const smoothScrolls = new Map();
-  let scrollTicker = 0;
+  let scrollRaf = 0, scrollLast = 0;
   function scrollableUnder(node) {
     while (node && node !== isl) {
       if (node.nodeType === 1) {
@@ -1824,15 +1834,18 @@ export function mountIsland() {
     }
     return null;
   }
-  function tickIslandScroll() {
+  function tickIslandScroll(now) {
+    const dt = scrollLast ? Math.min(48, now - scrollLast) : 16.7;
+    scrollLast = now;
+    const step = 12 * (dt / 16.7); // px за кадр, нормировано к 60 Гц — ровно на любой герцовке
     for (const [el, st] of smoothScrolls) {
       const d = st.target - el.scrollTop;
       if (Math.abs(d) < 1) { el.scrollTop = st.target; smoothScrolls.delete(el); continue; }
-      // хвост дотягивает точно, основная лента идёт с постоянной скоростью (до 720 px/с)
-      const step = Math.abs(d) <= 5 ? d : Math.sign(d) * Math.min(Math.abs(d) * 0.25, 12);
-      el.scrollTop += step;
+      // постоянная скорость ленты, хвост дотягивает точно
+      el.scrollTop += Math.sign(d) * (Math.abs(d) <= 5 ? Math.abs(d) : Math.min(step, Math.abs(d)));
     }
-    if (!smoothScrolls.size) { clearInterval(scrollTicker); scrollTicker = 0; }
+    if (!smoothScrolls.size) { scrollRaf = 0; if (S.renderQueued) { S.renderQueued = false; render(); } return; }
+    scrollRaf = requestAnimationFrame(tickIslandScroll);
   }
   function smoothIslandWheel(e) {
     if (e.ctrlKey) return; // зум браузера не перехватываем
@@ -1843,7 +1856,7 @@ export function mountIsland() {
     const step = Math.max(-240, Math.min(240, lines * 0.7)); // мягче нативных ~120 px за «щёлк»
     let st = smoothScrolls.get(el);
     if (!st) { st = { target: el.scrollTop }; smoothScrolls.set(el, st); }
-    if (!scrollTicker) scrollTicker = setInterval(tickIslandScroll, 1000 / 60);
+    if (!scrollRaf) { scrollLast = 0; scrollRaf = requestAnimationFrame(tickIslandScroll); }
     const max = el.scrollHeight - el.clientHeight;
     st.target = Math.max(0, Math.min(max, st.target + step));
   }
@@ -1960,14 +1973,48 @@ export function mountIsland() {
     // Completion alerts (sticky, with dismiss action) are sent by core as island.card.
     render();
   });
-  core.on("media.state", (m) => { const old=S.media.track_id||S.media.title;S.media=m||{active:false};if(!S.media.active){S.musicView="auto";S.lyricsKey=null;S.lyricsData=null;S.lyric="";}else if(old!==(S.media.track_id||S.media.title)){S.lyricsKey=null;loadTrackLyrics();}render(); });
+  // Размытая обложка готовится один раз на трек (24px-канвас, браузер сам растягивает
+  // с мягким градиентом) и накладывается статичным фоном - не пересчитывается при
+  // перемещениях островка; размер подгоняется cover-ом, чёрных полос не бывает.
+  let coverBlurSrc = "";
+  function updateCoverBlur() {
+    const raw = S.media.active ? S.media.cover : "";
+    const url = typeof raw === "string" ? raw : "";
+    if (!url || !(url.startsWith("blob:") || url.startsWith("data:") || url.startsWith("http") || url.startsWith("asset:") || url.startsWith("http://127.0.0.1"))) {
+      coverBlurSrc = ""; isl.classList.remove("cover-blur-ok"); return;
+    }
+    if (url === coverBlurSrc) return;
+    coverBlurSrc = url;
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const c = document.createElement("canvas");
+        c.width = 24; c.height = 24;
+        const ctx = c.getContext("2d");
+        const sc = Math.max(24 / img.width, 24 / img.height);
+        ctx.drawImage(img, (24 - img.width * sc) / 2, (24 - img.height * sc) / 2, img.width * sc, img.height * sc);
+        isl.style.setProperty("--cover-blur", `url("${c.toDataURL("image/jpeg", 0.7)}")`);
+        isl.classList.add("cover-blur-ok");
+      } catch (_) { coverBlurSrc = ""; isl.classList.remove("cover-blur-ok"); }
+    };
+    img.onerror = () => { coverBlurSrc = ""; isl.classList.remove("cover-blur-ok"); };
+    img.src = url;
+  }
+  updateCoverBlur();
+  core.on("media.state", (m) => { const old=S.media.track_id||S.media.title;S.media=m||{active:false};updateCoverBlur();if(!S.media.active){S.musicView="auto";S.lyricsKey=null;S.lyricsData=null;S.lyric="";}else if(old!==(S.media.track_id||S.media.title)){S.lyricsKey=null;loadTrackLyrics();}render(); });
   core.on("media.position", (p) => { if (S.media) { if(p.track_id&&p.track_id!==S.media.track_id)return;S.media.position = p.position;syncLyric(); if (mode() === "panel" && S.tab === "now") tickNow(); } });
+  let lastLvl = "", lastBass = "", lastLevelsAt = 0;
   core.on("media.levels", (d) => {
     S.bands = d.bands || S.bands;
     const avg = S.bands.length ? S.bands.reduce((a, b) => a + (b || 0), 0) / S.bands.length : 0;
     const bass = S.bands.length ? Math.max(S.bands[0] || 0, S.bands[1] || 0) : 0;
-    isl.style.setProperty("--lvl", (S.media.playing ? Math.min(1, avg * 1.3) : 0).toFixed(3));
-    isl.style.setProperty("--bass", (S.media.playing ? Math.min(1, bass) : 0).toFixed(3));
+    const lv = (S.media.playing ? Math.min(1, avg * 1.3) : 0).toFixed(3), bs = (S.media.playing ? Math.min(1, bass) : 0).toFixed(3);
+    // запись стиля на корень островка пересчитывает всё дерево - не чаще 10 Гц и только при изменении
+    if ((lv !== lastLvl || bs !== lastBass) && Date.now() - lastLevelsAt >= 100) {
+      lastLvl = lv; lastBass = bs; lastLevelsAt = Date.now();
+      isl.style.setProperty("--lvl", lv);
+      isl.style.setProperty("--bass", bs);
+    }
   });
   core.on('media.lyrics',d=>{if(d?.track_id&&d.track_id!==S.media.track_id)return;if(d?.lines||d?.plain){S.lyricsData=d;syncLyric();}else S.lyric=d?.line||d?.text||'';if(mode()==='panel'||mode()==='music')render();});
   core.on("alarm.changed", (list) => { S.alarms = list || []; render(); });
