@@ -563,7 +563,7 @@ async function renderSettings() {
   if (settingsMode === "basic") {
     main.replaceChildren(el("div", { class: "page settings-page" }, header,
       el("div", { class: "settings-overview" },
-        themeBox(cfg), langBox(), weatherCityBox(cfg)),
+        themeBox(cfg), langBox(), weatherCityBox(cfg), healthBox(cfg)),
       alarmBox(cfg),
       voiceBox(), islandPartsBox(cfg)));
     return;
@@ -876,6 +876,24 @@ function alarmBox(cfg) {
       el("label", { class: "row" }, t("Уведомление на экране входа"), toastSwitch));
   })();
   return box;
+}
+
+function healthBox(cfg) {
+  const H = (cfg.island && cfg.island.health) || {};
+  const setHealth = async (patch) => {
+    const r = await core.try("settings.update", { values: { "island.health": Object.assign({}, H, patch) } });
+    if (r && r.error) toast(r.error, "error"); else toast(t("Сохранено"), "ok");
+  };
+  const sw = el("label", { class: "switch" },
+    el("input", { type: "checkbox", checked: !!H.enabled, onchange: (e) => setHealth({ enabled: e.target.checked }) }), el("i"));
+  const select = el("select", { class: "field", "aria-label": t("Интервал перерывов"), onchange: (e) => setHealth({ interval: Number(e.target.value) }) },
+    [20, 30, 45, 60].map((m) => el("option", { value: m, selected: (H.interval || 45) === m }, m + " " + t("мин"))));
+  return el("section", { class: "box healthbox" },
+    el("h3", {}, el("span", { class: "gr", title: "Ὑγίεια - здоровье" }, "Ὑγίεια ·"), t(" Здоровье и фокус")),
+    el("div", { class: "settings-overview" },
+      el("label", { class: "row" }, t("Напоминания о перерывах и фокус-сессиях"), sw),
+      H.enabled ? el("label", { class: "row" }, t("Интервал перерывов"), select) : null,
+      el("div", { class: "mut small" }, t("Выключено по умолчанию"))));
 }
 
 function voiceBox(advanced = false) {
@@ -1192,7 +1210,9 @@ export function mountApp() {
   // Отладка окна приложения в терминал ядра: штамп сборки + адрес.
   // Свои штампы у островка и окна приложения разные — сразу видно свежесть каждого.
   const APP_BUILD = "app-2026-11-19-agent-cards";
+  const DEBUG_LOGS = false; // диагностика: true - события окна в консоль и терминал ядра
   const appLog = (m) => {
+    if (!DEBUG_LOGS) return;
     const line = `[${APP_BUILD}] ${m}`;
     try { console.log(line); } catch (_) { /* DevTools закрыт */ }
     try { invoke("js_log", { message: line }); } catch (_) { /* браузер без Tauri */ }
