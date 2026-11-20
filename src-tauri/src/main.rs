@@ -558,6 +558,20 @@ fn js_log(window: WebviewWindow, message: String) {
     println!("[js:{}] {}", window.label(), message);
 }
 
+// Открыть папку в проводнике (мелодии будильника и подобные пользовательские файлы)
+#[tauri::command]
+fn open_folder(path: String) -> Result<(), String> {
+    if path.trim().is_empty() {
+        return Err("Путь не указан".into());
+    }
+    std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+    std::process::Command::new("explorer.exe")
+        .arg(&path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn set_capture_visible(app: AppHandle, visible: bool) -> Result<(), String> {
     set_capture_hidden(&island(&app)?, !visible);
@@ -833,6 +847,7 @@ fn main() {
             island_place,
             island_visible,
             js_log,
+            open_folder,
             set_capture_visible,
             monitors,
             show_main,

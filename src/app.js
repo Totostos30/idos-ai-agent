@@ -818,8 +818,7 @@ const GENDER = { "м": "мужской", "ж": "женский" };
 function alarmBox(cfg) {
   const cfgA = cfg.alarm || {};
   const box = el("section", { class: "box alarmbox" },
-    el("h3", {}, el("span", { class: "gr", title: "Ὕπνος — бог сна" }, "Ὕπνος ·"), t(" Будильник")),
-    el("div", { class: "mut small" }, t("Загружаю мелодии…")));
+    el("h3", {}, el("span", { class: "gr", title: "Ὕπνος — бог сна" }, "Ὕπνος ·"), t(" Будильник")));
   const body = el("div", { class: "settings-overview" });
   box.append(body);
   (async () => {
@@ -827,7 +826,7 @@ function alarmBox(cfg) {
     if (!box.isConnected) return;
     const melodies = (info && info.melodies) || [];
     if (!melodies.length) {
-      body.replaceChildren(el("div", { class: "mut small" }, t("Стандартные мелодии Windows не найдены")));
+      body.replaceChildren(el("div", { class: "mut small" }, t("Мелодии не найдены — положите файлы в папку звуков")));
       return;
     }
     const save = async (key, value) => {
@@ -835,8 +834,17 @@ function alarmBox(cfg) {
       if (r && r.error) toast(r.error, "error"); else toast(t("Сохранено: ") + key, "ok");
     };
     const current = cfgA.melody || "Alarm01.wav";
+    // стандартные мелодии различимы по имени, свои - без расширения
+    const niceName = (f) => {
+      const base = f.replace(/\.(wav|mp3|wma|m4a)$/i, "");
+      const m = base.toLowerCase().match(/^(alarm|ring|notify)(\d+)$/);
+      if (m) return { alarm: "Стандартный ", ring: "Звонок ", notify: "Уведомление " }[m[1]] + parseInt(m[2], 10);
+      return { chimes: "Перезвон", chord: "Аккорд", ding: "Сигнал" }[base.toLowerCase()] || base;
+    };
+    const folder = el("button", { class: "icon square", type: "button", title: t("Открыть папку с мелодиями"),
+      onclick: () => invoke("open_folder", { path: info.sounds_dir || "" }) }, iconNode("folder", 16));
     const select = el("select", { class: "field", "aria-label": t("Мелодия будильника") },
-      melodies.map((f) => el("option", { value: f, selected: f === current }, f.replace(/\.wav$/i, ""))));
+      melodies.map((f) => el("option", { value: f, selected: f === current }, niceName(f))));
     select.onchange = () => save("alarm.melody", select.value);
     // числовые поля сохраняются по мере ввода (с дебаунсом) и по change — иначе
     // значение терялось, если не увести фокус с поля перед срабатыванием будильника
@@ -861,7 +869,7 @@ function alarmBox(cfg) {
       el("input", { type: "checkbox", checked: cfgA.lock_toast !== false,
         onchange: (e) => save("alarm.lock_toast", e.target.checked) }), el("i"));
     body.replaceChildren(
-      el("label", { class: "row" }, t("Мелодия"), select),
+      el("label", { class: "row" }, t("Мелодия"), el("span", { class: "row melody-pick" }, select, folder)),
       el("label", { class: "row" }, t("Громкость"), volume),
       el("label", { class: "row" }, t("Повторов мелодии"), repeats,
         el("span", { class: "mut small" }, t("0 — играть, пока не остановите"))),
