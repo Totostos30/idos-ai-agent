@@ -1808,9 +1808,12 @@ export function mountIsland() {
     if (mode() === "panel" || mode() === "bar") return;
     if (!e.target.closest("button,input")) invoke("show_main", { tab: "chat" });
   });
-  // Плавная прокрутка колесом в панели: нативные скачки по ~100 px за «щёлк» дёргают,
-  // поэтому колесо перехватывается и позиция доводится анимацией по кадрам.
-  const smoothScrolls = new WeakMap();
+  // Плавная прокрутка колесом в панели: нативные скачки по ~100 px за «щёлк» дёргают.
+  // Позиция обновляется фиксированным тикером 60 раз в секунду с постоянной скоростью —
+  // без экспоненциальных пульсаций (рывок после щелчка и затухание) и без привязки к
+  // герцовке экрана, поэтому глаз не видит подёргиваний.
+  const smoothScrolls = new Map();
+  let scrollTicker = 0;
   function scrollableUnder(node) {
     while (node && node !== isl) {
       if (node.nodeType === 1) {
@@ -1821,13 +1824,15 @@ export function mountIsland() {
     }
     return null;
   }
-  function easeIslandScroll(el) {
-    const st = smoothScrolls.get(el);
-    if (!st) return;
-    const left = st.target - el.scrollTop;
-    if (Math.abs(left) < 1) { el.scrollTop = st.target; smoothScrolls.delete(el); return; }
-    el.scrollTop += left * 0.24;
-    st.raf = requestAnimationFrame(() => easeIslandScroll(el));
+  function tickIslandScroll() {
+    for (const [el, st] of smoothScrolls) {
+      const d = st.target - el.scrollTop;
+      if (Math.abs(d) < 1) { el.scrollTop = st.target; smoothScrolls.delete(el); continue; }
+      // хвост дотягивает точно, основная лента идёт с постоянной скоростью (до 720 px/с)
+      const step = Math.abs(d) <= 5 ? d : Math.sign(d) * Math.min(Math.abs(d) * 0.25, 12);
+      el.scrollTop += step;
+    }
+    if (!smoothScrolls.size) { clearInterval(scrollTicker); scrollTicker = 0; }
   }
   function smoothIslandWheel(e) {
     if (e.ctrlKey) return; // зум браузера не перехватываем
@@ -1837,11 +1842,8 @@ export function mountIsland() {
     const lines = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * el.clientHeight : e.deltaY;
     const step = Math.max(-240, Math.min(240, lines * 0.7)); // мягче нативных ~120 px за «щёлк»
     let st = smoothScrolls.get(el);
-    if (!st) {
-      st = { target: el.scrollTop, raf: 0 };
-      smoothScrolls.set(el, st);
-      st.raf = requestAnimationFrame(() => easeIslandScroll(el));
-    }
+    if (!st) { st = { target: el.scrollTop }; smoothScrolls.set(el, st); }
+    if (!scrollTicker) scrollTicker = setInterval(tickIslandScroll, 1000 / 60);
     const max = el.scrollHeight - el.clientHeight;
     st.target = Math.max(0, Math.min(max, st.target + step));
   }
