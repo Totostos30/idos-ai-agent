@@ -1075,7 +1075,7 @@ function buildWordField() {
     row.style.top = (r * laneH) + "%";
     row.style.height = laneH + "%";
     let half = "", i = r, width = 0;
-    const target = Math.max(1000, (window.innerWidth || 1200) * 1.1);
+    const target = Math.max(1400, (window.innerWidth || 1200) * 1.25);
     while (width < target && i < 500) {
       const w = pool[i % BG_WORDS.length];
       i += 3;
