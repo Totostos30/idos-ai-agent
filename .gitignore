@@ -37,3 +37,4 @@ tools/gigastt/
 /handoff
 .DS_Store
 Thumbs.db
+.zcode/
