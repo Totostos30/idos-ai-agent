@@ -1758,9 +1758,12 @@ export function mountIsland() {
   const wideDrops = el("canvas", { class: "wide-drops" });
   lip = el("div", { class: "lip" });
   root.append(lip, isl, cv, wideDrops, cardsBox);
+  let fluidCs = null, fluidCsAt = 0;
   fluid = new Fluid(isl, cv, () => {
     const m = mode();
-    const cs = getComputedStyle(isl);
+    // getComputedStyle каждый кадр форсирует пересчёт стилей: кэш на 250 мс
+    if (!fluidCs || performance.now() - fluidCsAt > 250) { fluidCs = getComputedStyle(isl); fluidCsAt = performance.now(); }
+    const cs = fluidCs;
     const waves = S.cfg.island.waves || {};
     return {
       hidden: root.classList.contains("hidden"),
@@ -1776,13 +1779,25 @@ export function mountIsland() {
       rainColor: "rgba(150,190,255,0.9)", away: S.away, rain: S.weather && ["rain", "sleet", "thunder", "snow"].includes(S.weather.kind),
     };
   }, wideDrops);
-  const onCursor = (x, y) => {
+  // Курсор: батчим через rAF (один проход на кадр вместо шторма на каждый mousemove),
+  // один чтение прямоугольника, записи --px/--py только когда персонаж виден и значение
+  // изменилось - иначе каждая запись инвалидирует стили всего дерева и :hover запаздывает.
+  let cursorRaf = 0, cursorX = 0, cursorY = 0, lastPx = "", lastPy = "";
+  const applyCursor = () => {
+    cursorRaf = 0;
+    const x = cursorX, y = cursorY;
     fluid.setCursor(x, y);
     updateNear(x, y);
+    if (root.classList.contains("hidden") || mode() === "panel" || mode() === "bar") return;
     const r = isl.getBoundingClientRect();
-    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-    isl.style.setProperty("--px", Math.max(-1, Math.min(1, (x - cx) / 260)).toFixed(3));
-    isl.style.setProperty("--py", Math.max(-1, Math.min(1, (y - cy) / 160)).toFixed(3));
+    const px = Math.max(-1, Math.min(1, (x - r.left - r.width / 2) / 260)).toFixed(3);
+    const py = Math.max(-1, Math.min(1, (y - r.top - r.height / 2) / 160)).toFixed(3);
+    if (px !== lastPx) { isl.style.setProperty("--px", px); lastPx = px; }
+    if (py !== lastPy) { isl.style.setProperty("--py", py); lastPy = py; }
+  };
+  const onCursor = (x, y) => {
+    cursorX = x; cursorY = y;
+    if (!cursorRaf) cursorRaf = requestAnimationFrame(applyCursor);
   };
   document.addEventListener("mousemove", (e) => onCursor(e.clientX, e.clientY));
   listen("island-cursor", (p) => { if (Array.isArray(p)) onCursor(p[0], p[1]); else if (p) onCursor(p.x, p.y); });

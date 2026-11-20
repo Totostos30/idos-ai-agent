@@ -318,8 +318,15 @@ fn hit_loop(app: AppHandle) {
             if let Some((x, y)) = cursor_in_window(&app, &window) {
                 if (x - last_cursor.0).abs() > 1.0 || (y - last_cursor.1).abs() > 1.0 {
                     last_cursor = (x, y);
-                    if y < 420.0 {
-                        let _ = window.emit("island-cursor", (x, y));
+                    // Событие нужно только когда курсор над островком (окно - узкая полоса
+                    // во всю ширину): раньше летело со всего верха экрана (y < 420) и
+                    // дублировало mousemove, заставляя JS пересчитывать стили впустую.
+                    if let Ok(size) = window.outer_size() {
+                        let scale = window.scale_factor().unwrap_or(1.0);
+                        let h = size.height as f64 / scale;
+                        if y >= 0.0 && y <= h + 2.0 {
+                            let _ = window.emit("island-cursor", (x, y));
+                        }
                     }
                 }
             }

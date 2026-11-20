@@ -96,14 +96,21 @@ export class Fluid {
     if (this.quiet(st) && this.frame % 2) return;
     this.last = now;
 
-    const W = this.isl.offsetWidth;
+    // Ширина и стили - из кэша (200 мс): чтение каждый кадр форсирует layout
+    // и конкурирует со скроллом и hover-пересчётами.
+    if (!this._geoAt || now - this._geoAt > 200) {
+      this._W = this.isl.offsetWidth;
+      this._cs = getComputedStyle(this.isl);
+      this._geoAt = now;
+    }
+    const W = this._W;
     if (!W) return;
     // Смена ширины острова (открытие/закрытие панели, сжатие капсулы) НЕ сбрасывает
     // волны: позиции шипов считаются от текущей ширины каждый кадр и растягиваются
     // вместе с краем, а нулевание visibility давало дёрганье в такт анимации.
     const dpr = window.devicePixelRatio || 1;
     resizeCanvas(this.cv, W, H, dpr);
-    const cs = getComputedStyle(this.isl);
+    const cs = this._cs;
     const R = Math.min(parseFloat(cs.borderBottomLeftRadius) || 18, this.isl.offsetHeight / 2);
     const a = R * 0.75, b = W - R * 0.75, span = Math.max(1, b - a);
     const t = now / 1000;
