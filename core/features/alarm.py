@@ -11,6 +11,7 @@ date — конкретная дата и время. Экран входа не
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import json
 import logging
 import os
@@ -21,6 +22,8 @@ from typing import Any
 from .. import config
 from ..bus import bus
 from ..util import powershell
+
+_winmm = ctypes.windll.winmm
 from . import Feature
 
 log = logging.getLogger("idos.alarm")
@@ -191,18 +194,40 @@ class Alarm(Feature):
             log.debug("melody conversion failed for %s", src, exc_info=True)
             return None
 
+    def _mci(self, cmd: str) -> int:
+        try:
+            return int(_winmm.mciSendStringW(cmd, None, 0, 0))
+        except Exception:  # noqa: BLE001 - любая ошибка MCI трактуется как сбой
+            return 1
+
+    def _mci_mode(self, alias: str) -> str:
+        buf = ctypes.create_unicode_buffer(32)
+        try:
+            _winmm.mciSendStringW(f"status {alias} mode", buf, 32, 0)
+        except Exception:  # noqa: BLE001
+            return ""
+        return buf.value
+
     def _play(self, alarm: dict[str, Any]) -> None:
         """Звук будильника: старт через 5 с после пробуждения (аудио-драйвер
         инициализируется пару секунд), громкость нарастает ~10 с до целевой,
         повторы: N ≥ 1 — суммарно N длин трека, 0 — играет до отключения."""
         import time
         import wave as wavemod
-        import winsound
+
+        try:  # pycaw требует COM в каждом потоке (ядро работает в MTA)
+            import comtypes
+            comtypes.CoInitialize()
+        except Exception:  # noqa: BLE001 - без COM громкость не трогаем, звук всё равно играет
+            pass
+        import time
+        import wave as wavemod
 
         cfg = self._cfg()
         wav = self._convert_to_wav(self._melody_path(str(cfg.get("melody") or "Kalimbells.mp3")))
         volume = max(0, min(100, int(cfg.get("volume", 70))))
         repeats = max(0, int(cfg.get("repeats", 1)))
+        alias = "idalarm"
 
         from .mixer import _sessions_impl, _set_impl
         prev_volume = _sessions_impl().get("master")
@@ -213,42 +238,58 @@ class Alarm(Feature):
             return
         try:
             if not wav:
-                bus.card("Будильник", "Не удалось подготовить мелодию — играет системный звук", kind="warn")
+                bus.card("Будильник", "Не удалось подготовить мелодию - играет системный звук", kind="warn")
                 wav = os.path.join(MEDIA_DIR, "Alarm01.wav")
             try:
                 with wavemod.open(wav, "rb") as w:
                     track = w.getnframes() / max(1, w.getframerate())
-            except Exception:  # noqa: BLE001 — не WAV/не читается: ориентир 30 с
+            except Exception:  # noqa: BLE001 - не WAV/не читается: ориентир 30 с
                 track = 30.0
 
-            # старт тихо и подъём до целевой громкости примерно за 10 с
-            start_vol = max(1, min(30, round(volume * 0.2)))
-            _set_impl(0, start_vol, None)
-            winsound.PlaySound(wav, winsound.SND_FILENAME | winsound.SND_LOOP | winsound.SND_ASYNC)
-            started = time.time()
-            deadline = started + 10.0
-            while time.time() < deadline and not self._stop_sound.is_set():
-                frac = min(1.0, 1.0 - (deadline - time.time()) / 10.0)
-                _set_impl(0, round(start_vol + (volume - start_vol) * frac), None)
-                self._stop_sound.wait(0.5)
-            # LOOP играет, пока не остановят; конечное число повторов — по суммарной длительности
-            if repeats > 0:
-                stop_at = started + repeats * max(1.0, track)
-                while time.time() < stop_at and not self._stop_sound.is_set():
+            # открыть с повторами: после пробуждения аудио готовится не сразу
+            opened = False
+            for _attempt in range(4):
+                if self._stop_sound.is_set():
+                    return
+                opened = self._mci(f'open "{wav}" type waveaudio alias {alias}') == 0
+                if opened:
+                    break
+                self._stop_sound.wait(3.0)
+            if not opened:
+                bus.card("Будильник", "Звук не удалось воспроизвести - проверьте аудиоустройство", kind="error")
+                return
+
+            try:
+                # старт тихо и подъём до целевой громкости примерно за 10 с
+                start_vol = max(1, min(30, round(volume * 0.2)))
+                _set_impl(0, start_vol, None)
+                self._mci(f"play {alias} from 0")
+                started = time.time()
+                deadline = started + 10.0
+                while time.time() < deadline and not self._stop_sound.is_set():
+                    frac = min(1.0, 1.0 - (deadline - time.time()) / 10.0)
+                    _set_impl(0, round(start_vol + (volume - start_vol) * frac), None)
                     self._stop_sound.wait(0.5)
-            else:
-                self._stop_sound.wait()
-        except Exception:  # noqa: BLE001 — после пробуждения аудио готовится не сразу: один повтор
+                # повторы: трек кончился - начинаем снова; 0 - без конца, до отключения
+                limit = repeats if repeats > 0 else None
+                done = 0
+                while limit is None or done < limit:
+                    if self._stop_sound.is_set():
+                        break
+                    if self._mci_mode(alias) == "stopped":
+                        done += 1
+                        if limit is not None and done >= limit:
+                            break
+                        self._mci(f"play {alias} from 0")
+                    self._stop_sound.wait(0.3)
+            finally:
+                self._mci(f"stop {alias}")
+                self._mci(f"close {alias}")
+        except Exception:  # noqa: BLE001 - после пробуждения аудио готовится не сразу
             log.warning("alarm sound failed", exc_info=True)
             if not self._stop_sound.is_set():
-                try:
-                    self._stop_sound.wait(3.0)
-                    _set_impl(0, volume, None)
-                    winsound.PlaySound(wav, winsound.SND_FILENAME)
-                except Exception:  # noqa: BLE001
-                    bus.card("Будильник", "Звук не удалось воспроизвести — проверьте аудиоустройство", kind="error")
+                bus.card("Будильник", "Звук не удалось воспроизвести - проверьте аудиоустройство", kind="error")
         finally:
-            winsound.PlaySound(None, winsound.SND_PURGE)
             _set_impl(0, prev_volume, None)
             bus.emit("alarm.stopped", {"id": alarm.get("id"), "label": alarm.get("label")})
 
