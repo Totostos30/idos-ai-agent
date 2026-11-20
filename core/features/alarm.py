@@ -389,17 +389,36 @@ class Alarm(Feature):
             self._firing = None
             bus.emit("alarm.stopped", {"id": alarm.get("id"), "label": alarm.get("label")})
 
+    @staticmethod
+    def _workstation_locked() -> bool:
+        """Станция заблокирована: входной десктоп тогда Secure/Winlogon и
+        OpenInputDesktop из сессии пользователя возвращает ошибку."""
+        try:
+            h = ctypes.windll.user32.OpenInputDesktop(0, False, 0x0001)  # DESKTOP_READOBJECTS
+        except Exception:  # noqa: BLE001 - определить не удалось
+            return False
+        if not h:
+            return True
+        try:
+            ctypes.windll.user32.CloseDesktop(h)
+        except Exception:  # noqa: BLE001
+            pass
+        return False
+
     def _wake_display(self) -> None:
-        """Зажечь экран: задача планировщика будит машину с выключенным дисплеем.
-        На Modern Standby микродвижение мыши (1px) фильтруется как случайное -
-        двигаем заметно и возвращаем, плюс короткий тап Shift: input-событие
-        гарантированно будит дисплей и ничего не меняет на экране входа."""
+        """Зажечь экран и продвинуть экран входа: задача планировщика будит машину
+        с выключенным дисплеем. На Modern Standby микродвижение мыши (1px)
+        фильтруется как случайное - двигаем заметно и возвращаем. Enter шлём
+        ТОЛЬКО на заблокированной станции: без пароля это мгновенный вход в
+        сессию, с паролем - сразу поле ввода. Разблокированную станцию Enter не
+        касается (упал бы в сфокусированное приложение) - только мышь."""
         try:
             user32 = ctypes.windll.user32
             user32.mouse_event(0x0001, 24, 10, 0, 0)          # MOUSEEVENTF_MOVE
             user32.mouse_event(0x0001, -24, -10, 0, 0)        # и обратно
-            user32.keybd_event(0x10, 0, 0, 0)                 # Shift down
-            user32.keybd_event(0x10, 0, 2, 0)                 # Shift up (KEYEVENTF_KEYUP)
+            if self._workstation_locked():
+                user32.keybd_event(0x0D, 0, 0, 0)             # Enter down
+                user32.keybd_event(0x0D, 0, 2, 0)             # Enter up (KEYEVENTF_KEYUP)
         except Exception:  # noqa: BLE001 - дисплей может уже гореть
             pass
 
