@@ -769,6 +769,12 @@ fn set_tray_status(app: AppHandle, label: String) -> Result<(), String> {
 #[tauri::command]
 fn quit_app(app: AppHandle) {
     stop_core(&app);
+    // Сначала разрушить окна: WebView2 корректно закроет свои Chrome_WidgetWin_*.
+    // Иначе при выходе Chromium печатает ERROR 1412 (ERROR_CLASS_HAS_WINDOWS) -
+    // класс не снять, пока живы дочерние окна.
+    for (_, win) in app.webview_windows() {
+        let _ = win.destroy();
+    }
     app.exit(0);
 }
 
@@ -808,10 +814,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                     let _ = handle.emit("core-restarted", ());
                 });
             }
-            "quit" => {
-                stop_core(app);
-                app.exit(0);
-            }
+            "quit" => quit_app(app.clone()),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
