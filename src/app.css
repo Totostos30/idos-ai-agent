@@ -443,12 +443,12 @@ select.field { background-image: linear-gradient(45deg, transparent 50%, var(--m
   border-radius: 14px; background: color-mix(in srgb, var(--surface-2) 94%, transparent);
   box-shadow: inset 0 0 0 1px var(--line), 0 14px 40px rgba(0, 0, 0, 0.4);
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
-.csel-opt { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 9px; color: var(--fg);
+.csel-opt { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 9px; color: var(--fg); overflow-wrap: anywhere;
   font: inherit; cursor: pointer; }
 .csel-opt.hl, .csel-opt:hover { background: var(--fill-1); }
 .csel-opt.on { background: color-mix(in srgb, var(--accent) 14%, transparent); font-weight: 600; }
 .csel-opt.dis { color: var(--mut); cursor: default; }
-.csel-opt .csel-ck { margin-left: auto; color: var(--accent); font-weight: 700; }
+.csel-opt .csel-ck { margin-left: auto; flex: none; color: var(--accent); font-weight: 700; }
 input:-webkit-autofill, textarea:-webkit-autofill { -webkit-text-fill-color: var(--fg); -webkit-box-shadow: 0 0 0 1000px #1b1b20 inset; caret-color: var(--fg); }
 .field::placeholder { color: var(--mut); opacity: 1; }
 .account, .account b, .account .mono, .bucket { color: var(--fg); }

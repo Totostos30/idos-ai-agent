@@ -243,6 +243,7 @@ function modelPicker() {
     sel.style.width = Math.max(56, Math.min(230, ((o && o.textContent) || "Auto").length * 7.4 + 30)) + "px";
   };
   const fill = async () => {
+    if (cselOpen && !cselOpen.wrap.isConnected) cselClose(); // попап от пересобранной обёртки висеть не должен
     const r = await core.try("router.choices", {}, UI_TIMEOUT);
     if (!r || !Array.isArray(r.choices)) return paint();
     A.modelActive = r.active || "";
