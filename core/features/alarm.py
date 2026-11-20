@@ -1,8 +1,10 @@
 """Будильники с пробуждением компьютера: хранение (data/alarms.json), задачи
 планировщика Windows с WakeToRun (будильник будит машину из сна/гибернации),
-автовключение таймеров пробуждения через powercfg, срабатывание: мелодия из
-C:\\Windows\\Media (winsound), громкость через мастер-канал микшера, повторы,
-события alarm.changed / alarm.fired / alarm.stopped в островок.
+автовключение таймеров пробуждения через powercfg, срабатывание: мелодия играет
+в ОТДЕЛЬНОМ ПРОЦЕССЕ (data/alarm_sound.py, winmm + pycaw) — после пробуждения
+любой его вызов может зажаться в COM/driver, и стоп просто убивает процесс;
+громкость через мастер-канал микшера, повторы, события alarm.changed /
+alarm.fired / alarm.stopped в островок.
 
 Типы будильников: once — ближайшее время HH:MM; weekly — дни недели (повтор);
 date — конкретная дата и время. Экран входа не глушит процессы сессии: мелодия
@@ -15,6 +17,8 @@ import ctypes
 import json
 import logging
 import os
+import subprocess
+import sys
 import threading
 from datetime import datetime, timedelta
 from typing import Any
@@ -23,7 +27,6 @@ from .. import config
 from ..bus import bus
 from ..util import powershell
 
-_winmm = ctypes.windll.winmm
 from . import Feature
 
 log = logging.getLogger("idos.alarm")
@@ -31,6 +34,106 @@ log = logging.getLogger("idos.alarm")
 MEDIA_DIR = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Media")
 DAYS_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 WAKE_TOAST_APPID = "{4F3B2A1C-9E8D-4A5B-8C7D-6E5F4A3B2C1D}"
+CREATE_NO_WINDOW = 0x08000000
+
+# Плейер звука: отдельный процесс — держит машину и экран включёнными, играет
+# MCI-алиасом, плавно поднимает громкость; стоп-файл просит его выйти мягко
+# (с восстановлением громкости), при затыке ядро добивает его terminate/kill.
+_SOUND_HELPER_SRC = '''"""Плеер будильника Эйдоса: argv = wav, громкость, повторы, путь стоп-файла."""
+import ctypes, os, sys, time
+
+wav, volume, repeats = sys.argv[1], int(sys.argv[2]), max(0, int(sys.argv[3]))
+stop_flag = sys.argv[4]
+alias = "idalarm"
+winmm = ctypes.windll.winmm
+kernel32 = ctypes.windll.kernel32
+
+def set_master(v):
+    from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
+    from comtypes import CLSCTX_ALL
+    speaker = AudioUtilities.GetSpeakers()
+    if speaker is None:
+        raise OSError("no audio device")
+    raw = getattr(speaker, "_dev", None) or speaker
+    unknown = raw.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+    unknown.QueryInterface(IAudioEndpointVolume).SetMasterVolumeLevelScalar(max(0, min(100, v)) / 100, None)
+
+def get_master():
+    from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
+    from comtypes import CLSCTX_ALL
+    speaker = AudioUtilities.GetSpeakers()
+    raw = getattr(speaker, "_dev", None) or speaker
+    unknown = raw.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+    return round(unknown.QueryInterface(IAudioEndpointVolume).GetMasterVolumeLevelScalar() * 100)
+
+try:
+    kernel32.SetThreadExecutionState(0x80000000 | 0x1 | 0x2)  # машина и экран не спят, пока звоним
+except Exception:
+    pass
+try:
+    import comtypes
+    comtypes.CoInitialize()
+except Exception:
+    pass
+
+buf = ctypes.create_unicode_buffer(32)
+opened = False
+for _attempt in range(4):  # после пробуждения аудио готовится не сразу
+    if winmm.mciSendStringW('open "%s" type waveaudio alias %s' % (wav, alias), None, 0, 0) == 0:
+        opened = True
+        break
+    time.sleep(3.0)
+if not opened:
+    sys.exit(1)
+try:
+    winmm.mciSendStringW("play %s from 0" % alias, None, 0, 0)
+    prev = None
+    try:
+        prev = get_master()
+    except Exception:
+        prev = None
+    start_vol = max(1, min(30, round(volume * 0.2)))
+    if prev is not None:
+        try:
+            set_master(start_vol)
+        except Exception:
+            prev = None  # громкость недоступна - играет как играет
+    start = time.time()
+    while time.time() - start < 10.0:  # подъём до целевой громкости ~10 с
+        frac = min(1.0, (time.time() - start) / 10.0)
+        if prev is not None:
+            try:
+                set_master(round(start_vol + (volume - start_vol) * frac))
+            except Exception:
+                prev = None
+        if os.path.exists(stop_flag):
+            sys.exit(0)
+        time.sleep(0.5)
+    limit = repeats if repeats > 0 else None  # 0 - до отключения
+    done = 0
+    while limit is None or done < limit:
+        if os.path.exists(stop_flag):
+            sys.exit(0)
+        winmm.mciSendStringW("status %s mode" % alias, buf, 32, 0)
+        if buf.value == "stopped":
+            done += 1
+            if limit is not None and done >= limit:
+                break
+            winmm.mciSendStringW("play %s from 0" % alias, None, 0, 0)
+        time.sleep(0.3)
+finally:
+    winmm.mciSendStringW("stop %s" % alias, None, 0, 0)
+    winmm.mciSendStringW("close %s" % alias, None, 0, 0)
+    if prev is not None:
+        try:
+            set_master(prev)  # при естественном завершении громкость возвращаем сами
+        except Exception:
+            pass
+    try:
+        kernel32.SetThreadExecutionState(0x80000000)
+    except Exception:
+        pass
+'''
 
 
 def _now() -> datetime:
@@ -70,8 +173,7 @@ class Alarm(Feature):
     def __init__(self, app: Any) -> None:
         super().__init__(app)
         self.alarms: list[dict[str, Any]] = []
-        self._stop_sound = threading.Event()
-        self._sound_thread: threading.Thread | None = None
+        self._sound_proc: subprocess.Popen | None = None
         self._firing: dict[str, Any] | None = None  # будильник, звонящий прямо сейчас
         self._load()
 
@@ -206,130 +308,52 @@ class Alarm(Feature):
             log.debug("melody conversion failed for %s", src, exc_info=True)
             return None
 
-    def _mci(self, cmd: str) -> int:
-        try:
-            return int(_winmm.mciSendStringW(cmd, None, 0, 0))
-        except Exception:  # noqa: BLE001 - любая ошибка MCI трактуется как сбой
-            return 1
+    def _stop_flag_path(self) -> Any:
+        return config.RUNTIME / "alarm_stop.flag"
 
-    def _mci_mode(self, alias: str) -> str:
-        buf = ctypes.create_unicode_buffer(32)
-        try:
-            _winmm.mciSendStringW(f"status {alias} mode", buf, 32, 0)
-        except Exception:  # noqa: BLE001
-            return ""
-        return buf.value
+    def _ensure_sound_helper(self) -> str:
+        """Скрипт процесса-плейера: переписываем каждый раз, чтобы версия всегда совпадала с ядром."""
+        path = config.DATA / "alarm_sound.py"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(_SOUND_HELPER_SRC, encoding="utf-8")
+        return str(path)
 
-    def _play(self, alarm: dict[str, Any]) -> None:
-        """Звук будильника: старт через 5 с после пробуждения (аудио-драйвер
-        инициализируется пару секунд), громкость нарастает ~10 с до целевой,
-        повторы: N ≥ 1 — суммарно N длин трека, 0 — играет до отключения."""
-        import time
-        import wave as wavemod
-
-        try:  # pycaw требует COM в каждом потоке (ядро работает в MTA)
-            import comtypes
-            comtypes.CoInitialize()
-        except Exception:  # noqa: BLE001 - без COM громкость не трогаем, звук всё равно играет
-            pass
-
+    def _start_sound(self, alarm: dict[str, Any]) -> None:
+        """Запуск плейера отдельным процессом: после пробуждения любой его вызов
+        может зажаться в COM/driver — стоп уничтожит процесс целиком, что
+        невозможно для потока внутри нашего ядра."""
         cfg = self._cfg()
         wav = self._convert_to_wav(self._melody_path(str(cfg.get("melody") or "Kalimbells.mp3")))
+        if not wav:
+            bus.card("Будильник", "Не удалось подготовить мелодию - играет системный звук", kind="warn")
+            wav = os.path.join(MEDIA_DIR, "Alarm01.wav")
         volume = max(0, min(100, int(cfg.get("volume", 70))))
         repeats = max(0, int(cfg.get("repeats", 1)))
-        alias = "idalarm"
-
-        from .mixer import _sessions_impl, _set_impl
+        flag = self._stop_flag_path()
         try:
-            prev_volume = _sessions_impl().get("master")
-        except Exception:  # noqa: BLE001 - после сна микшер может молчать, звук важнее
-            prev_volume = None
-        # Предохранитель микшера: после пробуждения COM-вызовы к аудиослужбе могут
-        # висеть секунды или падать — зацикленный звук должен жить и без громкости.
-        mixer_ok = True
-
-        if self._stop_sound.wait(timeout=5.0):
-            # остановили ещё до старта звука: карточка не должна зависнуть навсегда
-            bus.emit("alarm.stopped", {"id": alarm.get("id"), "label": alarm.get("label")})
-            return
-        # Пробуждённая задачей машина без пользователя уснёт обратно через ~2 минуты
-        # (unattended idle timeout) — на время звонка держим систему и дисплей
-        # включёнными, иначе мелодия умрёт посреди звонка.
-        try:
-            ctypes.windll.kernel32.SetThreadExecutionState(
-                0x80000000 | 0x00000001 | 0x00000002)  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
-        except Exception:  # noqa: BLE001 - без удержания всё равно звоним
+            flag.parent.mkdir(parents=True, exist_ok=True)
+            if flag.exists():
+                flag.unlink()  # старый флаг не должен остановить новый звонок
+        except Exception:  # noqa: BLE001 - флаг не критичен
             pass
         try:
-            if not wav:
-                bus.card("Будильник", "Не удалось подготовить мелодию - играет системный звук", kind="warn")
-                wav = os.path.join(MEDIA_DIR, "Alarm01.wav")
-            try:
-                with wavemod.open(wav, "rb") as w:
-                    track = w.getnframes() / max(1, w.getframerate())
-            except Exception:  # noqa: BLE001 - не WAV/не читается: ориентир 30 с
-                track = 30.0
+            helper = self._ensure_sound_helper()
+            self._sound_proc = subprocess.Popen(
+                [sys.executable, helper, wav, str(volume), str(repeats), str(flag)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=CREATE_NO_WINDOW)
+            log.info("alarm sound: helper pid %s", self._sound_proc.pid)
+            threading.Thread(target=self._watch_sound, args=(self._sound_proc, dict(alarm)),
+                             name="alarm-sound-watch", daemon=True).start()
+        except Exception:  # noqa: BLE001 - запустить плейер не удалось
+            log.warning("alarm sound failed to start", exc_info=True)
+            bus.card("Будильник", "Звук не удалось воспроизвести - проверьте аудиоустройство", kind="error")
 
-            # открыть с повторами: после пробуждения аудио готовится не сразу
-            opened = False
-            for _attempt in range(4):
-                if self._stop_sound.is_set():
-                    return
-                opened = self._mci(f'open "{wav}" type waveaudio alias {alias}') == 0
-                if opened:
-                    break
-                self._stop_sound.wait(3.0)
-            if not opened:
-                bus.card("Будильник", "Звук не удалось воспроизвести - проверьте аудиоустройство", kind="error")
-                return
-
-            try:
-                # старт тихо и подъём до целевой громкости примерно за 10 с
-                start_vol = max(1, min(30, round(volume * 0.2)))
-                try:
-                    _set_impl(0, start_vol, None)
-                except Exception:  # noqa: BLE001 - дальше громкость не трогаем
-                    mixer_ok = False
-                self._mci(f"play {alias} from 0")
-                started = time.time()
-                deadline = started + 10.0
-                while time.time() < deadline and not self._stop_sound.is_set():
-                    frac = min(1.0, 1.0 - (deadline - time.time()) / 10.0)
-                    if mixer_ok:
-                        try:
-                            _set_impl(0, round(start_vol + (volume - start_vol) * frac), None)
-                        except Exception:  # noqa: BLE001 - звук играет и без микшера
-                            mixer_ok = False
-                    self._stop_sound.wait(0.5)
-                # повторы: трек кончился - начинаем снова; 0 - без конца, до отключения
-                limit = repeats if repeats > 0 else None
-                done = 0
-                while limit is None or done < limit:
-                    if self._stop_sound.is_set():
-                        break
-                    if self._mci_mode(alias) == "stopped":
-                        done += 1
-                        if limit is not None and done >= limit:
-                            break
-                        self._mci(f"play {alias} from 0")
-                    self._stop_sound.wait(0.3)
-            finally:
-                self._mci(f"stop {alias}")
-                self._mci(f"close {alias}")
-        except Exception:  # noqa: BLE001 - после пробуждения аудио готовится не сразу
-            log.warning("alarm sound failed", exc_info=True)
-            if not self._stop_sound.is_set():
-                bus.card("Будильник", "Звук не удалось воспроизвести - проверьте аудиоустройство", kind="error")
-        finally:
-            try:  # отпускаем удержание системы, чтобы машина могла уснуть снова
-                ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)  # ES_CONTINUOUS
-            except Exception:  # noqa: BLE001 - не критично
-                pass
+    def _watch_sound(self, proc: subprocess.Popen, alarm: dict[str, Any]) -> None:
+        """Плеер завершился сам (кончились повторы) - снять состояние звонка."""
+        proc.wait()
+        if self._sound_proc is proc and self._firing and self._firing.get("id") == alarm.get("id"):
             self._firing = None
-            try:  # восстановление громкости не должно съесть сигнал остановки
-                _set_impl(0, prev_volume, None)
-            except Exception:  # noqa: BLE001 - громкость молчит, карточка важнее
-                pass
             bus.emit("alarm.stopped", {"id": alarm.get("id"), "label": alarm.get("label")})
 
     def _wake_display(self) -> None:
@@ -344,13 +368,26 @@ class Alarm(Feature):
             pass
 
     def _halt_sound(self) -> None:
-        """Экстренный стоп звука: событие + прямой глуш MCI. Поток-плейер после
-        пробуждения может стоять в блокирующем COM-вызове микшера и не увидеть
-        событие — winmm не требует COM, гасим алиас из вызывающего контекста."""
-        self._stop_sound.set()
-        self._mci("stop idalarm")
-        self._mci("close idalarm")
+        """Экстренный стоп звука. Плеер - отдельный процесс: сначала мягкая просьба
+        (стоп-файл - плейер сам вернёт громкость и закроет MCI), через секунду
+        terminate, ещё через полторы - kill. TerminateProcess срабатывает мгновенно
+        даже если процесс зажат в блокирующем COM-вызове после пробуждения."""
+        proc, self._sound_proc = self._sound_proc, None
         self._firing = None
+        if proc is None:
+            return
+        try:
+            self._stop_flag_path().write_text("stop", encoding="ascii")
+        except Exception:  # noqa: BLE001 - перейдём сразу к terminate
+            pass
+        if proc.poll() is None:
+            log.info("alarm stop: halting helper pid %s", proc.pid)
+            grace = threading.Timer(1.0, lambda: proc.poll() is None and proc.terminate())
+            grace.daemon = True
+            grace.start()
+            hard = threading.Timer(2.5, lambda: proc.poll() is None and proc.kill())
+            hard.daemon = True
+            hard.start()
 
     def _fire(self, alarm: dict[str, Any]) -> None:
         self._firing = {"id": alarm.get("id"), "label": alarm.get("label") or "",
@@ -360,11 +397,8 @@ class Alarm(Feature):
         # экран зажигаем и звук запускаем до тоста: PowerShell после пробуждения
         # может висеть до 15 с, а мелодия — главный канал будильника
         self._wake_display()
-        if not (self._sound_thread and self._sound_thread.is_alive()):
-            self._stop_sound.clear()
-            self._sound_thread = threading.Thread(target=self._play, args=(dict(alarm),),
-                                                  name="alarm-sound", daemon=True)
-            self._sound_thread.start()
+        if not (self._sound_proc and self._sound_proc.poll() is None):
+            self._start_sound(alarm)
         if self._cfg().get("lock_toast"):
             self._toast(alarm)
 
@@ -557,11 +591,6 @@ class Alarm(Feature):
 
     def close(self) -> None:
         self._halt_sound()
-        try:
-            import winsound
-            winsound.PlaySound(None, winsound.SND_PURGE)
-        except Exception:  # noqa: BLE001
-            pass
 
 
 def create(app) -> Alarm:
