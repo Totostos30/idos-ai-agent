@@ -85,15 +85,43 @@ class Core {
       ws.onopen = async () => {
         opened = true;
         this.connected = true;
+        this.startHeartbeat();
         try { await this.call("session.hello", { window: view }); } catch (e) { /* ignore */ }
         const queued = this.queue.splice(0);
         queued.forEach((q) => q());
         this.fire("core.connected", info);
       };
       ws.onmessage = (ev) => this.receive(ev.data);
-      ws.onclose = () => resolve(opened);
+      ws.onclose = () => { this.stopHeartbeat(); resolve(opened); };
       ws.onerror = () => { /* закрытие обработает onclose */ };
     });
+  }
+
+  // Сон/гибернация убивает TCP без close-кадра: сокет остаётся «open», перепод-
+  // подключения не происходит, остров теряет события и карточки навсегда. Пинг
+  // раз в 8 с, два промаха подряд - рвём сокет сами, loop переподключит и
+  // core.connected заново вытянет состояние (в т.ч. звонящий будильник).
+  startHeartbeat() {
+    this.stopHeartbeat();
+    this.hbFails = 0;
+    this.hb = setInterval(async () => {
+      if (!this.connected || !this.ws || this.ws.readyState !== 1) return;
+      try {
+        await this.call("core.ping", {}, 4000);
+        this.hbFails = 0;
+      } catch (e) {
+        this.hbFails += 1;
+        if (this.hbFails >= 2) {
+          console.warn("core heartbeat lost - reconnecting");
+          try { this.ws.close(); } catch (e2) { /* onclose разрулит */ }
+        }
+      }
+    }, 8000);
+  }
+
+  stopHeartbeat() {
+    if (this.hb) { clearInterval(this.hb); this.hb = null; }
+    this.hbFails = 0;
   }
 
   receive(raw) {
