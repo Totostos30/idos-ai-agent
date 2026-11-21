@@ -100,7 +100,7 @@ async def handler(action: str, args: dict, ctx: Any) -> Any:
         res = _check(await _method(feature, "alarm.set")(
             time=str(args.get("time") or "07:00"), kind=kind,
             days=days or None, date=str(args.get("date") or ""),
-            label=str(args.get("label") or "")))
+            label=str(args.get("label") or ""), defer=False))
         # короткий человеческий итог вместо JSON-простыни в карточке островка
         when = _human_next(str(res.get("next") or ""))
         detail = f"на {args.get('time')}"
