@@ -76,10 +76,26 @@ def get_master():
     unknown = raw.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
     return round(unknown.QueryInterface(IAudioEndpointVolume).GetMasterVolumeLevelScalar() * 100)
 
+def meter_peak():
+    """Пик-метр устройства: > 0 значит сигнал реально доходит до endpoint."""
+    from pycaw.pycaw import AudioUtilities, IAudioMeterInformation
+    from comtypes import CLSCTX_ALL
+    speaker = AudioUtilities.GetSpeakers()
+    raw = getattr(speaker, "_dev", None) or speaker
+    unknown = raw.Activate(IAudioMeterInformation._iid_, CLSCTX_ALL, None)
+    return unknown.QueryInterface(IAudioMeterInformation).GetPeakValue()
+
 def display_on():
-    """Зажечь дисплей: broadcast SC_MONITORPOWER(-1) + джигглер мыши.
-    Введённый ввод при заблокированной станции платформой игнорируется,
-    broadcast проходит. Повторяется каждые ~2 с первые 12 с звонка."""
+    """Зажечь дисплей и удержать: перевыставляем ПОЛНЫЙ ES-набор
+    (CONTINUOUS+SYSTEM+DISPLAY) - ES_DISPLAY_REQUIRED не зажигает уже погасший
+    экран, а после незваного пробуждения платформа заново применяет «дисплей
+    выключен», поэтому перевыставляем каждые ~2-3 с весь звонок; плюс broadcast
+    SC_MONITORPOWER(-1) и джигглер мыши (введённый ввод при заблокированной
+    станции платформой игнорируется, broadcast проходит)."""
+    try:
+        kernel32.SetThreadExecutionState(0x80000000 | 0x1 | 0x2)  # ES_CONTINUOUS | SYSTEM | DISPLAY
+    except Exception:
+        pass
     try:
         user32.SendMessageTimeoutW(0xFFFF, 0x0112, 0xF170, -1, 0x0002, 1000, None)  # HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, on
     except Exception:
@@ -165,6 +181,30 @@ try:
         if os.path.exists(stop_flag) or parent_gone():
             sys.exit(0)
         time.sleep(0.5)
+    # контроль потока: меряем пик-метр первые ~3 с. Нулевой пик при играющем
+    # треке = сигнал не доходит до устройства (аудио-стек после гибернации ещё
+    # не прикреплён) - переоткрываем плейер, до 3 перезапусков.
+    for _restart in range(3):
+        peak = 0.0
+        for _ in range(6):
+            if os.path.exists(stop_flag) or parent_gone():
+                sys.exit(0)
+            try:
+                peak = max(peak, meter_peak())
+            except Exception:
+                pass
+            time.sleep(0.5)
+        if peak > 0.005:
+            break
+        winmm.mciSendStringW("stop %s" % alias, buf, 32, 0)
+        winmm.mciSendStringW("close %s" % alias, None, 0, 0)
+        for _attempt in range(5):
+            if parent_gone():
+                sys.exit(0)
+            if winmm.mciSendStringW('open "%s" type waveaudio alias %s' % (wav, alias), None, 0, 0) == 0:
+                break
+            time.sleep(2.0)
+        winmm.mciSendStringW("play %s from 0" % alias, None, 0, 0)
     limit = repeats if repeats > 0 else None  # 0 - до отключения
     done = 0
     tick = 0
