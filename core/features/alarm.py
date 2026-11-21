@@ -44,7 +44,7 @@ DAYS_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "
 WAKE_TOAST_APPID = "{4F3B2A1C-9E8D-4A5B-8C7D-6E5F4A3B2C1D}"
 # версия движка будильника: пишется в лог на старте, чтобы по логу видеть,
 # на какой редакции кода шёл тест (ядро грузит модуль один раз при старте)
-ENGINE_REV = "12e"
+ENGINE_REV = "12f"
 
 
 def _now() -> datetime:
@@ -102,6 +102,7 @@ parent_pid = int(sys.argv[5])
 log_path = sys.argv[6]
 done_file = sys.argv[7] if len(sys.argv) > 7 else ""
 label = sys.argv[8] if len(sys.argv) > 8 else ""
+ring_lock = sys.argv[9] if len(sys.argv) > 9 else ""
 launcher_mode = parent_pid == 0
 alias = "idalarm"
 winmm = ctypes.windll.winmm
@@ -223,6 +224,28 @@ prev = None
 h_display = None
 try:
     if launcher_mode:
+        # один звонок на пачку будильников одной минуты: если другой плеер уже
+        # звонит - выходим молча (без fail, чтобы ядро не подстраховывалось)
+        try:
+            if ring_lock and os.path.exists(ring_lock):
+                try:
+                    other = int(open(ring_lock).read().strip() or 0)
+                except Exception:
+                    other = 0
+                fresh = time.time() - os.path.getmtime(ring_lock) < 600.0
+                if other and fresh:
+                    h = kernel32.OpenProcess(0x1000, False, other)
+                    if h:
+                        kernel32.CloseHandle(h)
+                        hlog("another player pid=%s is ringing - exit quietly" % other)
+                        sys.exit(0)
+            if ring_lock:
+                with open(ring_lock, "w", encoding="ascii") as f:
+                    f.write(str(os.getpid()))
+        except SystemExit:
+            raise
+        except Exception:
+            pass
         desk = input_desktop().lower()
         idle = input_idle_seconds()
         hlog("input desktop = %r, input idle %.0f s" % (desk, idle))
@@ -399,6 +422,14 @@ finally:
         kernel32.SetThreadExecutionState(0x80000000)
     except Exception:
         pass
+    try:
+        # снимаем блокировку звонка, только если она наша (иначе затрём соседнюю)
+        if ring_lock and os.path.exists(ring_lock):
+            with open(ring_lock, "r", encoding="ascii") as f:
+                if f.read().strip() == str(os.getpid()):
+                    os.remove(ring_lock)
+    except Exception:
+        pass
     write_done(ring_status)
     hlog("player exit: %s" % ring_status)
 '''
@@ -465,10 +496,11 @@ def main():
     if not adv.SetTokenInformation(dup, 12, ctypes.byref(w.DWORD(sid)), 4):  # TokenSessionId = консоль
         return log("SetTokenInformation failed: %d" % ctypes.get_last_error())
     done = (m.get("done_prefix") or os.path.join(here, "alarm_done_")) + aid + ".flag"
-    cmd = '"{p}" "{pl}" "{wav}" {vol} {rep} "{flag}" 0 "{log}" "{done}" "{lbl}"'.format(
+    cmd = '"{p}" "{pl}" "{wav}" {vol} {rep} "{flag}" 0 "{log}" "{done}" "{lbl}" "{lock}"'.format(
         p=m.get("python") or sys.executable, pl=m.get("player") or "", wav=cfg.get("wav") or "",
         vol=int(cfg.get("volume", 70)), rep=int(cfg.get("repeats", 1)), flag=m.get("flag") or "",
-        log=m.get("log") or "", done=done, lbl=cfg.get("label") or "")
+        log=m.get("log") or "", done=done, lbl=cfg.get("label") or "",
+        lock=m.get("ring_lock") or "")
     buf = ctypes.create_unicode_buffer(cmd)
     si = SI()
     si.cb = ctypes.sizeof(si)
@@ -892,6 +924,7 @@ class Alarm(Feature):
             alarms[str(a["id"])] = {"wav": wav, "volume": volume, "repeats": repeats, "label": lbl}
         data = {"python": sys.executable, "player": self._ensure_player(),
                 "flag": str(self._stop_flag_path()), "done_prefix": str(config.DATA / "alarm_done_"),
+                "ring_lock": str(config.DATA / "alarm_ring.lock"),
                 "log": str(config.LOGS / "alarm_sound.log"), "alarms": alarms}
         path = config.DATA / "alarm_lock.json"
         tmp = path.with_suffix(".tmp")
@@ -1185,6 +1218,14 @@ class Alarm(Feature):
                         "time": str(alarm.get("time") or "")}
         bus.emit("alarm.fired", {"id": aid, "label": self._firing["label"],
                                  "time": self._firing["time"]})
+        # пачка будильников на одну минуту: звонок один на всех, карточка у каждого.
+        # Джигглер _wake_display сбрасывает GetLastInputInfo (введённый ввод - тоже
+        # ввод!), поэтому решает только ПЕРВЫЙ запуск, остальные не звонят вторым
+        # слоем: иначе собственный джигглер читается как «пользователь за столом»
+        if self._sys_live or (self._sound_thread and self._sound_thread.is_alive()) \
+                or self._fallback is not None:
+            log.info("alarm: уже звонит другой будильник - только карточка")
+            return
         if self._sys_tasks.get(aid):
             # канал SYSTEM вооружён: решает возраст ввода (см. _input_idle_seconds)
             idle = self._input_idle_seconds()
@@ -1193,7 +1234,6 @@ class Alarm(Feature):
                 # пользователь за столом: звоним сами, SYSTEM-плеер увидит свежий
                 # ввод и выйдет по fail
                 log.info("alarm: пользователь за рабочим столом - звонит ядро")
-                self._wake_display()
                 if self._cfg().get("lock_toast"):
                     self._toast(alarm)
                 self._start_core_sound(alarm)
@@ -1201,9 +1241,9 @@ class Alarm(Feature):
             # ввода нет: станция без человека (экран блокировки/«обои», отошёл).
             # Пользовательский звук платформа глушит на экране входа - звонит
             # SYSTEM-плеер (контекст SYSTEM консольной сессии). Страховка: если
-            # он не сообщит о старте - через 45 с звоним сами
+            # он не сообщит о старте - через 45 с звоним сами. Дисплей зажигает
+            # плеер (свой джигглер здесь отравил бы решение следующим будильникам)
             log.info("alarm: станция без ввода - звонит SYSTEM-плеер на экране входа")
-            self._wake_display()
             self._fallback = threading.Timer(45.0, self._locked_fallback, args=(dict(alarm),))
             self._fallback.daemon = True
             self._fallback.start()
@@ -1224,10 +1264,12 @@ class Alarm(Feature):
 
     def _locked_fallback(self, alarm: dict[str, Any]) -> None:
         """SYSTEM-плеер не сообщил о старте (задача не сработала, лаунчер упал):
-        звоним сами — звук станет слышен после входа, карточка и тост работают уже сейчас."""
-        if (self._firing or {}).get("id") != str(alarm.get("id")):
+        звоним сами — звук станет слышен после входа, карточка и тост работают уже
+        сейчас. Идентификатор не сверяем: _firing мог перезаписаться соседним
+        будильником той же минуты, звонок один на всю пачку."""
+        if not self._firing or self._sys_live:
             return
-        if self._sys_live or (self._sound_thread and self._sound_thread.is_alive()):
+        if self._sound_thread and self._sound_thread.is_alive():
             return
         log.warning("alarm: SYSTEM-плеер не стартовал за 45 с - звонит ядро")
         if self._cfg().get("lock_toast"):
@@ -1435,6 +1477,14 @@ class Alarm(Feature):
             if kind == "date" and not date:
                 return {"error": "для будильника на день нужна дата ГГГГ-ММ-ДД"}
             existing = next((a for a in self.alarms if a["id"] == id), None) if id else None
+            if existing is None and not id:
+                # повторная команда «разбуди в HH:MM» не должна плодить дубликаты:
+                # обновляем существующий будильник с теми же временем и типом
+                existing = next((a for a in self.alarms if a.get("enabled")
+                                 and a.get("kind") == kind
+                                 and a.get("time") == f"{hh:02d}:{mm:02d}"
+                                 and sorted(a.get("days") or []) == sorted(days or [])
+                                 and (a.get("date") or "") == date), None)
             alarm = existing or {"id": _now().strftime("%Y%m%d%H%M%S%f"), "enabled": True}
             alarm.update({"kind": kind, "time": f"{hh:02d}:{mm:02d}", "days": days or [],
                           "date": date, "label": label or "", "enabled": True})
