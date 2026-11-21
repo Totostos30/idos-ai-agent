@@ -74,6 +74,20 @@ class TestAlarmCardStop(AlarmCase):
         self.assertIs(alarm._sound_proc, proc)
 
 
+class TestToastAlarmAudio(AlarmCase):
+    def test_toast_uses_system_looping_alarm_sound(self):
+        # системный звук тоста играет и на экране входа, где пользовательское
+        # аудио платформа глушит после гибернации
+        alarm = self._alarm()
+        captured: list[str] = []
+        alarm_mod.powershell = lambda ps, *a, **k: captured.append(ps) or (0, "", "")
+        alarm._toast({"label": "подъём"})
+        ps = captured[0]
+        self.assertIn("scenario='alarm'", ps)
+        self.assertIn("ms-winsoundevent:Notification.Looping.Alarm", ps)
+        self.assertIn("loop='true'", ps)
+
+
 class TestAlarmToolHibernate(AlarmCase):
     """Комплексная команда агента «поставь будильник и введи в гибернацию»:
     alarm hibernate должен дергать system.power("hibernate")."""

@@ -630,7 +630,12 @@ class Alarm(Feature):
             self._toast(alarm)
 
     def _toast(self, alarm: dict[str, Any]) -> None:
-        """Тост на экране блокировки (best effort: требует разрешения Windows)."""
+        """Тост на экране блокировки: ГЛАВНЫЙ звуковой канал на окне входа.
+        Пользовательское аудио платформа глушит на экране входа после
+        гибернации (защита приватности), а ЗВУК ТОСТА играет системный
+        проигрыватель уведомлений: scenario=alarm держит тост на экране,
+        audio loop=true зацикливает системный звук будильника, пока тост
+        не закрыт (best effort: требует разрешения уведомлений)."""
         label = str(alarm.get("label") or "Будильник")
         ps = (
             "try {"
@@ -641,7 +646,8 @@ class Alarm(Feature):
             "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, "
             "ContentType=WindowsRuntime] | Out-Null; "
             "$xml = New-Object Windows.Data.Xml.Dom.XmlDocument; "
-            f"$xml.LoadXml(\"<toast scenario='alarm'><text id='1'>Эйдос</text><text id='2'>{label}</text></toast>\"); "
+            f"$xml.LoadXml(\"<toast scenario='alarm'><audio loop='true' src='ms-winsoundevent:Notification.Looping.Alarm'/>"
+            f"<text id='1'>Эйдос</text><text id='2'>{label}</text></toast>\"); "
             "$toast = New-Object Windows.UI.Notifications.ToastNotification($xml); "
             f"[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{WAKE_TOAST_APPID}').Show($toast)"
         )
