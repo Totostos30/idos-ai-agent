@@ -44,7 +44,7 @@ DAYS_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "
 WAKE_TOAST_APPID = "{4F3B2A1C-9E8D-4A5B-8C7D-6E5F4A3B2C1D}"
 # версия движка будильника: пишется в лог на старте, чтобы по логу видеть,
 # на какой редакции кода шёл тест (ядро грузит модуль один раз при старте)
-ENGINE_REV = "13d"
+ENGINE_REV = "13e"
 
 
 def _now() -> datetime:
@@ -309,7 +309,7 @@ def play_exclusive(wav_path, volume, repeats):
     limit = repeats if repeats > 0 else None  # 0 - до отключения
     start_t = time.time()
     last_pos_log = 0.0
-    stall_offset, stall_t = pre, time.time()
+    last_progress_t = time.time()  # момент последнего продвижения данных
     while limit is None or done_repeats < limit:
         if os.path.exists(stop_flag):
             client.Stop()
@@ -324,6 +324,13 @@ def play_exclusive(wav_path, volume, repeats):
         padding = client.GetCurrentPadding()
         avail = frames - padding
         if avail <= 0:
+            # устройство перестало потреблять буфер (платформа может заглушить
+            # и exclusive на экране входа): 20 с без продвижения - отдаём
+            # звонок MCI-фолбэку, не висим до дедлайна
+            if launcher_mode and time.time() - last_progress_t > 20.0:
+                hlog("exclusive: no progress 20 s - falling back to MCI")
+                client.Stop()
+                return "fail"
             continue
         remaining = total - offset
         if remaining <= 0:
@@ -346,18 +353,10 @@ def play_exclusive(wav_path, volume, repeats):
             time.sleep(0.05)
             continue
         offset += n
+        last_progress_t = time.time()
         if time.time() - last_pos_log > 5.0:
             last_pos_log = time.time()
             hlog("exclusive: rendered %d/%d frames" % (offset, total))
-        if offset == stall_offset:
-            # платформа может заявь экслюзивный поток на экране входа тоже:
-            # 20 с без продвижения - отдаём звонок MCI-фолбэку
-            if launcher_mode and time.time() - stall_t > 20.0:
-                hlog("exclusive: no progress 20 s - falling back to MCI")
-                client.Stop()
-                return "fail"
-        else:
-            stall_offset, stall_t = offset, time.time()
     # дренаж: устройство доигрывает остаток буфера; если оно его не потребляет,
     # тайм-аут 15 с не даст зависнуть (увидим по логу)
     drain_t = time.time()
