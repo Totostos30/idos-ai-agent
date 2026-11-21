@@ -78,6 +78,20 @@ class TestAlarmToolHibernate(AlarmCase):
     """Комплексная команда агента «поставь будильник и введи в гибернацию»:
     alarm hibernate должен дергать system.power("hibernate")."""
 
+    def test_system_hibernate_is_fire_and_forget(self):
+        # shutdown /h замерзает вместе с машиной на время гибернации - ожидать
+        # его нельзя: тайм-аут взорвётся на пробуждении и event-loop замрёт
+        import core.tools.system as system_mod
+        spawned: list = []
+        original = system_mod.subprocess.Popen
+        system_mod.subprocess.Popen = lambda argv, **kw: spawned.append(argv) or types.SimpleNamespace(pid=7)
+        try:
+            text = system_mod.power("hibernate", 0)
+        finally:
+            system_mod.subprocess.Popen = original
+        self.assertEqual(text, "перевожу в гибернацию")
+        self.assertEqual(spawned[0], ["shutdown", "/h"])
+
     def test_hibernate_action_calls_power(self):
         import core.tools.alarm as alarm_tool
         import core.tools.system as system_mod

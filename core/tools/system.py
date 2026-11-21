@@ -179,6 +179,14 @@ def power(action: str, delay: int = 30) -> str:
         powershell("Add-Type -AssemblyName System.Windows.Forms; "
                    "[System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false) | Out-Null", 30)
         return "перевожу компьютер в сон"
+    if action == "hibernate":
+        # shutdown /h живёт до выхода машины из гибернации (процесс замерзает
+        # вместе с системой и завершается на пробуждении) - ожидать его нельзя:
+        # тайм-аут взорвётся, а event-loop ядра замрёт до пробуждения. Поэтому
+        # fire-and-forget: запустили и сразу вернули успех.
+        subprocess.Popen(POWER["hibernate"], stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, creationflags=0x08000000)  # CREATE_NO_WINDOW
+        return POWER_TEXT["hibernate"]
     args = POWER.get(action) or ["shutdown", "/s" if action == "shutdown" else "/r", "/t", str(delay)]
     proc = run_hidden(args, 20)
     if proc.returncode != 0:
