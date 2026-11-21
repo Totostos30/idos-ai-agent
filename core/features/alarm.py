@@ -42,6 +42,9 @@ log = logging.getLogger("idos.alarm")
 MEDIA_DIR = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Media")
 DAYS_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 WAKE_TOAST_APPID = "{4F3B2A1C-9E8D-4A5B-8C7D-6E5F4A3B2C1D}"
+# версия движка будильника: пишется в лог на старте, чтобы по логу видеть,
+# на какой редакции кода шёл тест (ядро грузит модуль один раз при старте)
+ENGINE_REV = "12e"
 
 
 def _now() -> datetime:
@@ -198,6 +201,18 @@ def input_desktop():
     user32.CloseDesktop(h)
     return buf.value
 
+def input_idle_seconds():
+    """Секунд без ввода в текущей сессии (GetLastInputInfo - per-session tick
+    последнего ввода). Незваное пробуждение: ввод старый (пользователь спит);
+    сидящий за столом генерирует ввод постоянно."""
+    class LASTINPUTINFO(ctypes.Structure):
+        _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+    lii = LASTINPUTINFO()
+    lii.cbSize = ctypes.sizeof(lii)
+    if not user32.GetLastInputInfo(ctypes.byref(lii)):
+        return -1.0
+    return ((kernel32.GetTickCount() - lii.dwTime) & 0xFFFFFFFF) / 1000.0
+
 hlog("player start: pid=%s session=%s console=%s mode=%s repeats=%s volume=%s" % (
     os.getpid(),
     (lambda b: (kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(b)) and b.value) or b.value)(ctypes.c_ulong(0)),
@@ -208,20 +223,15 @@ prev = None
 h_display = None
 try:
     if launcher_mode:
-        # машина проснулась по задаче: сессия ещё восстанавливается, и рабочий стол
-        # ввода может оставаться Default, пока LogonUI не переключит его на Winlogon -
-        # перепрашиваем до полуминуты (медленное включение блокировки наблюдено живым
-        # тестом: 6 секунд после пробуждения десктоп всё ещё Default)
-        desk = ""
-        for _probe in range(60):  # до ~30 с
-            desk = input_desktop().lower()
-            if desk == "winlogon":
-                break
-            time.sleep(0.5)
-        hlog("input desktop = %r" % desk)
-        if desk != "winlogon":
-            # пользователь уже за рабочим столом (машина не спала): звонит ядро, не дублируем
+        desk = input_desktop().lower()
+        idle = input_idle_seconds()
+        hlog("input desktop = %r, input idle %.0f s" % (desk, idle))
+        if 0 <= idle < 60.0:
+            # пользователь за столом (ввод свежий): звонит ядро, не дублируем
             finish("fail")
+        # ввода нет: станция без человека (экран блокировки, «обои» или отошёл).
+        # Пользовательский звук платформа глушит на экране входа - звоним в
+        # контексте SYSTEM консольной сессии (как Экранный диктор)
         try:
             if os.path.exists(stop_flag) and os.path.getmtime(stop_flag) > start_time - 2.0:
                 # останов попросили, пока плеер ещё поднимался - не звоним
@@ -1121,20 +1131,45 @@ class Alarm(Feature):
             pass
 
     @staticmethod
-    def _workstation_locked() -> bool:
-        """Станция заблокирована: входной десктоп тогда Winlogon и OpenInputDesktop
-        из сессии пользователя возвращает ошибку."""
+    def _input_idle_seconds() -> float:
+        """Сколько секунд не было ввода в сессии пользователя (GetLastInputInfo -
+        per-session tick последнего ввода). Незваное пробуждение: ввод старый
+        (пользователь спит); сидящий за столом генерирует ввод постоянно. Имя
+        входного десктопа здесь не годится: на «обоях» экрана блокировки он
+        остаётся Default и открывается из пользовательской сессии (калибровка
+        на живой машине: Win+L — ввод мгновенно denied, но после пробуждения
+        по таймеру десктоп минутами остаётся Default при заблокированной
+        сессии и заглушённом звуке)."""
         try:
-            h = ctypes.windll.user32.OpenInputDesktop(0, False, 0x0001)  # DESKTOP_READOBJECTS
-        except Exception:  # noqa: BLE001 - определить не удалось
-            return False
-        if not h:
-            return True
-        try:
-            ctypes.windll.user32.CloseDesktop(h)
+            class LASTINPUTINFO(ctypes.Structure):
+                _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+            lii = LASTINPUTINFO()
+            lii.cbSize = ctypes.sizeof(lii)
+            if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(lii)):
+                return -1.0
+            now = ctypes.windll.kernel32.GetTickCount()
+            return ((now - lii.dwTime) & 0xFFFFFFFF) / 1000.0
         except Exception:  # noqa: BLE001
-            pass
-        return False
+            return -1.0
+
+    @staticmethod
+    def _input_desktop_name() -> str:
+        """Имя входного десктопа (только для диагностики в логе)."""
+        try:
+            user32 = ctypes.windll.user32
+            user32.GetUserObjectInformationW.argtypes = [
+                ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p]
+            h = user32.OpenInputDesktop(0, False, 0x0001)  # DESKTOP_READOBJECTS
+            if not h:
+                return "<denied>"
+            try:
+                buf = ctypes.create_unicode_buffer(64)
+                user32.GetUserObjectInformationW(h, 2, buf, 128, None)  # UOI_NAME
+                return buf.value or "<empty>"
+            finally:
+                user32.CloseDesktop(ctypes.c_void_p(h))
+        except Exception:  # noqa: BLE001
+            return "?"
 
     def _fire(self, alarm: dict[str, Any]) -> None:
         late = 0.0
@@ -1151,22 +1186,35 @@ class Alarm(Feature):
         bus.emit("alarm.fired", {"id": aid, "label": self._firing["label"],
                                  "time": self._firing["time"]})
         if self._sys_tasks.get(aid):
-            # канал SYSTEM вооружён: задача будит машину, но в первые секунды после
-            # выхода из гибернации сессия ещё восстанавливается и рабочий стол ввода
-            # остаётся Default - даём 2 с и перепроверяем, прежде чем решать, кто звонит
-            time.sleep(2.0)
-            if self._workstation_locked():
-                # звонит SYSTEM-плеер на экране входа (там окно, ввод и звук); ядро не
-                # дублирует. Страховка: если плеер не сообщит о старте - через 45 с сами
-                log.info("alarm: станция заблокирована - звонит SYSTEM-плеер на экране входа")
-                self._fallback = threading.Timer(45.0, self._locked_fallback, args=(dict(alarm),))
-                self._fallback.daemon = True
-                self._fallback.start()
+            # канал SYSTEM вооружён: решает возраст ввода (см. _input_idle_seconds)
+            idle = self._input_idle_seconds()
+            log.info("alarm: ввод неактивен %.0f с, input desktop=%s", idle, self._input_desktop_name())
+            if 0 <= idle < 60.0:
+                # пользователь за столом: звоним сами, SYSTEM-плеер увидит свежий
+                # ввод и выйдет по fail
+                log.info("alarm: пользователь за рабочим столом - звонит ядро")
+                self._wake_display()
+                if self._cfg().get("lock_toast"):
+                    self._toast(alarm)
+                self._start_core_sound(alarm)
                 return
-            log.info("alarm: пользователь за рабочим столом - звонит ядро")
+            # ввода нет: станция без человека (экран блокировки/«обои», отошёл).
+            # Пользовательский звук платформа глушит на экране входа - звонит
+            # SYSTEM-плеер (контекст SYSTEM консольной сессии). Страховка: если
+            # он не сообщит о старте - через 45 с звоним сами
+            log.info("alarm: станция без ввода - звонит SYSTEM-плеер на экране входа")
+            self._wake_display()
+            self._fallback = threading.Timer(45.0, self._locked_fallback, args=(dict(alarm),))
+            self._fallback.daemon = True
+            self._fallback.start()
+            return
+        # SYSTEM-канала нет (пользовательская задача): прежняя схема
         self._wake_display()
         if self._cfg().get("lock_toast"):
             self._toast(alarm)
+        self._start_core_sound(alarm)
+
+    def _start_core_sound(self, alarm: dict[str, Any]) -> None:
         if self._sound_thread and self._sound_thread.is_alive():
             return  # предыдущая мелодия ещё играет — не наслаиваем
         self._stop_sound.clear()
@@ -1264,6 +1312,7 @@ class Alarm(Feature):
             pass
 
     async def start(self) -> None:
+        log.info("alarm engine rev=%s admin=%s", ENGINE_REV, _is_admin())
         self.spawn(self._loop(), "alarm-loop")
         self._unsubscribe.append(bus.on("island.action", self._on_card_action))
         self._unsubscribe.append(bus.on("settings.changed", self._on_settings))
