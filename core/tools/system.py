@@ -183,13 +183,8 @@ def power(action: str, delay: int = 30) -> str:
         # shutdown /h живёт до выхода машины из гибернации (процесс замерзает
         # вместе с системой и завершается на пробуждении) - ожидать его нельзя:
         # тайм-аут взорвётся, а event-loop ядра замрёт до пробуждения. Поэтому
-        # fire-and-forget: запустили и сразу вернули успех.
-        # гибернация из хода агента откладывается до конца произнесения ответа
-        # (см. Agent._flush_hibernate): иначе фраза доигрывается после пробуждения
-        agent = getattr(getattr(ctx, "app", None), "agent", None)
-        if agent is not None and getattr(agent, "run", None) is not None:
-            agent.pending_hibernate = True
-            return "переведу в гибернацию после ответа"
+        # fire-and-forget: запустили и сразу вернули успех. Отложенный запуск
+        # «после произнесения ответа» делает обработчик инструмента ниже.
         subprocess.Popen(POWER["hibernate"], stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, creationflags=0x08000000)  # CREATE_NO_WINDOW
         return POWER_TEXT["hibernate"]
@@ -367,6 +362,15 @@ async def handler(action: str, args: dict, ctx: Any) -> Any:
             return await asyncio.to_thread(brightness, get_int(args, "level"))
         if action in POWER_ACTIONS:
             delay = get_int(args, "delay")
+            if action == "hibernate":
+                # в связке «разбуди в X и уведи в гибернацию» уходить в гибернацию
+                # можно только после произнесения ответа: иначе фраза доигрывается
+                # уже после пробуждения. Внутри хода агента - откладываем, агент
+                # гасит машину в Agent._flush_hibernate сразу после _speak
+                agent = getattr(getattr(ctx, "app", None), "agent", None)
+                if agent is not None and getattr(agent, "run", None) is not None:
+                    agent.pending_hibernate = True
+                    return "переведу в гибернацию после ответа"
             return await asyncio.to_thread(power, action, 30 if delay is None else max(0, min(3600, delay)))
         if action == "clipboard_get":
             text = await asyncio.to_thread(win.get_clipboard)
