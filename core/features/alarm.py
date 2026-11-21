@@ -653,7 +653,7 @@ class Alarm(Feature):
             return {"ok": False, "error": "нет будущего времени срабатывания"}
         self._write_lock_cfg()
         ps = self._system_reg_ps(aid, trigger)
-        if self._is_admin():
+        if _is_admin():
             code, _, err = powershell(ps, 30)
             if code != 0:
                 return {"ok": False, "error": err.strip()[:200]}
@@ -712,7 +712,7 @@ class Alarm(Feature):
         при отказе задача остаётся, но лаунчер не найдёт будильник в манифесте и не
         станет звонить (машину это разбудит один раз зря по старому времени)."""
         aid = str(alarm_id)
-        if prompt and not self._is_admin() and self._query_task(aid) == "system":
+        if prompt and not _is_admin() and self._query_task(aid) == "system":
             ok, err, _res = self._register_elevated(
                 [f"Unregister-ScheduledTask -TaskName '{self._task_name(aid)}' -Confirm:$false -ErrorAction Stop"])
             if ok:
@@ -752,7 +752,7 @@ class Alarm(Feature):
         for aid in self._system_task_ids():
             if not next((a for a in self.alarms if str(a["id"]) == aid and a.get("enabled")), None):
                 stale.append(aid)
-        if self._is_admin():
+        if _is_admin():
             for aid in stale:
                 self._unregister_task(aid)
             for a in need:
