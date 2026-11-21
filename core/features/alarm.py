@@ -198,7 +198,11 @@ def input_desktop():
     user32.CloseDesktop(h)
     return buf.value
 
-hlog("player start: pid=%s mode=%s repeats=%s volume=%s" % (os.getpid(), "winlogon" if launcher_mode else "core", repeats, volume))
+hlog("player start: pid=%s session=%s console=%s mode=%s repeats=%s volume=%s" % (
+    os.getpid(),
+    (lambda b: (kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(b)) and b.value) or b.value)(ctypes.c_ulong(0)),
+    kernel32.WTSGetActiveConsoleSessionId(),
+    "winlogon" if launcher_mode else "core", repeats, volume))
 
 prev = None
 h_display = None
@@ -206,9 +210,10 @@ try:
     if launcher_mode:
         # машина проснулась по задаче: сессия ещё восстанавливается, и рабочий стол
         # ввода может оставаться Default, пока LogonUI не переключит его на Winlogon -
-        # перепрашиваем несколько секунд, прежде чем отказаться от звонка
+        # перепрашиваем до полуминуты (медленное включение блокировки наблюдено живым
+        # тестом: 6 секунд после пробуждения десктоп всё ещё Default)
         desk = ""
-        for _probe in range(10):  # до ~5 с
+        for _probe in range(60):  # до ~30 с
             desk = input_desktop().lower()
             if desk == "winlogon":
                 break
@@ -639,9 +644,14 @@ class Alarm(Feature):
             return ""
 
     def _query_task(self, aid: str) -> str:
-        """Владелец задачи: 'system' | 'user' | '' (задачи нет)."""
+        """Владелец задачи: 'system' | 'user' | '' (задачи нет). UserId локализован
+        («СИСТЕМА» на русской Windows) — сначала пробуем перевести в SID через
+        NTAccount.Translate, при неудаче сравниваем известные написания."""
         ps = (f"$t=Get-ScheduledTask -TaskName '{self._task_name(aid)}' -ErrorAction SilentlyContinue; "
-              f"if($t){{ Write-Output ('principal=' + $t.Principal.UserId) }} else {{ Write-Output 'MISSING' }}")
+              "if($t){ $id=$t.Principal.UserId; "
+              "try { $id=(New-Object System.Security.Principal.NTAccount($t.Principal.UserId))"
+              ".Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { }; "
+              "Write-Output ('principal=' + $id) } else { Write-Output 'MISSING' }")
         try:
             _, out, _ = powershell(ps, 20)
         except Exception:  # noqa: BLE001
@@ -650,7 +660,8 @@ class Alarm(Feature):
         if "MISSING" in out or not out:
             return ""
         uid = out.split("=", 1)[-1].strip().upper()
-        return "system" if uid in ("S-1-5-18", "SYSTEM", "NT AUTHORITY\\SYSTEM") else "user"
+        return "system" if uid in ("S-1-5-18", "SYSTEM", "СИСТЕМА",
+                                   "NT AUTHORITY\\SYSTEM", "NT AUTHORITY\\СИСТЕМА") else "user"
 
     def _system_task_ids(self) -> list[str]:
         """Все SYSTEM-задачи будильников (для уборки задач отключённых будильников)."""
@@ -921,6 +932,24 @@ class Alarm(Feature):
             log.debug("melody conversion failed for %s", src, exc_info=True)
             return None
 
+    def _get_master(self) -> int:
+        """Текущая громкость endpoint: заодно проверка, что аудио-стек вообще отвечает."""
+        from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
+        from comtypes import CLSCTX_ALL
+        speaker = AudioUtilities.GetSpeakers()
+        raw = getattr(speaker, "_dev", None) or speaker
+        unknown = raw.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+        return round(unknown.QueryInterface(IAudioEndpointVolume).GetMasterVolumeLevelScalar() * 100)
+
+    def _meter_peak(self) -> float:
+        """Пик-метр устройства: > 0 значит сигнал реально доходит до endpoint."""
+        from pycaw.pycaw import AudioUtilities, IAudioMeterInformation
+        from comtypes import CLSCTX_ALL
+        speaker = AudioUtilities.GetSpeakers()
+        raw = getattr(speaker, "_dev", None) or speaker
+        unknown = raw.Activate(IAudioMeterInformation._iid_, CLSCTX_ALL, None)
+        return unknown.QueryInterface(IAudioMeterInformation).GetPeakValue()
+
     def _mci(self, cmd: str) -> int:
         try:
             return int(_winmm.mciSendStringW(cmd, None, 0, 0))
@@ -957,6 +986,11 @@ class Alarm(Feature):
         from .mixer import _sessions_impl, _set_impl
         prev_volume = _sessions_impl().get("master")
 
+        try:  # машина и экран не спят, пока звоним (ES-состояние per-thread)
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x1 | 0x2)
+        except Exception:  # noqa: BLE001
+            pass
+
         if self._stop_sound.wait(timeout=5.0):
             # остановили ещё до старта звука: карточка не должна зависнуть навсегда
             bus.emit("alarm.stopped", {"id": alarm.get("id"), "label": alarm.get("label")})
@@ -970,6 +1004,18 @@ class Alarm(Feature):
                     track = w.getnframes() / max(1, w.getframerate())
             except Exception:  # noqa: BLE001 - не WAV/не читается: ориентир 30 с
                 track = 30.0
+
+            # после выхода из гибернации аудио-стек прицепляется до полуминуты:
+            # первый прогон MCI играет «в никуда» - не начинаем, пока endpoint
+            # не начнёт отвечать
+            for _gate in range(30):
+                if self._stop_sound.is_set():
+                    return
+                try:
+                    self._get_master()
+                    break
+                except Exception:  # noqa: BLE001 - endpoint ещё не готов
+                    self._stop_sound.wait(1.0)
 
             # открыть с повторами: после пробуждения аудио готовится не сразу
             opened = False
@@ -995,9 +1041,36 @@ class Alarm(Feature):
                     frac = min(1.0, 1.0 - (deadline - time.time()) / 10.0)
                     _set_impl(0, round(start_vol + (volume - start_vol) * frac), None)
                     self._stop_sound.wait(0.5)
+                # контроль потока: нулевой пик при играющем треке = сигнал не доходит
+                # до устройства (аудио-стек после гибернации ещё не прикреплён) -
+                # переоткрываем плеер, до 3 раз
+                for _restart in range(3):
+                    peak = 0.0
+                    for _ in range(6):
+                        if self._stop_sound.is_set():
+                            break
+                        try:
+                            peak = max(peak, self._meter_peak())
+                        except Exception:  # noqa: BLE001 - нет пик-метра: играет как играет
+                            pass
+                        self._stop_sound.wait(0.5)
+                    if peak > 0.005:
+                        break
+                    log.info("alarm sound: zero peak - reopening player")
+                    self._mci(f"stop {alias}")
+                    self._mci(f"close {alias}")
+                    for _attempt in range(5):
+                        if self._stop_sound.is_set():
+                            return
+                        if self._mci(f'open "{wav}" type waveaudio alias {alias}') == 0:
+                            break
+                        self._stop_sound.wait(2.0)
+                    _set_impl(0, volume, None)
+                    self._mci(f"play {alias} from 0")
                 # повторы: трек кончился - начинаем снова; 0 - без конца, до отключения
                 limit = repeats if repeats > 0 else None
                 done = 0
+                tick = 0
                 while limit is None or done < limit:
                     if self._stop_sound.is_set():
                         break
@@ -1006,6 +1079,14 @@ class Alarm(Feature):
                         if limit is not None and done >= limit:
                             break
                         self._mci(f"play {alias} from 0")
+                    tick += 1
+                    if tick % 7 == 0:
+                        # каждые ~2 с - экран должен загореться и не погаснуть
+                        self._wake_display()
+                        try:
+                            ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x1 | 0x2)
+                        except Exception:  # noqa: BLE001
+                            pass
                     self._stop_sound.wait(0.3)
             finally:
                 self._mci(f"stop {alias}")
@@ -1016,9 +1097,28 @@ class Alarm(Feature):
                 bus.card("Будильник", "Звук не удалось воспроизвести - проверьте аудиоустройство", kind="error")
         finally:
             _set_impl(0, prev_volume, None)
+            try:  # снять per-thread удержание машины
+                ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
+            except Exception:  # noqa: BLE001
+                pass
             bus.emit("alarm.stopped", {"id": alarm.get("id"), "label": alarm.get("label")})
 
     # ------------------------------------------------------------ цикл срабатывания
+
+    def _wake_display(self) -> None:
+        """Зажечь экран при незваном пробуждении: broadcast SC_MONITORPOWER(-1) и
+        джигглер мыши. На разблокированной станции введённый ввод принимается —
+        мышь будит дисплей и снимает режим «машина проснулась без человека»."""
+        try:
+            user32 = ctypes.windll.user32
+            try:
+                user32.SendMessageTimeoutW(0xFFFF, 0x0112, 0xF170, -1, 0x0002, 1000, None)
+            except Exception:  # noqa: BLE001 - не все системы отвечают на broadcast
+                pass
+            user32.mouse_event(0x0001, 24, 10, 0, 0)          # MOUSEEVENTF_MOVE
+            user32.mouse_event(0x0001, -24, -10, 0, 0)        # и обратно
+        except Exception:  # noqa: BLE001 - дисплей может уже гореть
+            pass
 
     @staticmethod
     def _workstation_locked() -> bool:
@@ -1064,6 +1164,7 @@ class Alarm(Feature):
                 self._fallback.start()
                 return
             log.info("alarm: пользователь за рабочим столом - звонит ядро")
+        self._wake_display()
         if self._cfg().get("lock_toast"):
             self._toast(alarm)
         if self._sound_thread and self._sound_thread.is_alive():
