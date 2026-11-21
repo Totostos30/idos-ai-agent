@@ -120,7 +120,14 @@ async def handler(action: str, args: dict, ctx: Any) -> Any:
         return await _method(feature, "alarm.melodies")()
     if action == "hibernate":
         from .system import power as run_power
-        # shutdown /h инициирует гибернацию и завершается - ожидания нет
+        # в связке «разбуди в X и уведи в гибернацию» уходить в гибернацию можно
+        # только после того, как ответ произнесён: иначе фраза доигрывается уже
+        # после пробуждения. Внутри хода агента - откладываем, агент погасит
+        # машину сразу после _speak; прямой вызов без агента (RPC) - сразу
+        agent = getattr(getattr(ctx, "app", None), "agent", None)
+        if agent is not None and getattr(agent, "run", None) is not None:
+            agent.pending_hibernate = True
+            return {"ok": True, "text": "Переведу в гибернацию после ответа"}
         return {"ok": True, "text": run_power("hibernate", 0)}
     if action == "sleep":
         from .system import power as run_power

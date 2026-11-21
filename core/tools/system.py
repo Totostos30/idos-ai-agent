@@ -184,6 +184,12 @@ def power(action: str, delay: int = 30) -> str:
         # вместе с системой и завершается на пробуждении) - ожидать его нельзя:
         # тайм-аут взорвётся, а event-loop ядра замрёт до пробуждения. Поэтому
         # fire-and-forget: запустили и сразу вернули успех.
+        # гибернация из хода агента откладывается до конца произнесения ответа
+        # (см. Agent._flush_hibernate): иначе фраза доигрывается после пробуждения
+        agent = getattr(getattr(ctx, "app", None), "agent", None)
+        if agent is not None and getattr(agent, "run", None) is not None:
+            agent.pending_hibernate = True
+            return "переведу в гибернацию после ответа"
         subprocess.Popen(POWER["hibernate"], stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, creationflags=0x08000000)  # CREATE_NO_WINDOW
         return POWER_TEXT["hibernate"]

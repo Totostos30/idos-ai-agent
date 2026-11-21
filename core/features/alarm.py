@@ -44,7 +44,7 @@ DAYS_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "
 WAKE_TOAST_APPID = "{4F3B2A1C-9E8D-4A5B-8C7D-6E5F4A3B2C1D}"
 # версия движка будильника: пишется в лог на старте, чтобы по логу видеть,
 # на какой редакции кода шёл тест (ядро грузит модуль один раз при старте)
-ENGINE_REV = "13b"
+ENGINE_REV = "13c"
 
 
 def _now() -> datetime:
@@ -103,7 +103,6 @@ log_path = sys.argv[6]
 done_file = sys.argv[7] if len(sys.argv) > 7 else ""
 label = sys.argv[8] if len(sys.argv) > 8 else ""
 ring_lock = sys.argv[9] if len(sys.argv) > 9 else ""
-toast_on = len(sys.argv) > 10 and sys.argv[10] == "1"
 launcher_mode = parent_pid == 0
 alias = "idalarm"
 winmm = ctypes.windll.winmm
@@ -262,10 +261,12 @@ def play_exclusive(wav_path, volume, repeats):
     hlog("exclusive: device period %.1f ms" % (def_period / 10000.0))
     initialized = False
     event_mode = False
-    # AUDCLNT_STREAMFLAGS_EVENTCALLBACK = 0x00040000 (сверено с AudioSessionTypes.h)
-    for buf_dur, per, flags in ((def_period, def_period, 0x00040000),
-                                (def_period * 20, def_period * 20, 0x00040000),
-                                (10000000, 10000000, 0x00040000),
+    # AUDCLNT_STREAMFLAGS_EVENTCALLBACK = 0x00040000 (сверено с AudioSessionTypes.h).
+    # Буфер берём 20 периодов (200 мс): питон+COM не успевают за 10-мс событиями,
+    # устройство голодало и мелодия растягивалась с понижением тона в ~1.6 раза
+    for buf_dur, per, flags in ((def_period * 20, def_period * 20, 0x00040000),
+                                (def_period * 10, def_period * 10, 0x00040000),
+                                (def_period, def_period, 0x00040000),
                                 (10000000, 0, 0)):
         try:
             client.Initialize(1, flags, buf_dur, per, fmt, None)  # 1 = AUDCLNT_SHAREMODE_EXCLUSIVE
@@ -283,11 +284,20 @@ def play_exclusive(wav_path, volume, repeats):
     hlog("exclusive: buffer %d frames" % frames)
 
     def pump_fill(offset, count, factor):
-        ptr = render.GetBuffer(count)
+        try:
+            ptr = render.GetBuffer(count)
+        except comtypes.COMError as e:
+            hlog("exclusive: GetBuffer(%d) failed 0x%08x" % (count, e.hresult & 0xFFFFFFFF))
+            return False
         chunk = pcm[offset * block:(offset + count) * block]
         chunk = _scale_pcm(chunk, factor, fmt_kind)
         ctypes.memmove(ptr, chunk, len(chunk))
-        render.ReleaseBuffer(count, 0)
+        try:
+            render.ReleaseBuffer(count, 0)
+        except comtypes.COMError as e:
+            hlog("exclusive: ReleaseBuffer failed 0x%08x" % (e.hresult & 0xFFFFFFFF))
+            return False
+        return True
 
     # предварительное заполнение буфера тихо, дальше подъём ~10 с; трек может
     # быть КОРЧЕ буфера - не выходим за его конец
@@ -320,11 +330,21 @@ def play_exclusive(wav_path, volume, repeats):
             done_repeats += 1
             if limit is not None and done_repeats >= limit:
                 break  # дать буферу доиграть - дренаж ниже
-            offset = 0  # повтор трека
+            # повтор трека: дать хвосту доиграть до половины буфера, иначе
+            # GetBuffer спорит с устройством за свободное место
+            wait_t = time.time()
+            while client.GetCurrentPadding() > frames // 2 and time.time() - wait_t < 5.0:
+                if os.path.exists(stop_flag):
+                    client.Stop()
+                    return "stop"
+                time.sleep(0.02)
+            offset = 0
             continue
         n = min(avail, remaining)
         fade = min(1.0, 0.2 + 0.8 * (time.time() - start_t) / 10.0)
-        pump_fill(offset, n, volume / 100.0 * fade)
+        if not pump_fill(offset, n, volume / 100.0 * fade):
+            time.sleep(0.05)
+            continue
         offset += n
         if time.time() - last_pos_log > 5.0:
             last_pos_log = time.time()
@@ -408,311 +428,6 @@ def input_idle_seconds():
         return -1.0
     return ((kernel32.GetTickCount() - lii.dwTime) & 0xFFFFFFFF) / 1000.0
 
-def show_alarm_toast():
-    """Тост сценария alarm с лупящим системным звуком. Аудио-потоки (и
-    пользовательские, и SYSTEM - проверено пик-метром) платформа глушит на
-    экране входа, а звук уведомления играет сама подсистема уведомлений в
-    контексте LogonUI - единственный канал, до которого она доводит звук."""
-    try:
-        import subprocess
-        appid = "{4F3B2A1C-9E8D-4A5B-8C7D-6E5F4A3B2C1D}"
-        safe = label.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-        ps = (
-            "try { New-Item -Path 'HKCU:\\SOFTWARE\\Classes\\AppUserModelId\\{0}' -Force | Out-Null }} catch {{ }}; "
-            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime] | Out-Null; "
-            "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType=WindowsRuntime] | Out-Null; "
-            "$xml = New-Object Windows.Data.Xml.Dom.XmlDocument; "
-            "$xml.LoadXml(\"<toast scenario='alarm'><text id='1'>\u042d\u0439\u0434\u043e\u0441</text><text id='2'>{1}</text>"
-            "<audio loop='true' src='ms-winsoundevent:Notification.Looping.Alarm'/></toast>\"); "
-            "$toast = New-Object Windows.UI.Notifications.ToastNotification($xml); "
-            "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{0}').Show($toast)"
-        ).format(appid, safe)
-        subprocess.Popen(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                          "-Command", ps], creationflags=0x08000000)
-    except Exception:
-        pass
-
-hlog("player start: pid=%s session=%s console=%s mode=%s repeats=%s volume=%s" % (
-    os.getpid(),
-    (lambda b: (kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(b)) and b.value) or b.value)(ctypes.c_ulong(0)),
-    kernel32.WTSGetActiveConsoleSessionId(),
-    "winlogon" if launcher_mode else "core", repeats, volume))
-
-prev = None
-h_display = None
-try:
-    if launcher_mode:
-        # один звонок на пачку будильников одной минуты: если другой плеер уже
-        # звонит - выходим молча (без fail, чтобы ядро не подстраховывалось)
-        try:
-            if ring_lock and os.path.exists(ring_lock):
-                try:
-                    other = int(open(ring_lock).read().strip() or 0)
-                except Exception:
-                    other = 0
-                fresh = time.time() - os.path.getmtime(ring_lock) < 600.0
-                if other and fresh:
-                    h = kernel32.OpenProcess(0x1000, False, other)
-                    if h:
-                        kernel32.CloseHandle(h)
-                        hlog("another player pid=%s is ringing - exit quietly" % other)
-                        sys.exit(0)
-            if ring_lock:
-                with open(ring_lock, "w", encoding="ascii") as f:
-                    f.write(str(os.getpid()))
-        except SystemExit:
-            raise
-        except Exception:
-            pass
-        desk = input_desktop().lower()
-        idle = input_idle_seconds()
-        hlog("input desktop = %r, input idle %.0f s" % (desk, idle))
-        if 0 <= idle < 60.0:
-            # пользователь за столом (ввод свежий): звонит ядро, не дублируем
-            finish("fail")
-        # ввода нет: станция без человека (экран блокировки, «обои» или отошёл).
-        # Пользовательский звук платформа глушит на экране входа - звоним в
-        # контексте SYSTEM консольной сессии (как Экранный диктор), а звук
-        # уведомления играет сама подсистема уведомлений (тост сценария alarm)
-        if toast_on:
-            show_alarm_toast()
-        try:
-            if os.path.exists(stop_flag) and os.path.getmtime(stop_flag) > start_time - 2.0:
-                # останов попросили, пока плеер ещё поднимался - не звоним
-                hlog("fresh stop flag - exit")
-                finish("stop")
-            if os.path.exists(stop_flag):
-                os.remove(stop_flag)  # флаг прошлого звонка
-        except SystemExit:
-            raise
-        except Exception:
-            pass
-        write_done("live")  # ядро не подстраховывается своим звонком, пока мы готовимся
-
-        def _box():
-            # окно поверх экрана входа: клик = стоп (флаг увидит цикл игры)
-            user32.MessageBoxW(0, label or "Будильник", "Эйдос", 0x40 | 0x1000 | 0x10000 | 0x40000)
-            try:
-                with open(stop_flag, "w", encoding="ascii") as f:
-                    f.write("stop")
-            except Exception:
-                pass
-        threading.Thread(target=_box, daemon=True).start()
-
-    try:
-        kernel32.SetThreadExecutionState(0x80000000 | 0x1 | 0x2)  # машина и экран не спят, пока звоним
-    except Exception:
-        pass
-    # PowerRequestDisplayRequired - то, чем медиа-приложения держат дисплей на Modern Standby
-    try:
-        class _REASON(ctypes.Structure):
-            _fields_ = [("Version", ctypes.c_ulong), ("Flags", ctypes.c_ulong), ("Reason", ctypes.c_wchar_p)]
-        rc = _REASON(0, 1, "идос: будильник")  # POWER_REQUEST_CONTEXT_VERSION_SIMPLE, SIMPLE_STRING
-        h_display = kernel32.PowerCreateRequest(ctypes.byref(rc))
-        if h_display:
-            kernel32.PowerSetRequest(h_display, 1)  # PowerRequestDisplayRequired
-    except Exception:
-        pass
-    try:
-        import comtypes
-        comtypes.CoInitialize()
-    except Exception:
-        pass
-
-    buf = ctypes.create_unicode_buffer(32)
-    display_on()
-    exclusive_status = None
-    if launcher_mode:
-        hlog("trying WASAPI exclusive render")
-        try:
-            exclusive_status = play_exclusive(wav, volume, repeats)
-            hlog("exclusive render result: %s" % exclusive_status)
-        except SystemExit:
-            raise
-        except Exception as e:
-            hlog("exclusive render failed: %r" % (e,))
-            exclusive_status = None
-        if exclusive_status in ("stop", "done"):
-            ring_status = exclusive_status
-            sys.exit(0)
-        hlog("falling back to shared-mode MCI")
-    # после выхода из гибернации аудио-стек прицепляется до полуминуты: первый
-    # прогон MCI играет «в никуда» - не начинаем, пока endpoint не начнёт отвечать
-    ready = False
-    for _attempt in range(30):  # до ~30 с после пробуждения
-        if parent_gone():
-            finish("ok")
-        if launcher_mode and os.path.exists(stop_flag):
-            finish("stop")
-        try:
-            get_master()
-            ready = True
-            break
-        except Exception:
-            time.sleep(1.0)
-    hlog("audio stack ready=%s after %d probes" % (ready, _attempt + 1))
-    opened = False
-    for _attempt in range(20):  # и открыт быть тоже может не сразу: до ~60 с
-        if parent_gone():
-            finish("ok")
-        if launcher_mode and os.path.exists(stop_flag):
-            finish("stop")
-        if winmm.mciSendStringW('open "%s" type waveaudio alias %s' % (wav, alias), None, 0, 0) == 0:
-            opened = True
-            break
-        time.sleep(3.0)
-    if not opened:
-        hlog("MCI open failed after all retries")
-        finish("fail")
-    hlog("MCI opened, playing")
-    winmm.mciSendStringW("play %s from 0" % alias, None, 0, 0)
-    try:
-        prev = get_master()
-    except Exception:
-        prev = None
-    start_vol = max(1, min(30, round(volume * 0.2)))
-    if prev is not None:
-        try:
-            set_master(start_vol)
-        except Exception:
-            prev = None  # громкость недоступна - играет как играет
-    start = time.time()
-    tick = 0
-    while time.time() - start < 10.0:  # подъём до целевой громкости ~10 с
-        frac = min(1.0, (time.time() - start) / 10.0)
-        if prev is not None:
-            try:
-                set_master(round(start_vol + (volume - start_vol) * frac))
-            except Exception:
-                prev = None
-        tick += 1
-        if tick % 4 == 0:
-            display_on()  # каждые ~2 с - экран должен загореться и не погаснуть
-        if os.path.exists(stop_flag):
-            finish("stop")
-        if parent_gone():
-            finish("ok")
-        time.sleep(0.5)
-    # контроль потока: пик-метр первые ~3 с. Нулевой пик при играющем треке =
-    # сигнал не доходит до устройства (аудио-стек после гибернации прикрепляется
-    # долго) - переоткрываем весь звонок, до ~30 попыток с паузой 8 с
-    _restart = 0
-    while True:
-        peak = 0.0
-        for _ in range(6):
-            if os.path.exists(stop_flag):
-                finish("stop")
-            if parent_gone():
-                finish("ok")
-            try:
-                peak = max(peak, meter_peak())
-            except Exception:
-                pass
-            time.sleep(0.5)
-        hlog("flow check %d: peak=%.4f" % (_restart, peak))
-        if peak > 0.005:
-            break
-        if _restart >= 30:
-            hlog("zero peak after all attempts - playing as is")
-            break
-        hlog("zero peak - reopening player (signal not reaching device)")
-        winmm.mciSendStringW("stop %s" % alias, buf, 32, 0)
-        winmm.mciSendStringW("close %s" % alias, None, 0, 0)
-        for _attempt in range(5):
-            if parent_gone():
-                finish("ok")
-            if launcher_mode and os.path.exists(stop_flag):
-                finish("stop")
-            if winmm.mciSendStringW('open "%s" type waveaudio alias %s' % (wav, alias), None, 0, 0) == 0:
-                break
-            time.sleep(2.0)
-        winmm.mciSendStringW("play %s from 0" % alias, None, 0, 0)
-        if launcher_mode and toast_on:
-            show_alarm_toast()  # тост исчезает - показываем заново, пока звоним
-        _restart += 1
-        time.sleep(8.0)
-    limit = repeats if repeats > 0 else None  # 0 - до отключения
-    done = 0
-    tick = 0
-    while limit is None or done < limit:
-        if os.path.exists(stop_flag):
-            finish("stop")
-        if parent_gone():
-            finish("ok")  # 10 минут прошло (плеер с Winlogon) или ядро умерло
-        winmm.mciSendStringW("status %s mode" % alias, buf, 32, 0)
-        if buf.value == "stopped":
-            done += 1
-            if limit is not None and done >= limit:
-                break
-            winmm.mciSendStringW("play %s from 0" % alias, None, 0, 0)
-        tick += 1
-        if tick % 10 == 0:
-            display_on()  # каждые ~3 с - дисплей горит, пока звоним
-        if tick % 100 == 0 and launcher_mode and toast_on:
-            show_alarm_toast()  # тост alarm-сценария - повтор каждые ~30 с
-        time.sleep(0.3)
-    write_done("ok")  # повторы кончились сами
-finally:
-    winmm.mciSendStringW("stop %s" % alias, None, 0, 0)
-    winmm.mciSendStringW("close %s" % alias, None, 0, 0)
-    try:
-        if h_display and kernel32.PowerClearRequest(h_display, 1):
-            kernel32.CloseHandle(h_display)
-    except Exception:
-        pass
-    if prev is not None:
-        try:
-            set_master(prev)  # громкость возвращаем при любом исходе
-        except Exception:
-            pass
-    try:
-        kernel32.SetThreadExecutionState(0x80000000)
-    except Exception:
-        pass
-    try:
-        # снимаем блокировку звонка, только если она наша (иначе затрём соседнюю)
-        if ring_lock and os.path.exists(ring_lock):
-            with open(ring_lock, "r", encoding="ascii") as f:
-                if f.read().strip() == str(os.getpid()):
-                    os.remove(ring_lock)
-    except Exception:
-        pass
-    write_done(ring_status)
-    hlog("player exit: %s" % ring_status)
-'''
-
-# ---------------------------------------------------------------- лаунчер (data/alarm_launcher.py)
-
-_LAUNCHER_SRC = r'''"""Лаунчер будильника Эйдоса. SYSTEM-задача планировщика (сессия 0) стартует
-этот скрипт; он поднимает плеер в консольной сессии на защищённом рабочем
-столе Winlogon - так на экране входа работают LogonUI и Экранный диктор:
-там принимается ввод, видны окна и слышен звук консольной сессии.
-argv = id будильника."""
-import ctypes, json, os, sys, time
-from ctypes import wintypes as w
-
-k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-adv = ctypes.WinDLL("advapi32", use_last_error=True)
-H = w.HANDLE
-
-class SI(ctypes.Structure):
-    _fields_ = [("cb", w.DWORD), ("lpReserved", w.LPWSTR), ("lpDesktop", w.LPWSTR), ("lpTitle", w.LPWSTR),
-                ("dwX", w.DWORD), ("dwY", w.DWORD), ("dwXSize", w.DWORD), ("dwYSize", w.DWORD),
-                ("dwXCountChars", w.DWORD), ("dwYCountChars", w.DWORD), ("dwFillAttribute", w.DWORD),
-                ("dwFlags", w.DWORD), ("wShowWindow", w.WORD), ("cbReserved2", w.WORD),
-                ("lpReserved2", ctypes.c_void_p), ("hStdInput", H), ("hStdOutput", H), ("hStdError", H)]
-
-class PI(ctypes.Structure):
-    _fields_ = [("hProcess", H), ("hThread", H), ("dwProcessId", w.DWORD), ("dwThreadId", w.DWORD)]
-
-k32.GetCurrentProcess.restype = H
-k32.WaitForSingleObject.argtypes = [H, w.DWORD]
-adv.OpenProcessToken.argtypes = [H, w.DWORD, ctypes.POINTER(H)]
-adv.DuplicateTokenEx.argtypes = [H, w.DWORD, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.POINTER(H)]
-adv.SetTokenInformation.argtypes = [H, ctypes.c_int, ctypes.c_void_p, w.DWORD]
-adv.CreateProcessAsUserW.argtypes = [H, w.LPCWSTR, w.LPWSTR, ctypes.c_void_p, ctypes.c_void_p, w.BOOL,
-                                     w.DWORD, ctypes.c_void_p, w.LPCWSTR, ctypes.POINTER(SI), ctypes.POINTER(PI)]
-
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
     try:
@@ -743,11 +458,11 @@ def main():
     if not adv.SetTokenInformation(dup, 12, ctypes.byref(w.DWORD(sid)), 4):  # TokenSessionId = консоль
         return log("SetTokenInformation failed: %d" % ctypes.get_last_error())
     done = (m.get("done_prefix") or os.path.join(here, "alarm_done_")) + aid + ".flag"
-    cmd = '"{p}" "{pl}" "{wav}" {vol} {rep} "{flag}" 0 "{log}" "{done}" "{lbl}" "{lock}" "{toast}"'.format(
+    cmd = '"{p}" "{pl}" "{wav}" {vol} {rep} "{flag}" 0 "{log}" "{done}" "{lbl}" "{lock}"'.format(
         p=m.get("python") or sys.executable, pl=m.get("player") or "", wav=cfg.get("wav") or "",
         vol=int(cfg.get("volume", 70)), rep=int(cfg.get("repeats", 1)), flag=m.get("flag") or "",
         log=m.get("log") or "", done=done, lbl=cfg.get("label") or "",
-        lock=m.get("ring_lock") or "", toast="1" if m.get("toast", True) else "0")
+        lock=m.get("ring_lock") or "")
     buf = ctypes.create_unicode_buffer(cmd)
     si = SI()
     si.cb = ctypes.sizeof(si)
@@ -1172,7 +887,6 @@ class Alarm(Feature):
         data = {"python": sys.executable, "player": self._ensure_player(),
                 "flag": str(self._stop_flag_path()), "done_prefix": str(config.DATA / "alarm_done_"),
                 "ring_lock": str(config.DATA / "alarm_ring.lock"),
-                "toast": bool(cfg.get("lock_toast", True)),
                 "log": str(config.LOGS / "alarm_sound.log"), "alarms": alarms}
         path = config.DATA / "alarm_lock.json"
         tmp = path.with_suffix(".tmp")

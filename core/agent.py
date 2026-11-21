@@ -57,6 +57,7 @@ class Agent:
         self._system: tuple[str, str] = ("", "")
         self._journal: dict[str, list[str]] = {}
         self._speech: asyncio.Task | None = None
+        self.pending_hibernate = False  # гибернация из пары «будильник+гибернация»: после ответа
 
     # --- public API ---------------------------------------------------------------------------------
 
@@ -215,7 +216,9 @@ class Agent:
         if final:
             # Speech runs on its own: ask_wait/scenarios get the answer at once, and "стоп" / a new question
             # interrupts the voice through tts.stop_now() instead of waiting for the end of the phrase.
-            self._speech = asyncio.create_task(self._speak(final, run))
+            self._speech = asyncio.create_task(self._speak_then_hibernate(final, run))
+        else:
+            self._flush_hibernate()
         return {"run_id": run.id, "chat_id": run.chat_id, "text": final, "ok": ok, "steps": run.steps}
 
     def _finish(self, run: Run, final: str, ok: bool) -> None:
@@ -676,3 +679,24 @@ class Agent:
                 await result
         except Exception:  # noqa: BLE001
             log.warning("tts failed", exc_info=True)
+
+    async def _speak_then_hibernate(self, text: str, run: Run) -> None:
+        try:
+            await self._speak(text, run)
+        finally:
+            self._flush_hibernate()
+
+    def _flush_hibernate(self) -> None:
+        """Гибернация из пары «будильник + гибернация» уходит только после того,
+        как ответ произнесён: иначе фраза доигрывается уже после пробуждения.
+        Прямые вызовы (RPC острова) гибернацию не откладывают - там человек
+        за компьютером и ждёт действия."""
+        if not getattr(self, "pending_hibernate", None):
+            return
+        self.pending_hibernate = False
+        from .tools.system import power as run_power
+        try:
+            run_power("hibernate", 0)
+            log.info("agent: гибернация после ответа")
+        except Exception:  # noqa: BLE001
+            log.exception("hibernate after reply failed")
