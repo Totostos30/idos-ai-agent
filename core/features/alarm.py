@@ -44,7 +44,7 @@ DAYS_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "
 WAKE_TOAST_APPID = "{4F3B2A1C-9E8D-4A5B-8C7D-6E5F4A3B2C1D}"
 # версия движка будильника: пишется в лог на старте, чтобы по логу видеть,
 # на какой редакции кода шёл тест (ядро грузит модуль один раз при старте)
-ENGINE_REV = "13c"
+ENGINE_REV = "13d"
 
 
 def _now() -> datetime:
@@ -428,6 +428,286 @@ def input_idle_seconds():
         return -1.0
     return ((kernel32.GetTickCount() - lii.dwTime) & 0xFFFFFFFF) / 1000.0
 
+hlog("player start: pid=%s session=%s console=%s mode=%s repeats=%s volume=%s" % (
+    os.getpid(),
+    (lambda b: (kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(b)) and b.value) or b.value)(ctypes.c_ulong(0)),
+    kernel32.WTSGetActiveConsoleSessionId(),
+    "winlogon" if launcher_mode else "core", repeats, volume))
+
+prev = None
+h_display = None
+try:
+    if launcher_mode:
+        # один звонок на пачку будильников одной минуты: если другой плеер уже
+        # звонит - выходим молча (без fail, чтобы ядро не подстраховывалось)
+        try:
+            if ring_lock and os.path.exists(ring_lock):
+                try:
+                    other = int(open(ring_lock).read().strip() or 0)
+                except Exception:
+                    other = 0
+                fresh = time.time() - os.path.getmtime(ring_lock) < 600.0
+                if other and fresh:
+                    h = kernel32.OpenProcess(0x1000, False, other)
+                    if h:
+                        kernel32.CloseHandle(h)
+                        hlog("another player pid=%s is ringing - exit quietly" % other)
+                        sys.exit(0)
+            if ring_lock:
+                for _attempt in range(3):
+                    try:
+                        with open(ring_lock, "w", encoding="ascii") as f:
+                            f.write(str(os.getpid()))
+                        break
+                    except Exception:
+                        time.sleep(0.3)  # свежесозданный файл держит антивирус
+        except SystemExit:
+            raise
+        except Exception:
+            pass
+        desk = input_desktop().lower()
+        idle = input_idle_seconds()
+        hlog("input desktop = %r, input idle %.0f s" % (desk, idle))
+        if 0 <= idle < 60.0:
+            # пользователь за столом (ввод свежий): звонит ядро, не дублируем
+            finish("fail")
+        # ввода нет: станция без человека (экран блокировки, «обои» или отошёл).
+        # Пользовательский звук платформа глушит на экране входа - звоним
+        # WASAPI exclusive: поток напрямую в драйвер, сессиям не подчиняется
+        write_done("live")
+
+        def _box():
+            # окно поверх экрана входа: клик = стоп (флаг увидит цикл игры)
+            user32.MessageBoxW(0, label or "Будильник", "Эйдос", 0x40 | 0x1000 | 0x10000 | 0x40000)
+            try:
+                with open(stop_flag, "w", encoding="ascii") as f:
+                    f.write("stop")
+            except Exception:
+                pass
+        threading.Thread(target=_box, daemon=True).start()
+
+    try:
+        kernel32.SetThreadExecutionState(0x80000000 | 0x1 | 0x2)
+    except Exception:
+        pass
+    # PowerRequestDisplayRequired - то, чем медиа-приложения держат дисплей
+    try:
+        class _REASON(ctypes.Structure):
+            _fields_ = [("Version", ctypes.c_ulong), ("Flags", ctypes.c_ulong), ("Reason", ctypes.c_wchar_p)]
+        rc = _REASON(0, 1, "идос: будильник")
+        h_display = kernel32.PowerCreateRequest(ctypes.byref(rc))
+        if h_display:
+            kernel32.PowerSetRequest(h_display, 1)
+    except Exception:
+        pass
+    try:
+        import comtypes
+        comtypes.CoInitialize()
+    except Exception:
+        pass
+
+    buf = ctypes.create_unicode_buffer(32)
+    display_on()
+    exclusive_status = None
+    if launcher_mode:
+        hlog("trying WASAPI exclusive render")
+        try:
+            exclusive_status = play_exclusive(wav, volume, repeats)
+            hlog("exclusive render result: %s" % exclusive_status)
+        except SystemExit:
+            raise
+        except Exception as e:
+            hlog("exclusive render failed: %r" % (e,))
+            exclusive_status = None
+        if exclusive_status in ("stop", "done"):
+            ring_status = exclusive_status
+            sys.exit(0)
+        hlog("falling back to shared-mode MCI")
+    # после выхода из гибернации аудио-стек прицепляется до полуминуты: первый
+    # прогон MCI играет «в никуда» - не начинаем, пока endpoint не начнёт отвечать
+    ready = False
+    for _attempt in range(30):  # до ~30 с после пробуждения
+        if parent_gone():
+            finish("ok")
+        if launcher_mode and os.path.exists(stop_flag):
+            finish("stop")
+        try:
+            get_master()
+            ready = True
+            break
+        except Exception:
+            time.sleep(1.0)
+    hlog("audio stack ready=%s after %d probes" % (ready, _attempt + 1))
+    opened = False
+    for _attempt in range(20):  # и открыт быть тоже может не сразу: до ~60 с
+        if parent_gone():
+            finish("ok")
+        if launcher_mode and os.path.exists(stop_flag):
+            finish("stop")
+        if winmm.mciSendStringW('open "%s" type waveaudio alias %s' % (wav, alias), None, 0, 0) == 0:
+            opened = True
+            break
+        time.sleep(3.0)
+    if not opened:
+        hlog("MCI open failed after all retries")
+        finish("fail")
+    hlog("MCI opened, playing")
+    winmm.mciSendStringW("play %s from 0" % alias, None, 0, 0)
+    try:
+        prev = get_master()
+    except Exception:
+        prev = None
+    start_vol = max(1, min(30, round(volume * 0.2)))
+    if prev is not None:
+        try:
+            set_master(start_vol)
+        except Exception:
+            prev = None  # громкость недоступна - играет как играет
+    start = time.time()
+    tick = 0
+    while time.time() - start < 10.0:  # подъём до целевой громкости ~10 с
+        frac = min(1.0, (time.time() - start) / 10.0)
+        if prev is not None:
+            try:
+                set_master(round(start_vol + (volume - start_vol) * frac))
+            except Exception:
+                prev = None
+        tick += 1
+        if tick % 4 == 0:
+            display_on()  # каждые ~2 с - экран должен загореться и не погаснуть
+        if os.path.exists(stop_flag):
+            finish("stop")
+        if parent_gone():
+            finish("ok")
+        time.sleep(0.5)
+    # контроль потока: пик-метр первые ~3 с. Нулевой пик при играющем треке =
+    # сигнал не доходит до устройства - переоткрываем весь звонок, до ~30 попыток
+    _restart = 0
+    while True:
+        peak = 0.0
+        for _ in range(6):
+            if os.path.exists(stop_flag):
+                finish("stop")
+            if parent_gone():
+                finish("ok")
+            try:
+                peak = max(peak, meter_peak())
+            except Exception:
+                pass
+            time.sleep(0.5)
+        hlog("flow check %d: peak=%.4f" % (_restart, peak))
+        if peak > 0.005:
+            break
+        if _restart >= 30:
+            hlog("zero peak after all attempts - playing as is")
+            break
+        hlog("zero peak - reopening player (signal not reaching device)")
+        winmm.mciSendStringW("stop %s" % alias, buf, 32, 0)
+        winmm.mciSendStringW("close %s" % alias, None, 0, 0)
+        for _attempt in range(5):
+            if parent_gone():
+                finish("ok")
+            if launcher_mode and os.path.exists(stop_flag):
+                finish("stop")
+            if winmm.mciSendStringW('open "%s" type waveaudio alias %s' % (wav, alias), None, 0, 0) == 0:
+                break
+            time.sleep(2.0)
+        winmm.mciSendStringW("play %s from 0" % alias, None, 0, 0)
+        _restart += 1
+        time.sleep(8.0)
+    limit = repeats if repeats > 0 else None  # 0 - до отключения
+    done = 0
+    tick = 0
+    while limit is None or done < limit:
+        if os.path.exists(stop_flag):
+            finish("stop")
+        if parent_gone():
+            finish("ok")  # 10 минут прошло (плеер с Winlogon) или ядро умерло
+        winmm.mciSendStringW("status %s mode" % alias, buf, 32, 0)
+        if buf.value == "stopped":
+            done += 1
+            if limit is not None and done >= limit:
+                break
+            winmm.mciSendStringW("play %s from 0" % alias, None, 0, 0)
+        tick += 1
+        if tick % 10 == 0:
+            display_on()  # каждые ~3 с - дисплей горит, пока звоним
+        time.sleep(0.3)
+    write_done("ok")  # повторы кончились сами
+finally:
+    winmm.mciSendStringW("stop %s" % alias, None, 0, 0)
+    winmm.mciSendStringW("close %s" % alias, None, 0, 0)
+    try:
+        if h_display and kernel32.PowerClearRequest(h_display, 1):
+            kernel32.CloseHandle(h_display)
+    except Exception:
+        pass
+    if prev is not None:
+        try:
+            set_master(prev)  # громкость возвращаем при любом исходе
+        except Exception:
+            pass
+    try:
+        kernel32.SetThreadExecutionState(0x80000000)
+    except Exception:
+        pass
+    try:
+        # снимаем блокировку звонка, только если она наша (иначе затрём соседнюю);
+        # удаление с ретраями - свежие файлы подхватывает антивирус
+        if ring_lock and os.path.exists(ring_lock):
+            mine = False
+            for _attempt in range(3):
+                try:
+                    with open(ring_lock, "r", encoding="ascii") as f:
+                        mine = f.read().strip() == str(os.getpid())
+                    break
+                except Exception:
+                    time.sleep(0.3)
+            if mine:
+                for _attempt in range(3):
+                    try:
+                        os.remove(ring_lock)
+                        break
+                    except Exception:
+                        time.sleep(0.3)
+    except Exception:
+        pass
+    write_done(ring_status)
+    hlog("player exit: %s" % ring_status)
+
+'''
+
+
+_LAUNCHER_SRC = r'''
+"""Эйдос: лаунчер будильника. SYSTEM-задача планировщика (сессия 0) стартует
+этот скрипт; он поднимает плеер в консольной сессии на защищённом рабочем
+столе Winlogon - так на экране входа работают LogonUI и Экранный диктор:
+там принимается ввод, видны окна и слышен звук консольной сессии.
+argv = id будильника."""
+import ctypes, json, os, sys, time
+from ctypes import wintypes as w
+
+k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+adv = ctypes.WinDLL("advapi32", use_last_error=True)
+H = w.HANDLE
+
+class SI(ctypes.Structure):
+    _fields_ = [("cb", w.DWORD), ("lpReserved", w.LPWSTR), ("lpDesktop", w.LPWSTR), ("lpTitle", w.LPWSTR),
+                ("dwX", w.DWORD), ("dwY", w.DWORD), ("dwXSize", w.DWORD), ("dwYSize", w.DWORD),
+                ("dwXCountChars", w.DWORD), ("dwYCountChars", w.DWORD), ("dwFillAttribute", w.DWORD),
+                ("dwFlags", w.DWORD), ("wShowWindow", w.WORD), ("cbReserved2", w.WORD),
+                ("lpReserved2", ctypes.c_void_p), ("hStdInput", H), ("hStdOutput", H), ("hStdError", H)]
+
+class PI(ctypes.Structure):
+    _fields_ = [("hProcess", H), ("hThread", H), ("dwProcessId", w.DWORD), ("dwThreadId", w.DWORD)]
+
+k32.GetCurrentProcess.restype = H
+k32.WaitForSingleObject.argtypes = [H, w.DWORD]
+adv.OpenProcessToken.argtypes = [H, w.DWORD, ctypes.POINTER(H)]
+adv.DuplicateTokenEx.argtypes = [H, w.DWORD, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.POINTER(H)]
+adv.SetTokenInformation.argtypes = [H, ctypes.c_int, ctypes.c_void_p, w.DWORD]
+adv.CreateProcessAsUserW.argtypes = [H, w.LPCWSTR, w.LPWSTR, ctypes.c_void_p, ctypes.c_void_p, w.BOOL,
+                                     w.DWORD, ctypes.c_void_p, w.LPCWSTR, ctypes.POINTER(SI), ctypes.POINTER(PI)]
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
     try:
@@ -482,6 +762,7 @@ def main():
 
 main()
 '''
+
 
 
 class Alarm(Feature):
