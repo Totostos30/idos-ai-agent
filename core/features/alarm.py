@@ -41,10 +41,9 @@ log = logging.getLogger("idos.alarm")
 
 MEDIA_DIR = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Media")
 DAYS_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-WAKE_TOAST_APPID = "{4F3B2A1C-9E8D-4A5B-8C7D-6E5F4A3B2C1D}"
 # версия движка будильника: пишется в лог на старте, чтобы по логу видеть,
 # на какой редакции кода шёл тест (ядро грузит модуль один раз при старте)
-ENGINE_REV = "13f"
+ENGINE_REV = "13g"
 
 
 def _now() -> datetime:
@@ -283,34 +282,29 @@ def play_exclusive(wav_path, volume, repeats):
     render = client.GetService(IAudioRenderClient._iid_).QueryInterface(IAudioRenderClient)
     hlog("exclusive: buffer %d frames" % frames)
 
-    def pump_fill(offset, count, factor):
-        try:
-            ptr = render.GetBuffer(count)
-        except comtypes.COMError as e:
-            hlog("exclusive: GetBuffer(%d) failed 0x%08x" % (count, e.hresult & 0xFFFFFFFF))
-            return False
-        chunk = pcm[offset * block:(offset + count) * block]
-        chunk = _scale_pcm(chunk, factor, fmt_kind)
-        ctypes.memmove(ptr, chunk, len(chunk))
-        try:
-            render.ReleaseBuffer(count, 0)
-        except comtypes.COMError as e:
-            hlog("exclusive: ReleaseBuffer failed 0x%08x" % (e.hresult & 0xFFFFFFFF))
-            return False
-        return True
-
     # предварительное заполнение буфера тихо, дальше подъём ~10 с; трек может
     # быть КОРЧЕ буфера - не выходим за его конец
     pre = min(frames, total)
-    pump_fill(0, pre, volume / 100.0 * 0.2)
+    try:
+        ptr = render.GetBuffer(pre)
+        ctypes.memmove(ptr, _scale_pcm(pcm[0:pre * block], volume / 100.0 * 0.2, fmt_kind),
+                       pre * block)
+        render.ReleaseBuffer(pre, 0)
+    except comtypes.COMError as e:
+        hlog("exclusive: prefill failed 0x%08x" % (e.hresult & 0xFFFFFFFF))
+        return "fail"
     client.Start()
     hlog("exclusive: started, prefill %d frames" % pre)
-    offset, done_repeats = pre, 0
+    # подача КОЛЬЦЕВАЯ: позиция чтения ходит по pcm по кругу, конца трека как
+    # особого случая нет - на стыке повтора буфер не пустеет и GetBuffer не
+    # спорит с устройством (BUFFER_SIZE_ERROR жил именно в этом переходе)
+    pos, played = pre, 0
     limit = repeats if repeats > 0 else None  # 0 - до отключения
+    total_played = 0 if limit is None else limit * total
     start_t = time.time()
     last_pos_log = 0.0
     last_progress_t = time.time()  # момент последнего продвижения данных
-    while limit is None or done_repeats < limit:
+    while limit is None or played < total_played:
         if os.path.exists(stop_flag):
             client.Stop()
             return "stop"
@@ -332,31 +326,26 @@ def play_exclusive(wav_path, volume, repeats):
                 client.Stop()
                 return "fail"
             continue
-        remaining = total - offset
-        if remaining <= 0:
-            done_repeats += 1
-            if limit is not None and done_repeats >= limit:
-                break  # дать буферу доиграть - дренаж ниже
-            # повтор трека: дать хвосту доиграть до половины буфера, иначе
-            # GetBuffer спорит с устройством за свободное место
-            wait_t = time.time()
-            while client.GetCurrentPadding() > frames // 2 and time.time() - wait_t < 5.0:
-                if os.path.exists(stop_flag):
-                    client.Stop()
-                    return "stop"
-                time.sleep(0.02)
-            offset = 0
-            continue
-        n = min(avail, remaining)
+        n = min(avail, total)
         fade = min(1.0, 0.2 + 0.8 * (time.time() - start_t) / 10.0)
-        if not pump_fill(offset, n, volume / 100.0 * fade):
-            time.sleep(0.05)
-            continue
-        offset += n
+        # кольцевой кусок: у конца pcm может распасться на два (хвост + начало)
+        first = min(n, total - pos)
+        ptr = render.GetBuffer(n)
+        ctypes.memmove(ptr, _scale_pcm(pcm[pos * block:(pos + first) * block],
+                                       volume / 100.0 * fade, fmt_kind),
+                       first * block)
+        if first < n:
+            ctypes.memmove(ctypes.c_void_p(ptr + first * block),
+                           _scale_pcm(pcm[0:(n - first) * block],
+                                      volume / 100.0 * fade, fmt_kind),
+                           (n - first) * block)
+        render.ReleaseBuffer(n, 0)
+        pos = (pos + n) % total
+        played += n
         last_progress_t = time.time()
         if time.time() - last_pos_log > 5.0:
             last_pos_log = time.time()
-            hlog("exclusive: rendered %d/%d frames" % (offset, total))
+            hlog("exclusive: rendered %d frames (%d циклов)" % (played, played // max(1, total)))
     # дренаж: устройство доигрывает остаток буфера; если оно его не потребляет,
     # тайм-аут 15 с не даст зависнуть (увидим по логу)
     drain_t = time.time()
@@ -1194,7 +1183,6 @@ class Alarm(Feature):
         cfg.setdefault("melody", "Kalimbells.mp3")
         cfg.setdefault("volume", 70)
         cfg.setdefault("repeats", 1)
-        cfg.setdefault("lock_toast", True)
         return cfg
 
     def _melody_path(self, name: str) -> str:
@@ -1487,8 +1475,6 @@ class Alarm(Feature):
                 # пользователь за столом: звоним сами, SYSTEM-плеер увидит свежий
                 # ввод и выйдет по fail
                 log.info("alarm: пользователь за рабочим столом - звонит ядро")
-                if self._cfg().get("lock_toast"):
-                    self._toast(alarm)
                 self._start_core_sound(alarm)
                 return
             # ввода нет: станция без человека (экран блокировки/«обои», отошёл).
@@ -1503,8 +1489,6 @@ class Alarm(Feature):
             return
         # SYSTEM-канала нет (пользовательская задача): прежняя схема
         self._wake_display()
-        if self._cfg().get("lock_toast"):
-            self._toast(alarm)
         self._start_core_sound(alarm)
 
     def _start_core_sound(self, alarm: dict[str, Any]) -> None:
@@ -1525,8 +1509,6 @@ class Alarm(Feature):
         if self._sound_thread and self._sound_thread.is_alive():
             return
         log.warning("alarm: SYSTEM-плеер не стартовал за 45 с - звонит ядро")
-        if self._cfg().get("lock_toast"):
-            self._toast(alarm)
         self._stop_sound.clear()
         self._sound_thread = threading.Thread(target=self._play, args=(dict(alarm),),
                                               name="alarm-sound", daemon=True)
@@ -1557,8 +1539,6 @@ class Alarm(Feature):
             elif content == "fail" and mine and not (self._sound_thread and self._sound_thread.is_alive()):
                 alarm = next((a for a in self.alarms if str(a["id"]) == aid), {"id": aid})
                 log.warning("alarm: SYSTEM-плеер не смог начать - звонит ядро")
-                if self._cfg().get("lock_toast"):
-                    self._toast(alarm)
                 self._stop_sound.clear()
                 self._sound_thread = threading.Thread(target=self._play, args=(dict(alarm),),
                                                       name="alarm-sound", daemon=True)
@@ -1584,27 +1564,6 @@ class Alarm(Feature):
             flag.write_text("stop", encoding="ascii")
         except Exception:  # noqa: BLE001
             log.debug("alarm stop flag write failed", exc_info=True)
-
-    def _toast(self, alarm: dict[str, Any]) -> None:
-        """Тост на экране блокировки (best effort: требует разрешения Windows)."""
-        label = str(alarm.get("label") or "Будильник")
-        ps = (
-            "try {"
-            f"  New-Item -Path 'HKCU:\\SOFTWARE\\Classes\\AppUserModelId\\{WAKE_TOAST_APPID}' -Force | Out-Null"
-            "} catch {}"
-            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, "
-            "ContentType=WindowsRuntime] | Out-Null; "
-            "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, "
-            "ContentType=WindowsRuntime] | Out-Null; "
-            "$xml = New-Object Windows.Data.Xml.Dom.XmlDocument; "
-            f"$xml.LoadXml(\"<toast><text id='1'>Эйдос</text><text id='2'>{label}</text></toast>\"); "
-            "$toast = New-Object Windows.UI.Notifications.ToastNotification($xml); "
-            f"[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{WAKE_TOAST_APPID}').Show($toast)"
-        )
-        try:
-            powershell(ps, 15)
-        except Exception:  # noqa: BLE001 — тост не критичен
-            pass
 
     async def start(self) -> None:
         log.info("alarm engine rev=%s admin=%s", ENGINE_REV, _is_admin())
@@ -1638,6 +1597,16 @@ class Alarm(Feature):
 
     def _check(self) -> None:
         self._consume_done()
+        # мусор прошлых звонков не должен доживать до следующего: без активного
+        # звонка стоп-флаг никому не нужен и мог бы заглушить новый. 10 с - grace
+        # больше самого длинного интервала опроса флага в плеере (8 с)
+        if not self._firing and not (self._sound_thread and self._sound_thread.is_alive()):
+            try:
+                flag = self._stop_flag_path()
+                if flag.exists() and time.time() - flag.stat().st_mtime > 10.0:
+                    flag.unlink()
+            except OSError:
+                pass
         now = _now()
         changed = False
         for alarm in self.alarms:

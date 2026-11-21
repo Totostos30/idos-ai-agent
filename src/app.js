@@ -51,7 +51,7 @@ const SETTING_LABELS = {
   "island.show_in_capture": "Показываться в скриншотах", "island.monitor": "Монитор", "island.offset_x": "Смещение по X",
   "island.music_pill": "Вид музыкальной капсулы", "island.lyrics": "Строка песни", "island.eq_edge": "Эквалайзер на краю",
   "alarm.melody": "Мелодия будильника", "alarm.volume": "Громкость будильника",
-  "alarm.repeats": "Повторов мелодии", "alarm.lock_toast": "Уведомление на экране входа",
+  "alarm.repeats": "Повторов мелодии",
   "island.no_activate": "Не перехватывать фокус", "island.open_on_hover": "Раскрывать при наведении",
   "island.hover_delay_ms": "Задержка наведения, мс", "island.edge_open": "Открывать у края",
   "island.show_battery": "Батарея в капсуле", "island.show_weather": "Погода в капсуле", "island.sounds": "Звуки островка",
@@ -866,15 +866,11 @@ function alarmBox(cfg) {
     const repeats = el("input", { class: "field small", type: "number", min: 0, max: 20,
       value: String(cfgA.repeats ?? 1), "aria-label": t("Повторов мелодии") });
     numberSave(repeats, "alarm.repeats", 20);
-    const toastSwitch = el("label", { class: "switch" },
-      el("input", { type: "checkbox", checked: cfgA.lock_toast !== false,
-        onchange: (e) => save("alarm.lock_toast", e.target.checked) }), el("i"));
     body.replaceChildren(
       el("label", { class: "row" }, t("Мелодия"), el("span", { class: "row melody-pick" }, select, folder)),
       el("label", { class: "row" }, t("Громкость"), volume),
       el("label", { class: "row" }, t("Повторов мелодии"), repeats,
-        el("span", { class: "mut small" }, t("0 — играть, пока не остановите"))),
-      el("label", { class: "row" }, t("Уведомление на экране входа"), toastSwitch));
+        el("span", { class: "mut small" }, t("0 — играть, пока не остановите"))));
   })();
   return box;
 }
