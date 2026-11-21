@@ -114,8 +114,21 @@ except Exception:
 
 buf = ctypes.create_unicode_buffer(32)
 display_on()
+# после выхода из гибернации аудио-стек прицепляется до полуминуты: первый
+# прогон MCI играет "в никуда" и будильник на экране входа не слышен -
+# не начинаем играть, пока endpoint не начнёт отвечать
+ready = False
+for _attempt in range(30):  # до ~30 с после пробуждения
+    if parent_gone():
+        sys.exit(0)
+    try:
+        get_master()
+        ready = True
+        break
+    except Exception:
+        time.sleep(1.0)
 opened = False
-for _attempt in range(4):  # после пробуждения аудио готовится не сразу
+for _attempt in range(20):  # и открыт быть тоже может не сразу: до ~60 с
     if parent_gone():
         sys.exit(0)
     if winmm.mciSendStringW('open "%s" type waveaudio alias %s' % (wav, alias), None, 0, 0) == 0:
