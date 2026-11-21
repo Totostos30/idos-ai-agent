@@ -26,6 +26,7 @@ import logging
 import os
 import sys
 import threading
+import time
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -203,7 +204,15 @@ prev = None
 h_display = None
 try:
     if launcher_mode:
-        desk = input_desktop().lower()
+        # машина проснулась по задаче: сессия ещё восстанавливается, и рабочий стол
+        # ввода может оставаться Default, пока LogonUI не переключит его на Winlogon -
+        # перепрашиваем несколько секунд, прежде чем отказаться от звонка
+        desk = ""
+        for _probe in range(10):  # до ~5 с
+            desk = input_desktop().lower()
+            if desk == "winlogon":
+                break
+            time.sleep(0.5)
         hlog("input desktop = %r" % desk)
         if desk != "winlogon":
             # пользователь уже за рабочим столом (машина не спала): звонит ядро, не дублируем
@@ -482,6 +491,7 @@ class Alarm(Feature):
         self._reg_pending: dict[str, dict[str, Any]] = {}
         self._reg_timer: threading.Timer | None = None
         self._reg_lock = threading.Lock()
+        self._elev_lock = threading.Lock()
         self._load()
 
     # ------------------------------------------------------------ хранение
@@ -554,51 +564,66 @@ class Alarm(Feature):
 
     def _system_reg_ps(self, aid: str, trigger: str) -> str:
         """PS-выражение регистрации SYSTEM-задачи: действие — лаунчер, плеер поднимается
-        на защищённом рабочем столе экрана входа."""
+        на защищённом рабочем столе экрана входа. После регистрации выдаём задаче SD с
+        чтением для всех: задача, созданная повышенным процессом, по умолчанию невидима
+        из неповышенного ядра (Get-ScheduledTask молча не находит её)."""
         launcher = self._ensure_launcher()
+        sddl = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;GRGX;;;WD)"
         return (f"$a=New-ScheduledTaskAction -Execute '{sys.executable}' -Argument '\"{launcher}\" {aid}'; "
                 f"$t={trigger}; "
                 f"$p=New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest; "
                 f"$s=New-ScheduledTaskSettingsSet -WakeToRun -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
                 f"-StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 15); "
                 f"Register-ScheduledTask -TaskName '{self._task_name(aid)}' -Action $a -Trigger $t "
-                f"-Principal $p -Settings $s -Force | Out-Null")
+                f"-Principal $p -Settings $s -Force | Out-Null; "
+                f"try {{ $svc = New-Object -ComObject Schedule.Service; $svc.Connect($env:COMPUTERNAME); "
+                f"$tk = $svc.GetFolder('\\').GetTask('{self._task_name(aid)}'); "
+                f"$tk.SetSecurityDescriptor('{sddl}', 0) | Out-Null }} catch {{ }}")
 
     def _register_elevated(self, statements: list[str]) -> tuple[bool, str, list[str]]:
         """Регистрация SYSTEM-задач требует прав администратора: без них — один UAC-запрос
-        на весь пакет (ps1-файл через Start-Process -Verb RunAs), результат — маркер."""
-        marker = config.DATA / "alarm_reg.result"
-        script = config.DATA / "alarm_reg.ps1"
-        try:
-            if marker.exists():
-                marker.unlink()
-            lines = ["$ErrorActionPreference = 'Stop'"]
-            for i, st in enumerate(statements):
-                lines.append("try { " + st + "; Add-Content -Path '" + str(marker) + "' -Value 'ok " + str(i)
-                             + "' -Encoding UTF8 } catch { Add-Content -Path '" + str(marker)
-                             + "' -Value ('err " + str(i) + " ' + $_.Exception.Message) -Encoding UTF8 }")
-            script.write_text("\n".join(lines) + "\n", encoding="utf-8-sig")
-        except Exception as e:  # noqa: BLE001
-            return False, str(e), []
-        start = (f"Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden "
-                 f"-ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','\"{script}\"'")
-        try:
-            code, _, _ = powershell(start, 120)
-        except Exception:  # noqa: BLE001
-            code = 1
-        results: list[str] = []
-        try:
-            results = marker.read_text(encoding="utf-8-sig", errors="ignore").strip().splitlines()
-        except Exception:  # noqa: BLE001
-            results = []
-        if code != 0 and not results:
-            return False, "UAC-запрос отклонён или не отвечен", results
-        bad = [r for r in results if r.startswith("err")]
-        if bad:
-            return False, "; ".join(bad)[:200], results
-        if any(r.startswith("ok") for r in results):
-            return True, "", results
-        return False, "повышенный процесс не дал результата", results
+        на весь пакет (ps1-файл через Start-Process -Verb RunAs), результат — маркер.
+        Вызовы сериализуются замком, имена файлов уникальны на вызов: параллельные
+        регистрации (старт ядра + правка будильника) иначе перетирали бы ps1 и маркер
+        друг друга, и чужое «ok» читалось как успех своей регистрации."""
+        with self._elev_lock:
+            tag = f"{os.getpid()}{int(time.time() * 1000) % 100000000}"
+            marker = config.DATA / f"alarm_reg_{tag}.result"
+            script = config.DATA / f"alarm_reg_{tag}.ps1"
+            try:
+                lines = ["$ErrorActionPreference = 'Stop'"]
+                for i, st in enumerate(statements):
+                    lines.append("try { " + st + "; Add-Content -Path '" + str(marker) + "' -Value 'ok " + str(i)
+                                 + "' -Encoding UTF8 } catch { Add-Content -Path '" + str(marker)
+                                 + "' -Value ('err " + str(i) + " ' + $_.Exception.Message) -Encoding UTF8 }")
+                script.write_text("\n".join(lines) + "\n", encoding="utf-8-sig")
+            except Exception as e:  # noqa: BLE001
+                return False, str(e), []
+            start = (f"Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden "
+                     f"-ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','\"{script}\"'")
+            try:
+                code, _, _ = powershell(start, 120)
+            except Exception:  # noqa: BLE001
+                code = 1
+            results: list[str] = []
+            try:
+                results = marker.read_text(encoding="utf-8-sig", errors="ignore").strip().splitlines()
+            except Exception:  # noqa: BLE001
+                results = []
+            for p in (marker, script):
+                try:
+                    if p.exists():
+                        p.unlink()
+                except Exception:  # noqa: BLE001
+                    pass
+            if code != 0 and not results:
+                return False, "UAC-запрос отклонён или не отвечен", results
+            bad = [r for r in results if r.startswith("err")]
+            if bad:
+                return False, "; ".join(bad)[:200], results
+            if any(r.startswith("ok") for r in results):
+                return True, "", results
+            return False, "повышенный процесс не дал результата", results
 
     def _task_info(self, aid: str) -> str:
         """Диагностика задачи: она обязана существовать, уметь будить (WakeToRun)
@@ -750,7 +775,11 @@ class Alarm(Feature):
             if kind != "system":
                 need.append(a)  # задачи нет вовсе или старая пользовательская
         for aid in self._system_task_ids():
-            if not next((a for a in self.alarms if str(a["id"]) == aid and a.get("enabled")), None):
+            # убираем задачи удалённых будильников и отключённых weekly/date: их триггеры
+            # продолжают будить машину зря. Отключённый once не трогаем — его разовый
+            # триггер либо уже потрачен (безвреден), либо снимется при toggle-off
+            a = next((a for a in self.alarms if str(a["id"]) == aid), None)
+            if not a or (not a.get("enabled") and a.get("kind") in ("weekly", "date")):
                 stale.append(aid)
         if _is_admin():
             for aid in stale:
@@ -1021,14 +1050,20 @@ class Alarm(Feature):
                         "time": str(alarm.get("time") or "")}
         bus.emit("alarm.fired", {"id": aid, "label": self._firing["label"],
                                  "time": self._firing["time"]})
-        if self._workstation_locked() and self._sys_tasks.get(aid):
-            # звонит SYSTEM-плеер на экране входа (там окно, ввод и звук); ядро не дублирует.
-            # Страховка: если плеер не сообщит о старте, через 45 с звоним сами
-            log.info("alarm: станция заблокирована - звонит SYSTEM-плеер на экране входа")
-            self._fallback = threading.Timer(45.0, self._locked_fallback, args=(dict(alarm),))
-            self._fallback.daemon = True
-            self._fallback.start()
-            return
+        if self._sys_tasks.get(aid):
+            # канал SYSTEM вооружён: задача будит машину, но в первые секунды после
+            # выхода из гибернации сессия ещё восстанавливается и рабочий стол ввода
+            # остаётся Default - даём 2 с и перепроверяем, прежде чем решать, кто звонит
+            time.sleep(2.0)
+            if self._workstation_locked():
+                # звонит SYSTEM-плеер на экране входа (там окно, ввод и звук); ядро не
+                # дублирует. Страховка: если плеер не сообщит о старте - через 45 с сами
+                log.info("alarm: станция заблокирована - звонит SYSTEM-плеер на экране входа")
+                self._fallback = threading.Timer(45.0, self._locked_fallback, args=(dict(alarm),))
+                self._fallback.daemon = True
+                self._fallback.start()
+                return
+            log.info("alarm: пользователь за рабочим столом - звонит ядро")
         if self._cfg().get("lock_toast"):
             self._toast(alarm)
         if self._sound_thread and self._sound_thread.is_alive():
