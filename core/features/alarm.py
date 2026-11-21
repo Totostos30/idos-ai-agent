@@ -44,7 +44,7 @@ DAYS_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "
 WAKE_TOAST_APPID = "{4F3B2A1C-9E8D-4A5B-8C7D-6E5F4A3B2C1D}"
 # версия движка будильника: пишется в лог на старте, чтобы по логу видеть,
 # на какой редакции кода шёл тест (ядро грузит модуль один раз при старте)
-ENGINE_REV = "13a"
+ENGINE_REV = "13b"
 
 
 def _now() -> datetime:
@@ -170,6 +170,195 @@ def meter_peak():
     raw = getattr(speaker, "_dev", None) or speaker
     unknown = raw.Activate(IAudioMeterInformation._iid_, CLSCTX_ALL, None)
     return unknown.QueryInterface(IAudioMeterInformation).GetPeakValue()
+
+def _scale_pcm(chunk, factor, kind):
+    """Программный масштаб сэмплов: exclusive-поток игнорирует системную громкость
+    и микшер, фейд делаем сами."""
+    from array import array
+    if kind == "s16":
+        a = array("h", chunk)
+        for i, v in enumerate(a):
+            a[i] = int(v * factor)
+        return a.tobytes()
+    a = array("f", chunk)
+    for i, v in enumerate(a):
+        a[i] = v * factor
+    return a.tobytes()
+
+def play_exclusive(wav_path, volume, repeats):
+    """WASAPI exclusive: поток напрямую в драйвер, минуя сессионный микшер -
+    именно микшер платформа глушит на экране входа (пик-метр показал нулевой
+    поток и у пользовательской сессии, и у SYSTEM при играющем MCI).
+    Exclusive-поток сессиям не подчиняется. Формат подбираем перебором
+    (PCM16 на частоте микса / сам микс-формат / 48 и 44.1 кГц), звук декодируем
+    miniaudio прямо в формат устройства. Возвращает 'stop' | 'done' | 'fail'."""
+    import comtypes
+    from comtypes import GUID, IUnknown, COMMETHOD, HRESULT, CoCreateInstance, CLSCTX_ALL
+    from ctypes import POINTER, c_void_p, c_ushort, c_ulong
+    from pycaw.pycaw import IAudioClient, IMMDevice, IMMDeviceEnumerator
+    from pycaw.api.audioclient import WAVEFORMATEX
+    from pycaw.constants import AUDCLNT_SHAREMODE
+    import miniaudio
+
+    class IAudioRenderClient(IUnknown):
+        _iid_ = GUID("{F294ACFC-3146-4483-A7BF-ADDCA7C260E2}")  # IAudioRenderClient, сверено с SDK
+        _methods_ = [
+            COMMETHOD([], HRESULT, "GetBuffer",
+                      (["in"], c_ulong, "frames"),
+                      (["out"], POINTER(c_void_p), "data")),
+            COMMETHOD([], HRESULT, "ReleaseBuffer",
+                      (["in"], c_ulong, "frames"),
+                      (["in"], c_ulong, "flags")),
+        ]
+
+    enum = CoCreateInstance(GUID("{BCDE0395-E52F-467C-8E3D-C4579291692E}"),
+                            interface=IMMDeviceEnumerator, clsctx=CLSCTX_ALL)
+    device = enum.GetDefaultAudioEndpoint(0, 0).QueryInterface(IMMDevice)  # eRender, eConsole
+    client = device.Activate(IAudioClient._iid_, CLSCTX_ALL, None).QueryInterface(IAudioClient)
+    mix = client.GetMixFormat().contents
+    hlog("exclusive: mix rate=%s ch=%s bits=%s tag=0x%x" % (
+        mix.nSamplesPerSec, mix.nChannels, mix.wBitsPerSample, mix.wFormatTag))
+
+    def pcm16(rate, ch):
+        f = WAVEFORMATEX()
+        f.wFormatTag = 1
+        f.nChannels = ch
+        f.nSamplesPerSec = rate
+        f.wBitsPerSample = 16
+        f.nBlockAlign = ch * 2
+        f.nAvgBytesPerSec = rate * ch * 2
+        f.cbSize = 0
+        return f
+
+    candidates = [("pcm16@mix", pcm16(mix.nSamplesPerSec, mix.nChannels), "s16"),
+                  ("mix-as-is", mix, "s16" if mix.wBitsPerSample != 32 else "float"),
+                  ("pcm16@48000", pcm16(48000, mix.nChannels), "s16"),
+                  ("pcm16@44100", pcm16(44100, mix.nChannels), "s16")]
+    fmt = fmt_kind = None
+    for name, f, kind in candidates:
+        try:
+            client.IsFormatSupported(1, f)  # 1 = AUDCLNT_SHAREMODE_EXCLUSIVE
+            fmt, fmt_kind = f, kind
+            hlog("exclusive: format %s accepted" % name)
+            break
+        except comtypes.COMError as e:
+            hlog("exclusive: format %s rejected (0x%08x)" % (name, e.hresult & 0xFFFFFFFF))
+    if fmt is None:
+        return "fail"
+
+    rate, ch = fmt.nSamplesPerSec, fmt.nChannels
+    sfmt = miniaudio.SampleFormat.FLOAT32 if fmt_kind == "float" else miniaudio.SampleFormat.SIGNED16
+    hlog("exclusive: decoding %s at %s Hz / %s ch" % (fmt_kind, rate, ch))
+    decoded = miniaudio.decode_file(wav_path, output_format=sfmt, nchannels=ch, sample_rate=rate)
+    pcm = bytes(decoded.samples)
+    block = ch * (2 if fmt_kind == "s16" else 4)
+    total = len(pcm) // block
+    hlog("exclusive: %d frames decoded" % total)
+
+    # exclusive-поток обязан быть событийным: без AUDCLNT_STREAMFLAGS_EVENTCALLBACK
+    # движок не потребляет буфер (проверено живым тестом - padding замирал)
+    ev = ctypes.windll.kernel32.CreateEventW(None, False, False, None)
+    def_period, _min_period = client.GetDevicePeriod()
+    hlog("exclusive: device period %.1f ms" % (def_period / 10000.0))
+    initialized = False
+    event_mode = False
+    # AUDCLNT_STREAMFLAGS_EVENTCALLBACK = 0x00040000 (сверено с AudioSessionTypes.h)
+    for buf_dur, per, flags in ((def_period, def_period, 0x00040000),
+                                (def_period * 20, def_period * 20, 0x00040000),
+                                (10000000, 10000000, 0x00040000),
+                                (10000000, 0, 0)):
+        try:
+            client.Initialize(1, flags, buf_dur, per, fmt, None)  # 1 = AUDCLNT_SHAREMODE_EXCLUSIVE
+            initialized = True
+            event_mode = bool(flags & 0x00040000)
+            break
+        except comtypes.COMError as e:
+            hlog("exclusive: Initialize(%d,%d,fl=0x%x) failed 0x%08x" % (buf_dur, per, flags, e.hresult & 0xFFFFFFFF))
+    if not initialized:
+        return "fail"
+    if event_mode:
+        client.SetEventHandle(ev)
+    frames = client.GetBufferSize()
+    render = client.GetService(IAudioRenderClient._iid_).QueryInterface(IAudioRenderClient)
+    hlog("exclusive: buffer %d frames" % frames)
+
+    def pump_fill(offset, count, factor):
+        ptr = render.GetBuffer(count)
+        chunk = pcm[offset * block:(offset + count) * block]
+        chunk = _scale_pcm(chunk, factor, fmt_kind)
+        ctypes.memmove(ptr, chunk, len(chunk))
+        render.ReleaseBuffer(count, 0)
+
+    # предварительное заполнение буфера тихо, дальше подъём ~10 с; трек может
+    # быть КОРЧЕ буфера - не выходим за его конец
+    pre = min(frames, total)
+    pump_fill(0, pre, volume / 100.0 * 0.2)
+    client.Start()
+    hlog("exclusive: started, prefill %d frames" % pre)
+    offset, done_repeats = pre, 0
+    limit = repeats if repeats > 0 else None  # 0 - до отключения
+    start_t = time.time()
+    last_pos_log = 0.0
+    stall_offset, stall_t = pre, time.time()
+    while limit is None or done_repeats < limit:
+        if os.path.exists(stop_flag):
+            client.Stop()
+            return "stop"
+        if parent_gone():
+            client.Stop()
+            return "done"
+        if event_mode:
+            wait = ctypes.windll.kernel32.WaitForSingleObject(ev, 200)
+        else:
+            time.sleep(0.1)
+        padding = client.GetCurrentPadding()
+        avail = frames - padding
+        if avail <= 0:
+            continue
+        remaining = total - offset
+        if remaining <= 0:
+            done_repeats += 1
+            if limit is not None and done_repeats >= limit:
+                break  # дать буферу доиграть - дренаж ниже
+            offset = 0  # повтор трека
+            continue
+        n = min(avail, remaining)
+        fade = min(1.0, 0.2 + 0.8 * (time.time() - start_t) / 10.0)
+        pump_fill(offset, n, volume / 100.0 * fade)
+        offset += n
+        if time.time() - last_pos_log > 5.0:
+            last_pos_log = time.time()
+            hlog("exclusive: rendered %d/%d frames" % (offset, total))
+        if offset == stall_offset:
+            # платформа может заявь экслюзивный поток на экране входа тоже:
+            # 20 с без продвижения - отдаём звонок MCI-фолбэку
+            if launcher_mode and time.time() - stall_t > 20.0:
+                hlog("exclusive: no progress 20 s - falling back to MCI")
+                client.Stop()
+                return "fail"
+        else:
+            stall_offset, stall_t = offset, time.time()
+    # дренаж: устройство доигрывает остаток буфера; если оно его не потребляет,
+    # тайм-аут 15 с не даст зависнуть (увидим по логу)
+    drain_t = time.time()
+    last_padding_log = 0.0
+    while True:
+        padding = client.GetCurrentPadding()
+        if padding <= 0:
+            break
+        if os.path.exists(stop_flag):
+            client.Stop()
+            return "stop"
+        if time.time() - drain_t > 15.0:
+            hlog("exclusive: drain timeout, padding=%d - устройство не потребляет" % padding)
+            client.Stop()
+            return "done"
+        if time.time() - last_padding_log > 3.0:
+            last_padding_log = time.time()
+            hlog("exclusive: drain, padding=%d" % padding)
+        time.sleep(0.1)
+    client.Stop()
+    return "done"
 
 _broadcast_tick = [0]
 
@@ -332,6 +521,21 @@ try:
 
     buf = ctypes.create_unicode_buffer(32)
     display_on()
+    exclusive_status = None
+    if launcher_mode:
+        hlog("trying WASAPI exclusive render")
+        try:
+            exclusive_status = play_exclusive(wav, volume, repeats)
+            hlog("exclusive render result: %s" % exclusive_status)
+        except SystemExit:
+            raise
+        except Exception as e:
+            hlog("exclusive render failed: %r" % (e,))
+            exclusive_status = None
+        if exclusive_status in ("stop", "done"):
+            ring_status = exclusive_status
+            sys.exit(0)
+        hlog("falling back to shared-mode MCI")
     # после выхода из гибернации аудио-стек прицепляется до полуминуты: первый
     # прогон MCI играет «в никуда» - не начинаем, пока endpoint не начнёт отвечать
     ready = False
