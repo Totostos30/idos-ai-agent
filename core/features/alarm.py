@@ -45,10 +45,21 @@ import ctypes, os, sys, time
 wav, volume, repeats = sys.argv[1], int(sys.argv[2]), max(0, int(sys.argv[3]))
 stop_flag = sys.argv[4]
 parent_pid = int(sys.argv[5])
+log_path = sys.argv[6]
 alias = "idalarm"
 winmm = ctypes.windll.winmm
 kernel32 = ctypes.windll.kernel32
 user32 = ctypes.windll.user32
+
+def hlog(msg):
+    """Диагностика плейера в файл: следующий тест должен дать точный ответ."""
+    try:
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%H:%M:%S ") + msg + "\n")
+    except Exception:
+        pass
+
+hlog("player start: pid=%s repeats=%s volume=%s" % (os.getpid(), repeats, volume))
 
 def parent_gone():
     """Ядро умерло (закрыли программу/крш) - сирота звонить не обязана."""
@@ -143,16 +154,21 @@ for _attempt in range(30):  # до ~30 с после пробуждения
         break
     except Exception:
         time.sleep(1.0)
+hlog("audio stack ready=%s after %d probes" % (ready, _attempt + 1))
 opened = False
+open_fail = ""
 for _attempt in range(20):  # и открыт быть тоже может не сразу: до ~60 с
     if parent_gone():
         sys.exit(0)
     if winmm.mciSendStringW('open "%s" type waveaudio alias %s' % (wav, alias), None, 0, 0) == 0:
         opened = True
         break
+    open_fail = "attempt %d failed" % (_attempt + 1)
     time.sleep(3.0)
 if not opened:
+    hlog("MCI open failed after all retries: " + open_fail)
     sys.exit(1)
+hlog("MCI opened, playing")
 try:
     winmm.mciSendStringW("play %s from 0" % alias, None, 0, 0)
     prev = None
@@ -194,8 +210,10 @@ try:
             except Exception:
                 pass
             time.sleep(0.5)
+        hlog("flow check %d: peak=%.4f" % (_restart, peak))
         if peak > 0.005:
             break
+        hlog("zero peak - reopening player (signal not reaching device)")
         winmm.mciSendStringW("stop %s" % alias, buf, 32, 0)
         winmm.mciSendStringW("close %s" % alias, None, 0, 0)
         for _attempt in range(5):
@@ -467,7 +485,8 @@ class Alarm(Feature):
         try:
             helper = self._ensure_sound_helper()
             self._sound_proc = subprocess.Popen(
-                [sys.executable, helper, wav, str(volume), str(repeats), str(flag), str(os.getpid())],
+                [sys.executable, helper, wav, str(volume), str(repeats), str(flag), str(os.getpid()),
+                 str(config.LOGS / "alarm_sound.log")],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 creationflags=CREATE_NO_WINDOW)
             log.info("alarm sound: helper pid %s", self._sound_proc.pid)
@@ -651,8 +670,18 @@ class Alarm(Feature):
             "$toast = New-Object Windows.UI.Notifications.ToastNotification($xml); "
             f"[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{WAKE_TOAST_APPID}').Show($toast)"
         )
-        try:
-            powershell(ps, 15)
+        try:  # диагностика: разрешены ли тосты на экране блокировки - от этого
+            # зависит, будет ли системный звук слышен до входа в систему
+            import winreg
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                    r"Software\Microsoft\Windows\CurrentVersion\PushNotifications") as k:
+                    val, _ = winreg.QueryValueEx(k, "LockScreenToastEnabled")
+                log.info("alarm toast: lock-screen toasts enabled=%s", val)
+            except FileNotFoundError:
+                log.info("alarm toast: lock-screen toasts default (enabled)")
+            code, _out, err = powershell(ps, 15)
+            log.info("alarm toast: shown code=%s %s", code, err.strip()[:100])
         except Exception:  # noqa: BLE001 — тост не критичен
             pass
 
