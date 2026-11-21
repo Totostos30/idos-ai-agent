@@ -44,7 +44,7 @@ DAYS_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "
 WAKE_TOAST_APPID = "{4F3B2A1C-9E8D-4A5B-8C7D-6E5F4A3B2C1D}"
 # версия движка будильника: пишется в лог на старте, чтобы по логу видеть,
 # на какой редакции кода шёл тест (ядро грузит модуль один раз при старте)
-ENGINE_REV = "12f"
+ENGINE_REV = "13a"
 
 
 def _now() -> datetime:
@@ -103,6 +103,7 @@ log_path = sys.argv[6]
 done_file = sys.argv[7] if len(sys.argv) > 7 else ""
 label = sys.argv[8] if len(sys.argv) > 8 else ""
 ring_lock = sys.argv[9] if len(sys.argv) > 9 else ""
+toast_on = len(sys.argv) > 10 and sys.argv[10] == "1"
 launcher_mode = parent_pid == 0
 alias = "idalarm"
 winmm = ctypes.windll.winmm
@@ -170,19 +171,23 @@ def meter_peak():
     unknown = raw.Activate(IAudioMeterInformation._iid_, CLSCTX_ALL, None)
     return unknown.QueryInterface(IAudioMeterInformation).GetPeakValue()
 
+_broadcast_tick = [0]
+
 def display_on():
     """Зажечь дисплей и удержать: перевыставляем ПОЛНЫЙ ES-набор
-    (CONTINUOUS+SYSTEM+DISPLAY), broadcast SC_MONITORPOWER(-1) и джигглер мыши.
-    На Winlogon введённый ввод принимается - мышь будит экран и снимает режим
-    «машина проснулась без человека»."""
+    (CONTINUOUS+SYSTEM+DISPLAY) и джигглер мыши каждый вызов (~2-3 с),
+    broadcast SC_MONITORPOWER(-1) реже (~10 с) - от частых повторов экран
+    заметно моргает."""
     try:
         kernel32.SetThreadExecutionState(0x80000000 | 0x1 | 0x2)  # ES_CONTINUOUS | SYSTEM | DISPLAY
     except Exception:
         pass
-    try:
-        user32.SendMessageTimeoutW(0xFFFF, 0x0112, 0xF170, -1, 0x0002, 1000, None)  # HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, on
-    except Exception:
-        pass
+    _broadcast_tick[0] += 1
+    if _broadcast_tick[0] % 5 == 0:
+        try:
+            user32.SendMessageTimeoutW(0xFFFF, 0x0112, 0xF170, -1, 0x0002, 1000, None)  # HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, on
+        except Exception:
+            pass
     try:
         user32.mouse_event(0x0001, 24, 10, 0, 0)   # MOUSEEVENTF_MOVE
         user32.mouse_event(0x0001, -24, -10, 0, 0)  # и обратно
@@ -213,6 +218,30 @@ def input_idle_seconds():
     if not user32.GetLastInputInfo(ctypes.byref(lii)):
         return -1.0
     return ((kernel32.GetTickCount() - lii.dwTime) & 0xFFFFFFFF) / 1000.0
+
+def show_alarm_toast():
+    """Тост сценария alarm с лупящим системным звуком. Аудио-потоки (и
+    пользовательские, и SYSTEM - проверено пик-метром) платформа глушит на
+    экране входа, а звук уведомления играет сама подсистема уведомлений в
+    контексте LogonUI - единственный канал, до которого она доводит звук."""
+    try:
+        import subprocess
+        appid = "{4F3B2A1C-9E8D-4A5B-8C7D-6E5F4A3B2C1D}"
+        safe = label.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        ps = (
+            "try { New-Item -Path 'HKCU:\\SOFTWARE\\Classes\\AppUserModelId\\{0}' -Force | Out-Null }} catch {{ }}; "
+            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime] | Out-Null; "
+            "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType=WindowsRuntime] | Out-Null; "
+            "$xml = New-Object Windows.Data.Xml.Dom.XmlDocument; "
+            "$xml.LoadXml(\"<toast scenario='alarm'><text id='1'>\u042d\u0439\u0434\u043e\u0441</text><text id='2'>{1}</text>"
+            "<audio loop='true' src='ms-winsoundevent:Notification.Looping.Alarm'/></toast>\"); "
+            "$toast = New-Object Windows.UI.Notifications.ToastNotification($xml); "
+            "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{0}').Show($toast)"
+        ).format(appid, safe)
+        subprocess.Popen(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                          "-Command", ps], creationflags=0x08000000)
+    except Exception:
+        pass
 
 hlog("player start: pid=%s session=%s console=%s mode=%s repeats=%s volume=%s" % (
     os.getpid(),
@@ -254,7 +283,10 @@ try:
             finish("fail")
         # ввода нет: станция без человека (экран блокировки, «обои» или отошёл).
         # Пользовательский звук платформа глушит на экране входа - звоним в
-        # контексте SYSTEM консольной сессии (как Экранный диктор)
+        # контексте SYSTEM консольной сессии (как Экранный диктор), а звук
+        # уведомления играет сама подсистема уведомлений (тост сценария alarm)
+        if toast_on:
+            show_alarm_toast()
         try:
             if os.path.exists(stop_flag) and os.path.getmtime(stop_flag) > start_time - 2.0:
                 # останов попросили, пока плеер ещё поднимался - не звоним
@@ -358,8 +390,10 @@ try:
             finish("ok")
         time.sleep(0.5)
     # контроль потока: пик-метр первые ~3 с. Нулевой пик при играющем треке =
-    # сигнал не доходит до устройства - переоткрываем плеер, до 3 перезапусков.
-    for _restart in range(3):
+    # сигнал не доходит до устройства (аудио-стек после гибернации прикрепляется
+    # долго) - переоткрываем весь звонок, до ~30 попыток с паузой 8 с
+    _restart = 0
+    while True:
         peak = 0.0
         for _ in range(6):
             if os.path.exists(stop_flag):
@@ -374,6 +408,9 @@ try:
         hlog("flow check %d: peak=%.4f" % (_restart, peak))
         if peak > 0.005:
             break
+        if _restart >= 30:
+            hlog("zero peak after all attempts - playing as is")
+            break
         hlog("zero peak - reopening player (signal not reaching device)")
         winmm.mciSendStringW("stop %s" % alias, buf, 32, 0)
         winmm.mciSendStringW("close %s" % alias, None, 0, 0)
@@ -386,6 +423,10 @@ try:
                 break
             time.sleep(2.0)
         winmm.mciSendStringW("play %s from 0" % alias, None, 0, 0)
+        if launcher_mode and toast_on:
+            show_alarm_toast()  # тост исчезает - показываем заново, пока звоним
+        _restart += 1
+        time.sleep(8.0)
     limit = repeats if repeats > 0 else None  # 0 - до отключения
     done = 0
     tick = 0
@@ -403,6 +444,8 @@ try:
         tick += 1
         if tick % 10 == 0:
             display_on()  # каждые ~3 с - дисплей горит, пока звоним
+        if tick % 100 == 0 and launcher_mode and toast_on:
+            show_alarm_toast()  # тост alarm-сценария - повтор каждые ~30 с
         time.sleep(0.3)
     write_done("ok")  # повторы кончились сами
 finally:
@@ -496,11 +539,11 @@ def main():
     if not adv.SetTokenInformation(dup, 12, ctypes.byref(w.DWORD(sid)), 4):  # TokenSessionId = консоль
         return log("SetTokenInformation failed: %d" % ctypes.get_last_error())
     done = (m.get("done_prefix") or os.path.join(here, "alarm_done_")) + aid + ".flag"
-    cmd = '"{p}" "{pl}" "{wav}" {vol} {rep} "{flag}" 0 "{log}" "{done}" "{lbl}" "{lock}"'.format(
+    cmd = '"{p}" "{pl}" "{wav}" {vol} {rep} "{flag}" 0 "{log}" "{done}" "{lbl}" "{lock}" "{toast}"'.format(
         p=m.get("python") or sys.executable, pl=m.get("player") or "", wav=cfg.get("wav") or "",
         vol=int(cfg.get("volume", 70)), rep=int(cfg.get("repeats", 1)), flag=m.get("flag") or "",
         log=m.get("log") or "", done=done, lbl=cfg.get("label") or "",
-        lock=m.get("ring_lock") or "")
+        lock=m.get("ring_lock") or "", toast="1" if m.get("toast", True) else "0")
     buf = ctypes.create_unicode_buffer(cmd)
     si = SI()
     si.cb = ctypes.sizeof(si)
@@ -925,6 +968,7 @@ class Alarm(Feature):
         data = {"python": sys.executable, "player": self._ensure_player(),
                 "flag": str(self._stop_flag_path()), "done_prefix": str(config.DATA / "alarm_done_"),
                 "ring_lock": str(config.DATA / "alarm_ring.lock"),
+                "toast": bool(cfg.get("lock_toast", True)),
                 "log": str(config.LOGS / "alarm_sound.log"), "alarms": alarms}
         path = config.DATA / "alarm_lock.json"
         tmp = path.with_suffix(".tmp")
