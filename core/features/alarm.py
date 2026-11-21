@@ -44,7 +44,7 @@ DAYS_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "
 WAKE_TOAST_APPID = "{4F3B2A1C-9E8D-4A5B-8C7D-6E5F4A3B2C1D}"
 # версия движка будильника: пишется в лог на старте, чтобы по логу видеть,
 # на какой редакции кода шёл тест (ядро грузит модуль один раз при старте)
-ENGINE_REV = "13e"
+ENGINE_REV = "13f"
 
 
 def _now() -> datetime:
@@ -460,6 +460,17 @@ try:
                         break
                     except Exception:
                         time.sleep(0.3)  # свежесозданный файл держит антивирус
+        except SystemExit:
+            raise
+        except Exception:
+            pass
+        try:
+            if os.path.exists(stop_flag) and os.path.getmtime(stop_flag) > start_time - 2.0:
+                # останов попросили, пока плеер ещё поднимался - не звоним
+                hlog("fresh stop flag - exit")
+                finish("stop")
+            if os.path.exists(stop_flag):
+                os.remove(stop_flag)  # флаг прошлого звонка
         except SystemExit:
             raise
         except Exception:
