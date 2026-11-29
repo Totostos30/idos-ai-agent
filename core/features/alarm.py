@@ -90,6 +90,16 @@ def _next_fire(alarm: dict[str, Any], from_dt: datetime) -> datetime | None:
     return None
 
 
+def _to_int(value: Any, default: int) -> int:
+    """Безопасный int для настроек громкости/повторов (bool/строка/мусор -> default)."""
+    if isinstance(value, bool):
+        return default
+    try:
+        return int(value)
+    except (ValueError, TypeError):
+        return default
+
+
 # ---------------------------------------------------------------- плеер (data/alarm_sound.py)
 
 _PLAYER_SRC = r'''"""Плеер будильника Эйдоса. argv = wav, громкость, повторы, стоп-файл, pid
@@ -1164,8 +1174,8 @@ class Alarm(Feature):
         cfg = self._cfg()
         wav = self._convert_to_wav(self._melody_path(str(cfg.get("melody") or "Kalimbells.mp3"))) \
             or os.path.join(MEDIA_DIR, "Alarm01.wav")
-        volume = max(0, min(100, int(cfg.get("volume", 70))))
-        repeats = max(0, int(cfg.get("repeats", 1)))
+        volume = max(0, min(100, _to_int(cfg.get("volume", 70), 70)))
+        repeats = max(0, _to_int(cfg.get("repeats", 1), 1))
         alarms: dict[str, dict[str, Any]] = {}
         for a in self.alarms:
             if not a.get("enabled"):
@@ -1271,8 +1281,8 @@ class Alarm(Feature):
 
         cfg = self._cfg()
         wav = self._convert_to_wav(self._melody_path(str(cfg.get("melody") or "Kalimbells.mp3")))
-        volume = max(0, min(100, int(cfg.get("volume", 70))))
-        repeats = max(0, int(cfg.get("repeats", 1)))
+        volume = max(0, min(100, _to_int(cfg.get("volume", 70), 70)))
+        repeats = max(0, _to_int(cfg.get("repeats", 1), 1))
         alias = "idalarm"
 
         from .mixer import _sessions_impl, _set_impl
