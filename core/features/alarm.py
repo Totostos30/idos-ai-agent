@@ -297,6 +297,14 @@ def play_exclusive(wav_path, volume, repeats):
     render = client.GetService(IAudioRenderClient._iid_).QueryInterface(IAudioRenderClient)
     hlog("exclusive: buffer %d frames" % frames)
 
+    if total <= 0:
+        # пустой/битый трек: не падать на % total и не звонить тишиной
+        hlog("exclusive: empty track - nothing to play")
+        try:
+            client.Stop()
+        except comtypes.COMError:
+            pass
+        return "done"
     # предварительное заполнение буфера тихо, дальше подъём ~10 с; трек может
     # быть КОРЧЕ буфера - не выходим за его конец
     pre = min(frames, total)
@@ -1217,7 +1225,17 @@ class Alarm(Feature):
         if os.path.splitext(src)[1].lower() == ".wav":
             return src
         cache = config.DATA / "sounds" / "cache"
-        dst = cache / (os.path.splitext(os.path.basename(src))[0] + ".wav")
+        # кэш-ключ по полному пути источника + mtime, а не только basename:
+        # одноимённые файлы в разных каталогах не затирают друг друга, и
+        # замена исходника инвалидирует кэш
+        import hashlib
+        try:
+            tag = hashlib.sha1(os.path.normcase(os.path.abspath(src)).encode("utf-8", "ignore")).hexdigest()[:16]
+            mtime = int(os.path.getmtime(src))
+        except OSError:
+            tag, mtime = hashlib.sha1(src.encode("utf-8", "ignore")).hexdigest()[:16], 0
+        stem = os.path.splitext(os.path.basename(src))[0]
+        dst = cache / f"{stem}.{tag}.{mtime}.wav"
         try:
             if not dst.exists():
                 import miniaudio
