@@ -39,7 +39,8 @@ class FlushHibernateTests(unittest.TestCase):
     def test_flush_swallows_errors(self):
         a = _agent()
         a.pending_hibernate = True
-        with mock.patch("core.tools.system.power", side_effect=RuntimeError("boom")):
+        with mock.patch("core.tools.system.power", side_effect=RuntimeError("boom")), \
+                mock.patch("core.agent.log"):  # _flush_hibernate логирует сбой, не пробрасывает
             try:
                 a._flush_hibernate()
             except Exception as e:  # noqa: BLE001
