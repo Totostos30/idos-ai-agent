@@ -60,8 +60,11 @@ def _is_admin() -> bool:
 
 def _next_fire(alarm: dict[str, Any], from_dt: datetime) -> datetime | None:
     """Ближайший момент срабатывания будильника после from_dt."""
-    hh, mm = (int(x) for x in str(alarm.get("time", "07:00")).split(":")[:2])
     kind = alarm.get("kind", "once")
+    try:
+        hh, mm = (int(x) for x in str(alarm.get("time", "07:00")).split(":")[:2])
+    except (ValueError, TypeError):
+        return None  # битое время: не роняем тик всего будильника
     base = from_dt.replace(second=0, microsecond=0)
     if kind == "date":
         try:
@@ -1638,7 +1641,13 @@ class Alarm(Feature):
                 alarm["next"] = (_next_fire(alarm, now) or _now() + timedelta(days=1)).isoformat()
                 changed = True
                 continue
-            fire = datetime.fromisoformat(nxt)
+            try:
+                fire = datetime.fromisoformat(nxt)
+            except (ValueError, TypeError):
+                log.debug("alarm %s: bad next %r", alarm.get("id"), nxt)
+                alarm["next"] = (_next_fire(alarm, now) or _now() + timedelta(days=1)).isoformat()
+                changed = True
+                continue
             if now < fire:
                 continue
             if now - fire > timedelta(hours=6):
