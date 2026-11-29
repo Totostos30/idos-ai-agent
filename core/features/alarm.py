@@ -1212,17 +1212,27 @@ class Alarm(Feature):
         return cfg
 
     def _melody_path(self, name: str) -> str:
-        """Мелодия: абсолютный путь, C:\\Windows\\Media или data/sounds (пользовательские)."""
+        """Мелодия: абсолютный путь, C:\\Windows\\Media или data/sounds (пользовательские).
+
+        Путь отдаётся только для существующего файла; кавычки/переводы строк вырезаются —
+        результат попадает в командную строку SYSTEM-плеера (см. _write_lock_cfg)."""
+        name = str(name or "").strip()
+        for bad in ('"', "\r", "\n", "\x00"):
+            name = name.replace(bad, "")
+        if not name:
+            return os.path.join(MEDIA_DIR, "Alarm01.wav")
         if os.path.isabs(name):
-            return name
-        for cand in (os.path.join(MEDIA_DIR, name), str(config.DATA / "sounds" / name)):
-            if os.path.isfile(cand):
-                return cand
+            if os.path.isfile(name):
+                return name
+        else:
+            for cand in (os.path.join(MEDIA_DIR, name), str(config.DATA / "sounds" / name)):
+                if os.path.isfile(cand):
+                    return cand
         return os.path.join(MEDIA_DIR, "Alarm01.wav")
 
     def _convert_to_wav(self, src: str) -> str | None:
         """MCI играет только WAV: MP3 и прочее декодируем в data/sounds/cache (miniaudio)."""
-        if os.path.splitext(src)[1].lower() == ".wav":
+        if os.path.splitext(src)[1].lower() == ".wav" and os.path.isfile(src):
             return src
         cache = config.DATA / "sounds" / "cache"
         # кэш-ключ по полному пути источника + mtime, а не только basename:
