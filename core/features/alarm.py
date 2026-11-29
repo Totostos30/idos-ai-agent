@@ -77,9 +77,11 @@ def _next_fire(alarm: dict[str, Any], from_dt: datetime) -> datetime | None:
         days = alarm.get("days") or []
         if not days:
             return None
-        for step in range(1, 8):
+        # сегодняшний день не пропускаем: если время сегодня ещё не наступило —
+        # ближайшее срабатывание сегодня (как у kind=once и как у задачи планировщика -Weekly)
+        for step in range(0, 8):
             cand = today + timedelta(days=step)
-            if cand.weekday() in days:
+            if cand.weekday() in days and cand > from_dt:
                 return cand
         return None
     return None
@@ -1622,9 +1624,15 @@ class Alarm(Feature):
                 continue
             if now - fire > timedelta(hours=6):
                 # пропущенный будильник (машина была выключена): еженедельный переносится
-                if alarm.get("kind") == "weekly":
+                kind = alarm.get("kind")
+                if kind == "weekly":
                     alarm["next"] = (_next_fire(alarm, now) or _now() + timedelta(days=1)).isoformat()
                     changed = True
+                elif kind in ("once", "date"):
+                    # одноразовый/датированный пропущен необратимо: закрываем, не копим мусор
+                    alarm["enabled"] = False
+                    changed = True
+                    self._unregister_task(alarm["id"], prompt=False)
                 continue
             if alarm.get("last_fired") == nxt:
                 continue
@@ -1632,10 +1640,11 @@ class Alarm(Feature):
             changed = True
             threading.Thread(target=self._fire, args=(dict(alarm),), name="alarm-fire",
                              daemon=True).start()
-            if alarm.get("kind") == "once":
+            if alarm.get("kind") in ("once", "date"):
+                # одноразовый/датированный сработал: закрываем; фоновая задача потратила
+                # свой триггер - снимаем без UAC (SYSTEM-задача с прошедшим триггером всё
+                # равно больше не будит, уборка - на старте ядра)
                 alarm["enabled"] = False
-                # фоновая задача потратила свой триггер - снимаем без UAC ( SYSTEM-задача
-                # с прошедшим триггером всё равно больше не будит, уборка - на старте ядра)
                 self._unregister_task(alarm["id"], prompt=False)
             elif alarm.get("kind") == "weekly":
                 alarm["next"] = (_next_fire(alarm, _now()) or _now() + timedelta(days=1)).isoformat()
