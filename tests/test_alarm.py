@@ -101,5 +101,37 @@ class CheckTests(unittest.TestCase):
         a._fire.assert_not_called()
 
 
+class PlayTests(unittest.TestCase):
+    """N4: сбои pycaw/аудио не должны убивать звонок и не съедать alarm.stopped."""
+
+    def _play_with_broken_audio(self):
+        a = _alarm()
+        a._cfg = mock.Mock(return_value={"melody": "x.wav", "volume": 70, "repeats": 1})
+        a._melody_path = mock.Mock(return_value="x.wav")
+        a._convert_to_wav = mock.Mock(return_value="")  # -> fallback system wav
+        a._mci = mock.Mock(return_value=0)
+        a._mci_mode = mock.Mock(return_value="stopped")
+        a._get_master = mock.Mock(return_value=50)
+        a._meter_peak = mock.Mock(return_value=1.0)
+        a._wake_display = mock.Mock()
+        a._stop_sound = mock.Mock()
+        a._stop_sound.wait.return_value = False
+        a._stop_sound.is_set.return_value = False
+        return a
+
+    def test_sessions_and_setimpl_failure_still_emits_stopped(self):
+        a = self._play_with_broken_audio()
+        emitted = []
+        with mock.patch("core.features.mixer._sessions_impl", side_effect=OSError("no audio device")), \
+                mock.patch("core.features.mixer._set_impl", side_effect=ImportError("no pycaw")), \
+                mock.patch("core.features.alarm.MEDIA_DIR", ""), \
+                mock.patch("core.features.alarm.bus.emit", side_effect=lambda ev, data=None: emitted.append((ev, data))):
+            try:
+                a._play({"id": "x", "label": "test"})
+            except Exception as e:  # noqa: BLE001
+                self.fail(f"_play raised: {e!r}")
+        self.assertIn(("alarm.stopped", {"id": "x", "label": "test"}), emitted)
+
+
 if __name__ == "__main__":
     unittest.main()

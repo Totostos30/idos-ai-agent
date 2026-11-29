@@ -1270,7 +1270,20 @@ class Alarm(Feature):
         alias = "idalarm"
 
         from .mixer import _sessions_impl, _set_impl
-        prev_volume = _sessions_impl().get("master")
+
+        def _set_vol(v: int | None) -> None:
+            # управление громкостью — best-effort: без pycaw/устройства звук всё равно играет
+            try:
+                _set_impl(0, v, None)
+            except Exception:  # noqa: BLE001
+                log.debug("alarm volume set failed", exc_info=True)
+
+        # текущая громкость для восстановления: чтение тоже не должно блокировать звонок
+        prev_volume = None
+        try:
+            prev_volume = _sessions_impl().get("master")
+        except Exception:  # noqa: BLE001 - нет pycaw/аудиоустройства/аудио-стек ещё не поднялся
+            log.debug("alarm: cannot read master volume", exc_info=True)
 
         try:  # машина и экран не спят, пока звоним (ES-состояние per-thread)
             ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x1 | 0x2)
@@ -1319,13 +1332,13 @@ class Alarm(Feature):
             try:
                 # старт тихо и подъём до целевой громкости примерно за 10 с
                 start_vol = max(1, min(30, round(volume * 0.2)))
-                _set_impl(0, start_vol, None)
+                _set_vol(start_vol)
                 self._mci(f"play {alias} from 0")
                 started = time.time()
                 deadline = started + 10.0
                 while time.time() < deadline and not self._stop_sound.is_set():
                     frac = min(1.0, 1.0 - (deadline - time.time()) / 10.0)
-                    _set_impl(0, round(start_vol + (volume - start_vol) * frac), None)
+                    _set_vol(round(start_vol + (volume - start_vol) * frac))
                     self._stop_sound.wait(0.5)
                 # контроль потока: нулевой пик при играющем треке = сигнал не доходит
                 # до устройства (аудио-стек после гибернации ещё не прикреплён) -
@@ -1351,7 +1364,7 @@ class Alarm(Feature):
                         if self._mci(f'open "{wav}" type waveaudio alias {alias}') == 0:
                             break
                         self._stop_sound.wait(2.0)
-                    _set_impl(0, volume, None)
+                    _set_vol(volume)
                     self._mci(f"play {alias} from 0")
                 # повторы: трек кончился - начинаем снова; 0 - без конца, до отключения
                 limit = repeats if repeats > 0 else None
@@ -1382,7 +1395,7 @@ class Alarm(Feature):
             if not self._stop_sound.is_set():
                 bus.card("Будильник", "Звук не удалось воспроизвести - проверьте аудиоустройство", kind="error")
         finally:
-            _set_impl(0, prev_volume, None)
+            _set_vol(prev_volume)  # восстановление громкости не должно съедать alarm.stopped
             try:  # снять per-thread удержание машины
                 ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
             except Exception:  # noqa: BLE001
