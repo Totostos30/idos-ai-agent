@@ -62,9 +62,14 @@ def _next_fire(alarm: dict[str, Any], from_dt: datetime) -> datetime | None:
     """Ближайший момент срабатывания будильника после from_dt."""
     kind = alarm.get("kind", "once")
     try:
-        hh, mm = (int(x) for x in str(alarm.get("time", "07:00")).split(":")[:2])
+        parts = str(alarm.get("time", "07:00")).split(":")
+        if len(parts) < 2:
+            return None  # битое время: не роняем тик всего будильника
+        hh, mm = int(parts[0]), int(parts[1])
     except (ValueError, TypeError):
-        return None  # битое время: не роняем тик всего будильника
+        return None
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        return None  # вне диапазона: datetime.replace всё равно упал бы
     base = from_dt.replace(second=0, microsecond=0)
     if kind == "date":
         try:
@@ -852,7 +857,8 @@ class Alarm(Feature):
         """Триггер задачи: для weekly — по дням недели; для once/date — от реального next
         (триггер «сегодня HH:MM», поставленный вечером, уходит в прошлое, задача
         становится просроченной и машину больше не будит никогда)."""
-        hh, mm = str(alarm["time"]).split(":")[:2]
+        parts = str(alarm["time"]).split(":")
+        hh, mm = (parts[0], parts[1]) if len(parts) >= 2 else ("07", "00")
         kind = alarm.get("kind", "once")
         if kind == "weekly":
             # дни вне 0..6 отбрасываем, иначе DAYS_EN[d] -> IndexError и валит всю _sync_tasks
