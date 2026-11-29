@@ -495,18 +495,9 @@ try:
             finish("fail")
         # ввода нет: станция без человека (экран блокировки, «обои» или отошёл).
         # Пользовательский звук платформа глушит на экране входа - звоним
-        # WASAPI exclusive: поток напрямую в драйвер, сессиям не подчиняется
+        # WASAPI exclusive: поток напрямую в драйвер, сессиям не подчиняется.
+        # Никаких уведомлений/окон поверх экрана входа - только звук (по просьбе пользователя).
         write_done("live")
-
-        def _box():
-            # окно поверх экрана входа: клик = стоп (флаг увидит цикл игры)
-            user32.MessageBoxW(0, label or "Будильник", "Эйдос", 0x40 | 0x1000 | 0x10000 | 0x40000)
-            try:
-                with open(stop_flag, "w", encoding="ascii") as f:
-                    f.write("stop")
-            except Exception:
-                pass
-        threading.Thread(target=_box, daemon=True).start()
 
     try:
         kernel32.SetThreadExecutionState(0x80000000 | 0x1 | 0x2)
