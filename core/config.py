@@ -49,7 +49,6 @@ DEFAULTS: dict[str, Any] = {
         "melody": "Kalimbells.mp3",  # файл из C:\Windows\Media или data\sounds
         "volume": 70,  # громкость будильника 0–100
         "repeats": 1,  # сколько раз проиграть мелодию (0 — пока не остановят)
-        "lock_toast": True,  # уведомление на экране входа при пробуждении
     },
     "agent": {
         "autonomy": "full",  # full | danger | all
