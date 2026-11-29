@@ -678,10 +678,26 @@ class Agent:
             result = tts.say(speech)
             if inspect.isawaitable(result):
                 await result
+            # tts.say по умолчанию только ставит озвучку в очередь (wait=False):
+            # для гибернации нужно дождаться ПОЛНОГО окончания речи
+            await self._await_speech(tts)
         except Exception:  # noqa: BLE001
             log.warning("tts failed", exc_info=True)
 
+    @staticmethod
+    async def _await_speech(tts: Any) -> None:
+        """Дождаться, пока озвучка (Silero) полностью доиграет, не только пока она поставлена в очередь."""
+        task = getattr(tts, "task", None)
+        if task is None or task.done():
+            return
+        try:
+            await asyncio.wait([task])
+        except Exception:  # noqa: BLE001
+            log.debug("await speech failed", exc_info=True)
+
     async def _speak_then_hibernate(self, text: str, run: Run) -> None:
+        # гибернация уходит только после: (1) ход агента полностью завершён и ответ
+        # сохранён; (2) озвучка Silero полностью проиграна. _flush_hibernate — после.
         try:
             await self._speak(text, run)
         finally:
