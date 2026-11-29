@@ -151,5 +151,19 @@ class FireTests(unittest.TestCase):
         self.assertTrue(a._sys_live, "_sys_live не должен сбрасываться до проверки")
 
 
+class ValidationTests(unittest.TestCase):
+    """N8: kind=weekly days вне 0..6 / не int отвергаются, _trigger_ps не падает."""
+
+    def test_trigger_ps_weekly_drops_out_of_range(self):
+        a = _alarm()
+        trig = a._trigger_ps({"time": "09:00", "kind": "weekly", "days": [0, 7, -1, 99, 2]})
+        self.assertIn("Monday", trig)
+        self.assertIn("Wednesday", trig)
+        self.assertNotIn("Sunday", trig.split("-At")[0].replace("Monday", ""))  # 7 не даёт Sunday от d=7
+        # нет валидных дней -> понедельник
+        trig2 = a._trigger_ps({"time": "09:00", "kind": "weekly", "days": [7, 99]})
+        self.assertIn("Monday", trig2)
+
+
 if __name__ == "__main__":
     unittest.main()

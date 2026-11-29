@@ -840,7 +840,10 @@ class Alarm(Feature):
         hh, mm = str(alarm["time"]).split(":")[:2]
         kind = alarm.get("kind", "once")
         if kind == "weekly":
-            days = ",".join(DAYS_EN[int(d)] for d in (alarm.get("days") or [0]))
+            # дни вне 0..6 отбрасываем, иначе DAYS_EN[d] -> IndexError и валит всю _sync_tasks
+            sel = [int(d) for d in (alarm.get("days") or [0]) if isinstance(d, (int, str)) and str(d).lstrip("-").isdigit()]
+            sel = [d for d in sel if 0 <= d <= 6] or [0]
+            days = ",".join(DAYS_EN[d] for d in sel)
             return f"New-ScheduledTaskTrigger -Weekly -DaysOfWeek {days} -At '{hh}:{mm}:00'"
         nxt = None
         try:
@@ -1719,8 +1722,16 @@ class Alarm(Feature):
             hh, mm = int(parts[0]), int(parts[1])
             if not (0 <= hh <= 23 and 0 <= mm <= 59):
                 return {"error": "время 0–23 часов, 0–59 минут"}
-            if kind == "weekly" and not (days or []):
-                return {"error": "для недельного будильника нужны дни недели"}
+            days = days or []
+            if kind == "weekly":
+                if not days:
+                    return {"error": "для недельного будильника нужны дни недели"}
+                try:
+                    days = sorted({int(d) for d in days})
+                except (ValueError, TypeError):
+                    return {"error": "дни недели: целые 0=Пн … 6=Вс"}
+                if not days or any(d < 0 or d > 6 for d in days):
+                    return {"error": "дни недели: целые 0=Пн … 6=Вс"}
             if kind == "date" and not date:
                 return {"error": "для будильника на день нужна дата ГГГГ-ММ-ДД"}
             existing = next((a for a in self.alarms if a["id"] == id), None) if id else None
