@@ -18,7 +18,6 @@ PACKAGES = [
     ("playwright", "браузер агента", "pip install playwright", False),
     ("uiautomation", "элементы окон", "pip install uiautomation", True),
     ("winrt.windows.media.ocr", "распознавание текста на экране", "pip install winrt-Windows.Media.Ocr", True),
-    ("mss", "быстрые скриншоты", "pip install mss", False),
     ("psutil", "процессы и сеть", "pip install psutil", False),
     ("pycaw", "громкость", "pip install pycaw comtypes", True),
     ("ddgs", "поиск в интернете без ключа", "pip install ddgs", False),
