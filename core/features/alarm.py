@@ -527,7 +527,12 @@ try:
     buf = ctypes.create_unicode_buffer(32)
     display_on()
     exclusive_status = None
-    if launcher_mode:
+    on_winlogon = input_desktop().lower() == "winlogon"
+    hlog("render start desktop=%r launcher=%s wav=%s volume=%s repeats=%s" % (
+        input_desktop(), launcher_mode, wav, volume, repeats))
+    # КОМБИНИРОВАННЫЙ вариант pt1: на экране входа СНАЧАЛА обычный общий режим,
+    # не насиловать устройство эксклюзивом; эксклюзив - попытка, если обычный не даёт сигнала.
+    if launcher_mode and not on_winlogon:
         hlog("trying WASAPI exclusive render")
         try:
             exclusive_status = play_exclusive(wav, volume, repeats)
@@ -541,6 +546,8 @@ try:
             ring_status = exclusive_status
             sys.exit(0)
         hlog("falling back to shared-mode MCI")
+    elif launcher_mode:
+        hlog("on winlogon - preferring shared-mode MCI first")
     # после выхода из гибернации аудио-стек прицепляется до полуминуты: первый
     # прогон MCI играет «в никуда» - не начинаем, пока endpoint не начнёт отвечать
     ready = False
