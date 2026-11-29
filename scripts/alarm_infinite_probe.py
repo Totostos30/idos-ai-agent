@@ -1,4 +1,4 @@
-"""Отдельный минимальный тест бесконечной мелодии напрямую в аудиодрайвер.
+r"""Отдельный минимальный тест бесконечной мелодии напрямую в аудиодрайвер.
 
 Ничего не отменяет, не перезапускает, не глушит по 'тишине', не проверяет
 пароль/вход/будильник. Цель — изолировать вопрос: «играет ли звук через
@@ -6,7 +6,7 @@
 
 Использование (Windows, в проекте, из .venv):
     .venv\Scripts\pythonw.exe scripts\alarm_infinite_probe.py
-    .venv\Scripts\python.exe  scripts\alarm_infinite_probe.py C:\Windows\Media\Alarm01.wav 80
+    .venv\Scripts\python.exe  scripts\alarm_infinite_probe.py C:\Windows\Media\Alarm01.wav 5
 
 Остановка: закрыть процесс / Ctrl+C. На экране входа — завершить процесс.
 
