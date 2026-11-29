@@ -599,7 +599,9 @@ try:
             finish("ok")
         time.sleep(0.5)
     # контроль потока: пик-метр первые ~3 с. Нулевой пик при играющем треке =
-    # сигнал не доходит до устройства - переоткрываем весь звонок, до ~30 попыток
+    # сигнал не доходит до устройства - переоткрываем весь звонок сначала + цельная громкость.
+    audible = [False]
+    MAX_ZERO_PEAK_RESTARTS = 5
     _restart = 0
     while True:
         peak = 0.0
@@ -613,13 +615,17 @@ try:
             except Exception:
                 pass
             time.sleep(0.5)
-        hlog("flow check %d: peak=%.4f" % (_restart, peak))
+        hlog("flow check %d: peak=%.4f audible=%s desktop=%r restarts=%d" % (
+            _restart, peak, audible[0], input_desktop(), _restart))
         if peak > 0.005:
+            audible[0] = True  # сигнал реально дошёл до устройства
             break
-        if _restart >= 30:
-            hlog("zero peak after all attempts - playing as is")
+        # КОМБИНИРОВАННЫЙ вариант: peak=0 НЕ считаем «сыграно»; не резать бесконечно;
+        # не восстанавливать громкость в 0; дальше - пост-входное повторение
+        if _restart >= MAX_ZERO_PEAK_RESTARTS:
+            hlog("zero peak after all attempts - NOT counting as played; defer replay after login")
             break
-        hlog("zero peak - reopening player (signal not reaching device)")
+        hlog("zero peak - reopening player from start at full target volume (signal not reaching device)")
         winmm.mciSendStringW("stop %s" % alias, buf, 32, 0)
         winmm.mciSendStringW("close %s" % alias, None, 0, 0)
         for _attempt in range(5):
@@ -630,7 +636,11 @@ try:
             if winmm.mciSendStringW('open "%s" type waveaudio alias %s' % (wav, alias), None, 0, 0) == 0:
                 break
             time.sleep(2.0)
-        winmm.mciSendStringW("play %s from 0" % alias, None, 0, 0)
+        winmm.mciSendStringW("play %s from 0" % alias, None, 0, 0)  # всегда СНАЧАЛА, не «с середины»
+        try:
+            set_master(volume)  # полная целевая громкость, не оставлять 0/тихий
+        except Exception:
+            hlog("restart: cannot restore volume")
         _restart += 1
         time.sleep(8.0)
     limit = repeats if repeats > 0 else None  # 0 - до отключения
@@ -651,6 +661,61 @@ try:
         if tick % 10 == 0:
             display_on()  # каждые ~3 с - дисплей горит, пока звоним
         time.sleep(0.3)
+
+    def _post_login_replay():
+        """Комбинированный вариант: если на экране входа сигнал не был слышен,
+        после перехода winlogon->рабочий стол перезапустить звонок СНАЧАЛА
+        на полную громкость и перепроверить. peak=0 -> не считаем 'сыграно'."""
+        if audible[0]:
+            return
+        hlog("no audible on lock screen; post-login replay armed")
+        was_win = input_desktop().lower() == "winlogon"
+        t0 = time.time()
+        while time.time() - t0 < 300.0:
+            if os.path.exists(stop_flag):
+                finish("stop")
+            if parent_gone():
+                finish("ok")
+            desk = input_desktop().lower()
+            if was_win and desk != "winlogon":
+                hlog("login transition winlogon->%r - replay from start at full volume" % desk)
+                time.sleep(1.0)
+                winmm.mciSendStringW("stop %s" % alias, buf, 32, 0)
+                winmm.mciSendStringW("close %s" % alias, None, 0, 0)
+                opened2 = False
+                for _ in range(5):
+                    if os.path.exists(stop_flag):
+                        finish("stop")
+                    if winmm.mciSendStringW('open "%s" type waveaudio alias %s' % (wav, alias), None, 0, 0) == 0:
+                        opened2 = True
+                        break
+                    time.sleep(2.0)
+                if not opened2:
+                    hlog("post-login reopen failed")
+                    return
+                winmm.mciSendStringW("play %s from 0" % alias, None, 0, 0)
+                try:
+                    set_master(volume)
+                except Exception:
+                    hlog("post-login: cannot restore volume")
+                peak2 = 0.0
+                for _ in range(6):
+                    if os.path.exists(stop_flag):
+                        finish("stop")
+                    try:
+                        peak2 = max(peak2, meter_peak())
+                    except Exception:
+                        pass
+                    time.sleep(0.5)
+                hlog("post-login recheck peak=%.4f" % peak2)
+                if peak2 > 0.005:
+                    audible[0] = True
+                return
+            was_win = was_win or desk == "winlogon"
+            time.sleep(0.5)
+        hlog("post-login replay: no login transition within timeout")
+
+    _post_login_replay()
     write_done("ok")  # повторы кончились сами
 finally:
     winmm.mciSendStringW("stop %s" % alias, None, 0, 0)
