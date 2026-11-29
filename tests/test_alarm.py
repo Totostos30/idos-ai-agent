@@ -165,5 +165,32 @@ class ValidationTests(unittest.TestCase):
         self.assertIn("Monday", trig2)
 
 
+class RingLockTests(unittest.TestCase):
+    """Гонки: единый замок вокруг состояния звонка; страховка снимается."""
+
+    def test_locked_fallback_clears_fallback_and_starts_sound(self):
+        a = _alarm()
+        a._firing = {"id": "x"}
+        a._sys_live = False
+        a._sound_thread = None
+        a._fallback = mock.Mock()
+        a._start_core_sound = mock.Mock()
+        a._locked_fallback({"id": "x"})
+        self.assertIsNone(a._fallback)
+        a._start_core_sound.assert_called_once()
+
+    def test_ring_lock_is_reentrant(self):
+        a = _alarm()
+        a._firing = None
+        a._sys_live = False
+        a._sound_thread = None
+        a._start_core_sound = mock.Mock()
+        with mock.patch("core.features.alarm.bus.emit"):
+            # _locked_fallback берёт _ring, внутри зовёт _start_core_sound, который тоже берёт _ring
+            a._firing = {"id": "x"}
+            a._locked_fallback({"id": "x"})
+        a._start_core_sound.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

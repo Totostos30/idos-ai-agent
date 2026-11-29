@@ -795,6 +795,9 @@ class Alarm(Feature):
         self._reg_timer: threading.Timer | None = None
         self._reg_lock = threading.Lock()
         self._elev_lock = threading.Lock()
+        # единый замок вокруг переходов состояния звонка (звонящий, «уже звонит»,
+        # страховочный таймер, поток звука, сигналы SYSTEM-плеера); реентерабельный
+        self._ring = threading.RLock()
         self._load()
 
     # ------------------------------------------------------------ хранение
@@ -1543,27 +1546,27 @@ class Alarm(Feature):
         self._start_core_sound(alarm)
 
     def _start_core_sound(self, alarm: dict[str, Any]) -> None:
-        if self._sound_thread and self._sound_thread.is_alive():
-            return  # предыдущая мелодия ещё играет — не наслаиваем
-        self._stop_sound.clear()
-        self._sound_thread = threading.Thread(target=self._play, args=(dict(alarm),),
-                                              name="alarm-sound", daemon=True)
-        self._sound_thread.start()
+        with self._ring:
+            if self._sound_thread and self._sound_thread.is_alive():
+                return  # предыдущая мелодия ещё играет — не наслаиваем
+            self._stop_sound.clear()
+            self._sound_thread = threading.Thread(target=self._play, args=(dict(alarm),),
+                                                  name="alarm-sound", daemon=True)
+            self._sound_thread.start()
 
     def _locked_fallback(self, alarm: dict[str, Any]) -> None:
         """SYSTEM-плеер не сообщил о старте (задача не сработала, лаунчер упал):
         звоним сами — звук станет слышен после входа, карточка и тост работают уже
         сейчас. Идентификатор не сверяем: _firing мог перезаписаться соседним
         будильником той же минуты, звонок один на всю пачку."""
-        if not self._firing or self._sys_live:
-            return
-        if self._sound_thread and self._sound_thread.is_alive():
-            return
-        log.warning("alarm: SYSTEM-плеер не стартовал за 45 с - звонит ядро")
-        self._stop_sound.clear()
-        self._sound_thread = threading.Thread(target=self._play, args=(dict(alarm),),
-                                              name="alarm-sound", daemon=True)
-        self._sound_thread.start()
+        with self._ring:
+            if not self._firing or self._sys_live:
+                return
+            if self._sound_thread and self._sound_thread.is_alive():
+                return
+            self._fallback = None  # страховка отработала/снята — не блокируем будущие звонки
+            log.warning("alarm: SYSTEM-плеер не стартовал за 45 с - звонит ядро")
+            self._start_core_sound(alarm)
 
     def _consume_done(self) -> None:
         """Сигналы SYSTEM-плеера (alarm_done_<id>.flag): live — он звонит, не дублируем;
@@ -1579,22 +1582,20 @@ class Alarm(Feature):
                     encoding="ascii", errors="ignore").strip()
             except Exception:  # noqa: BLE001
                 content = ""
-            firing = self._firing
-            mine = bool(firing) and firing.get("id") == aid
-            if content == "live":
-                if mine:
-                    self._sys_live = True
-            elif content in ("ok", "stop") and mine:
-                self._firing = None
-                self._sys_live = False
-                bus.emit("alarm.stopped", {"id": aid, "label": firing.get("label")})
-            elif content == "fail" and mine and not (self._sound_thread and self._sound_thread.is_alive()):
-                alarm = next((a for a in self.alarms if str(a["id"]) == aid), {"id": aid})
-                log.warning("alarm: SYSTEM-плеер не смог начать - звонит ядро")
-                self._stop_sound.clear()
-                self._sound_thread = threading.Thread(target=self._play, args=(dict(alarm),),
-                                                      name="alarm-sound", daemon=True)
-                self._sound_thread.start()
+            with self._ring:
+                firing = self._firing
+                mine = bool(firing) and firing.get("id") == aid
+                if content == "live":
+                    if mine:
+                        self._sys_live = True
+                elif content in ("ok", "stop") and mine:
+                    self._firing = None
+                    self._sys_live = False
+                    bus.emit("alarm.stopped", {"id": aid, "label": firing.get("label")})
+                elif content == "fail" and mine and not (self._sound_thread and self._sound_thread.is_alive()):
+                    alarm = next((a for a in self.alarms if str(a["id"]) == aid), {"id": aid})
+                    log.warning("alarm: SYSTEM-плеер не смог начать - звонит ядро")
+                    self._start_core_sound(alarm)
             try:
                 os.remove(path)
             except OSError:
@@ -1605,11 +1606,12 @@ class Alarm(Feature):
         стоп-флаг для SYSTEM-плеера. Флаг пишется до любых проверок — у того процесса
         внутри ядра нет. Свой поток останавливается событием, SYSTEM-плеер увидит
         флаг в своём цикле (0.3 с) и сам вернёт громкость."""
-        self._firing = None
-        self._sys_live = False
-        if self._fallback:
-            self._fallback.cancel()
-            self._fallback = None
+        with self._ring:
+            self._firing = None
+            self._sys_live = False
+            if self._fallback:
+                self._fallback.cancel()
+                self._fallback = None
         self._stop_sound.set()
         try:
             flag = self._stop_flag_path()
