@@ -1,0 +1,283 @@
+"""Отдельный минимальный тест бесконечной мелодии напрямую в аудиодрайвер.
+
+Ничего не отменяет, не перезапускает, не глушит по 'тишине', не проверяет
+пароль/вход/будильник. Цель — изолировать вопрос: «играет ли звук через
+драйвер, если заблокировать машину».
+
+Использование (Windows, в проекте, из .venv):
+    .venv\Scripts\pythonw.exe scripts\alarm_infinite_probe.py
+    .venv\Scripts\python.exe  scripts\alarm_infinite_probe.py C:\Windows\Media\Alarm01.wav 80
+
+Остановка: закрыть процесс / Ctrl+C. На экране входа — завершить процесс.
+
+Порядок попыток (ничего не ломаем):
+  1) WASAPI EXCLUSIVE, бесконечное кольцо, без перезапусков по тишине;
+  2) если эксклюзив недоступен — обычный общий режим, бесконечный цикл;
+  3) самый простой вариант — встроенный системный звук в бесконечном цикле.
+
+Подробный лог пишется в `alarm_infinite_probe.log` рядом со скриптом.
+"""
+from __future__ import annotations
+
+import ctypes
+import os
+import sys
+import threading
+import time
+
+LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "alarm_infinite_probe.log")
+
+
+def log(msg: str) -> None:
+    try:
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%H:%M:%S ") + msg + "\n")
+    except Exception:
+        pass
+    try:
+        print(msg)
+    except Exception:
+        pass
+
+
+def _scale(chunk: bytes, factor: float, kind: str) -> bytes:
+    from array import array
+    if kind == "s16":
+        a = array("h", chunk)
+        for i, v in enumerate(a):
+            a[i] = int(v * factor)
+        return a.tobytes()
+    a = array("f", chunk)
+    for i, v in enumerate(a):
+        a[i] = v * factor
+    return a.tobytes()
+
+
+def _to_wav(src: str, dst: str) -> str:
+    if os.path.splitext(src)[1].lower() == ".wav":
+        return src
+    import wave
+    import miniaudio
+    decoded = miniaudio.decode_file(src)
+    with wave.open(dst, "wb") as w:
+        w.setnchannels(decoded.nchannels)
+        w.setsampwidth(2)
+        w.setframerate(decoded.sample_rate)
+        w.writeframes(bytes(decoded.samples))
+    return dst
+
+
+def render_infinite_exclusive(wav_path: str, volume: int) -> str:
+    """WASAPI exclusive, бесконечное кольцо. Не останавливаемся по тишине."""
+    import comtypes
+    from comtypes import GUID, IUnknown, COMMETHOD, HRESULT, CoCreateInstance, CLSCTX_ALL
+    from ctypes import POINTER, c_void_p, c_ushort, c_ulong
+    from pycaw.pycaw import IAudioClient, IMMDevice, IMMDeviceEnumerator
+    from pycaw.api.audioclient import WAVEFORMATEX
+    from pycaw.constants import AUDCLNT_SHAREMODE  # noqa: F401
+    import miniaudio
+
+    class IAudioRenderClient(IUnknown):
+        _iid_ = GUID("{F294ACFC-3146-4483-A7BF-ADDCA7C260E2}")
+        _methods_ = [
+            COMMETHOD([], HRESULT, "GetBuffer", (["in"], c_ulong, "frames"), (["out"], POINTER(c_void_p), "data")),
+            COMMETHOD([], HRESULT, "ReleaseBuffer", (["in"], c_ulong, "frames"), (["in"], c_ulong, "flags")),
+        ]
+
+    enum = CoCreateInstance(GUID("{BCDE0395-E52F-467C-8E3D-C4579291692E}"),
+                            interface=IMMDeviceEnumerator, clsctx=CLSCTX_ALL)
+    device = enum.GetDefaultAudioEndpoint(0, 0).QueryInterface(IMMDevice)
+    client = device.Activate(IAudioClient._iid_, CLSCTX_ALL, None).QueryInterface(IAudioClient)
+    mix = client.GetMixFormat().contents
+    log("mix rate=%s ch=%s bits=%s tag=0x%x" % (mix.nSamplesPerSec, mix.nChannels, mix.wBitsPerSample, mix.wFormatTag))
+
+    def pcm16(rate: int, ch: int):
+        f = WAVEFORMATEX()
+        f.wFormatTag = 1
+        f.nChannels = ch
+        f.nSamplesPerSec = rate
+        f.wBitsPerSample = 16
+        f.nBlockAlign = ch * 2
+        f.nAvgBytesPerSec = rate * ch * 2
+        f.cbSize = 0
+        return f
+
+    candidates = [("pcm16@mix", pcm16(mix.nSamplesPerSec, mix.nChannels), "s16"),
+                  ("mix-as-is", mix, "s16" if mix.wBitsPerSample != 32 else "float"),
+                  ("pcm16@48000", pcm16(48000, mix.nChannels), "s16"),
+                  ("pcm16@44100", pcm16(44100, mix.nChannels), "s16")]
+    fmt = kind = None
+    for name, f, k in candidates:
+        try:
+            client.IsFormatSupported(1, f)
+            fmt, kind = f, k
+            log("format %s accepted" % name)
+            break
+        except comtypes.COMError as e:
+            log("format %s rejected 0x%08x" % (name, e.hresult & 0xFFFFFFFF))
+    if fmt is None:
+        return "no exclusive format"
+
+    rate, ch = fmt.nSamplesPerSec, fmt.nChannels
+    sfmt = miniaudio.SampleFormat.FLOAT32 if kind == "float" else miniaudio.SampleFormat.SIGNED16
+    decoded = miniaudio.decode_file(wav_path, output_format=sfmt, nchannels=ch, sample_rate=rate)
+    pcm = bytes(decoded.samples)
+    block = ch * (2 if kind == "s16" else 4)
+    total = len(pcm) // block
+    if total <= 0:
+        return "empty track"
+    log("decoded %d frames %s" % (total, kind))
+
+    ev = ctypes.windll.kernel32.CreateEventW(None, False, False, None)
+    def_period, _min = client.GetDevicePeriod()
+    initialized = False
+    event_mode = False
+    for buf_dur, per, flags in ((def_period * 20, def_period * 20, 0x00040000),
+                                (def_period * 10, def_period * 10, 0x00040000),
+                                (def_period, def_period, 0x00040000),
+                                (10000000, 0, 0)):
+        try:
+            client.Initialize(1, flags, buf_dur, per, fmt, None)
+            initialized = True
+            event_mode = bool(flags & 0x00040000)
+            break
+        except comtypes.COMError as e:
+            log("Initialize failed 0x%08x" % (e.hresult & 0xFFFFFFFF))
+    if not initialized:
+        return "Initialize failed"
+    if event_mode:
+        client.SetEventHandle(ev)
+    frames = client.GetBufferSize()
+    render = client.GetService(IAudioRenderClient._iid_).QueryInterface(IAudioRenderClient)
+    log("exclusive buffer %d frames; infinite loop; will NOT stop on silence" % frames)
+
+    factor = max(0, min(100, volume)) / 100.0
+    pos = 0
+    client.Start()
+    t_last = time.time()
+    while True:  # БЕСКОНЕЧНО; не прерываемся по тишине/входу/блокировке
+        if event_mode:
+            ctypes.windll.kernel32.WaitForSingleObject(ev, 200)
+        else:
+            time.sleep(0.01)
+        try:
+            padding = client.GetCurrentPadding()
+        except comtypes.COMError as e:
+            log("GetCurrentPadding error 0x%08x (continuing)" % (e.hresult & 0xFFFFFFFF))
+            continue  # НЕ откатываемся, НЕ перезапускаем, НЕ выходим
+        avail = frames - padding
+        if avail <= 0:
+            if time.time() - t_last > 5.0:
+                log("still infinite; buffer full, nothing rendered this tick")
+                t_last = time.time()
+            continue  # НЕ откатываемся по 'no progress'
+        n = min(avail, total)
+        first = min(n, total - pos)
+        try:
+            ptr = render.GetBuffer(n)
+            ctypes.memmove(ptr, _scale(pcm[pos * block:(pos + first) * block], factor, kind), first * block)
+            if first < n:
+                ctypes.memmove(ctypes.c_void_p(ptr + first * block),
+                               _scale(pcm[0:(n - first) * block], factor, kind), (n - first) * block)
+            render.ReleaseBuffer(n, 0)
+        except comtypes.COMError as e:
+            log("render error 0x%08x (continuing)" % (e.hresult & 0xFFFFFFFF))
+            continue
+        pos = (pos + n) % total
+
+
+def render_infinite_shared_mci(wav_path: str, volume: int) -> None:
+    """Обычный общий режим, бесконечный цикл. Не перезапускаем по тишине."""
+    winmm = ctypes.windll.winmm
+    alias = "infprobe"
+    log("shared MCI infinite: open %s" % wav_path)
+    rc = winmm.mciSendStringW('open "%s" type waveaudio alias %s' % (wav_path, alias), None, 0, 0)
+    log("mci open rc=%s" % rc)
+    # громкость через pycaw best-effort
+    try:
+        from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
+        from comtypes import CLSCTX_ALL
+        sp = AudioUtilities.GetSpeakers()
+        raw = getattr(sp, "_dev", None) or sp
+        unknown = raw.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+        unknown.QueryInterface(IAudioEndpointVolume).SetMasterVolumeLevelScalar(max(0, min(100, volume)) / 100.0, None)
+    except Exception as e:
+        log("volume set failed %r (continuing)" % e)
+    winmm.mciSendStringW("play %s from 0" % alias, None, 0, 0)
+    buf = ctypes.create_unicode_buffer(32)
+    while True:  # БЕСКОНЕЧНО
+        winmm.mciSendStringW("status %s mode" % alias, buf, 32, 0)
+        if buf.value == "stopped":
+            winmm.mciSendStringW("play %s from 0" % alias, None, 0, 0)  # заново СНАЧАЛА
+        time.sleep(0.2)
+
+
+def render_infinite_winsound(wav_path: str) -> None:
+    """Самый простой вариант: встроенный системный звук, бесконечный цикл."""
+    import winsound
+    log("winsound SND_LOOP infinite")
+    winsound.PlaySound(wav_path, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_LOOP)
+    while True:
+        time.sleep(1.0)
+
+
+def main() -> int:
+    wav_src = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.environ.get("WINDIR", r"C:\Windows"),
+                                                                 "Media", "Alarm01.wav")
+    volume = int(sys.argv[2]) if len(sys.argv) > 2 else 5  # громкость 5%
+    try:
+        import comtypes
+        comtypes.CoInitialize()
+    except Exception:
+        pass
+    # держим систему/экран активными; не усыпляем
+    try:
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x1 | 0x2)
+    except Exception:
+        pass
+    # держим дисплей
+    try:
+        _REASON = type("_REASON", (ctypes.Structure,), {"_fields_": [("Version", ctypes.c_ulong),
+                       ("Flags", ctypes.c_ulong), ("Reason", ctypes.c_wchar_p)]})
+        rc = _REASON(0, 1, "alarm probe")
+        h = ctypes.windll.kernel32.PowerCreateRequest(ctypes.byref(rc))
+        if h:
+            ctypes.windll.kernel32.PowerSetRequest(h, 1)
+    except Exception:
+        pass
+
+    tmp_wav = os.path.join(os.path.dirname(LOG), "_probe.wav")
+    try:
+        wav_path = _to_wav(wav_src, tmp_wav)
+    except Exception as e:
+        log("decode failed %r; using raw %s" % (e, wav_src))
+        wav_path = wav_src
+    log("start infinite probe wav=%s volume=%s" % (wav_path, volume))
+
+    # 1) WASAPI exclusive (напрямую в драйвер), бесконечно, без отмены по тишине
+    try:
+        res = render_infinite_exclusive(wav_path, volume)
+        log("exclusive returned %r (unexpected for infinite loop); falling to shared" % res)
+    except KeyboardInterrupt:
+        return 0
+    except Exception as e:
+        log("exclusive failed %r; falling to shared MCI" % e)
+
+    # 2) обычный общий режим, бесконечно
+    try:
+        render_infinite_shared_mci(wav_path, volume)
+    except KeyboardInterrupt:
+        return 0
+    except Exception as e:
+        log("shared MCI failed %r; falling to winsound" % e)
+
+    # 3) встроенный системный звук, бесконечно
+    try:
+        render_infinite_winsound(wav_path)
+    except KeyboardInterrupt:
+        return 0
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
