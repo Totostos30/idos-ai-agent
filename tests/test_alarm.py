@@ -133,5 +133,23 @@ class PlayTests(unittest.TestCase):
         self.assertIn(("alarm.stopped", {"id": "x", "label": "test"}), emitted)
 
 
+class FireTests(unittest.TestCase):
+    """N5: _sys_live не сбрасывается перед проверкой дедупликации."""
+
+    def test_sys_live_blocks_second_ring_and_is_not_reset(self):
+        a = _alarm()
+        a._sys_live = True
+        a._sound_thread = None
+        a._fallback = None
+        a._sys_tasks = {"x": True}
+        a._start_core_sound = mock.Mock()
+        a._wake_display = mock.Mock()
+        a._input_idle_seconds = mock.Mock(return_value=0.0)
+        with mock.patch("core.features.alarm.bus.emit"):
+            a._fire({"id": "x", "label": "", "time": "07:00", "next": None})
+        a._start_core_sound.assert_not_called()
+        self.assertTrue(a._sys_live, "_sys_live не должен сбрасываться до проверки")
+
+
 if __name__ == "__main__":
     unittest.main()

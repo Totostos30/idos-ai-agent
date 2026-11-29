@@ -1469,7 +1469,6 @@ class Alarm(Feature):
         log.info("alarm fired: id=%s time=%s label=%r late=%.0fs", alarm.get("id"),
                  alarm.get("time"), alarm.get("label"), max(0.0, late))
         aid = str(alarm.get("id"))
-        self._sys_live = False
         self._firing = {"id": aid, "label": str(alarm.get("label") or ""),
                         "time": str(alarm.get("time") or "")}
         bus.emit("alarm.fired", {"id": aid, "label": self._firing["label"],
@@ -1477,7 +1476,9 @@ class Alarm(Feature):
         # пачка будильников на одну минуту: звонок один на всех, карточка у каждого.
         # Джигглер _wake_display сбрасывает GetLastInputInfo (введённый ввод - тоже
         # ввод!), поэтому решает только ПЕРВЫЙ запуск, остальные не звонят вторым
-        # слоем: иначе собственный джигглер читается как «пользователь за столом»
+        # слоем: иначе собственный джигглер читается как «пользователь за столом».
+        # _sys_live НЕ сбрасываем здесь до проверки — иначе сигнал SYSTEM-плеера
+        # (_consume_done) не сможет заблокировать дубль; сброс — на конце звонка.
         if self._sys_live or (self._sound_thread and self._sound_thread.is_alive()) \
                 or self._fallback is not None:
             log.info("alarm: уже звонит другой будильник - только карточка")
@@ -1550,6 +1551,7 @@ class Alarm(Feature):
                     self._sys_live = True
             elif content in ("ok", "stop") and mine:
                 self._firing = None
+                self._sys_live = False
                 bus.emit("alarm.stopped", {"id": aid, "label": firing.get("label")})
             elif content == "fail" and mine and not (self._sound_thread and self._sound_thread.is_alive()):
                 alarm = next((a for a in self.alarms if str(a["id"]) == aid), {"id": aid})
@@ -1569,6 +1571,7 @@ class Alarm(Feature):
         внутри ядра нет. Свой поток останавливается событием, SYSTEM-плеер увидит
         флаг в своём цикле (0.3 с) и сам вернёт громкость."""
         self._firing = None
+        self._sys_live = False
         if self._fallback:
             self._fallback.cancel()
             self._fallback = None
