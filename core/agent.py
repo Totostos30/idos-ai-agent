@@ -160,6 +160,7 @@ class Agent:
         for fut in list(self.confirms.values()):
             if not fut.done():
                 fut.set_result(False)
+        self.pending_hibernate = False  # отмена хода снимает отложенную гибернацию
         if run is None:
             return False
         run.cancel.set()
