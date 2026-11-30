@@ -768,6 +768,196 @@ finally:
 '''
 
 
+_PLAYER_SRC_EXCL = r'''"""Exclusive lock-screen alarm (HIBERNATE-ONLY). WASAPI exclusive + own one-volume + auto-normalize.
+argv = wav, volume, repeats, stop_flag, pid, log_path, done_file, label, ring_lock."""
+import ctypes, os, sys, threading, time
+from array import array
+
+wav, volume, repeats = sys.argv[1], int(sys.argv[2]), max(0, int(sys.argv[3]))
+stop_flag = sys.argv[4]
+log_path = sys.argv[6] if len(sys.argv) > 6 else ""
+done_file = sys.argv[7] if len(sys.argv) > 7 else ""
+REFTIMES_PER_SEC = 10000000
+AUDCLNT_SHAREMODE_EXCLUSIVE = 1
+AUDCLNT_STREAMFLAGS_EVENTCALLBACK = 0x00040000
+AUDCLNT_BUFFERFLAGS_SILENT = 0x2
+ring_status = "ok"
+
+def hlog(msg):
+    try:
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%H:%M:%S ") + msg + "\n")
+    except Exception:
+        pass
+
+def write_done(kind):
+    global ring_status
+    ring_status = kind
+    if done_file:
+        try:
+            with open(done_file, "w", encoding="ascii") as f:
+                f.write(kind)
+        except Exception:
+            pass
+
+def finish(kind):
+    write_done(kind)
+    sys.exit(0)
+
+def _normalize_track(pcm, kind, target_peak=0.90):
+    if not pcm:
+        return pcm
+    if kind == "s16":
+        a = array("h"); a.frombytes(pcm)
+        if not len(a):
+            return pcm
+        m = max(max(a), -min(a))
+        if m <= 0:
+            return pcm
+        f = (target_peak * 32767.0) / float(m)
+        for i, v in enumerate(a):
+            a[i] = max(-32768, min(32767, int(round(v * f))))
+        return a.tobytes()
+    a = array("f"); a.frombytes(pcm)
+    if not len(a):
+        return pcm
+    m = max(abs(v) for v in a)
+    if m <= 0.0:
+        return pcm
+    f = target_peak / m
+    for i, v in enumerate(a):
+        a[i] = max(-1.0, min(1.0, v * f))
+    return a.tobytes()
+
+def _endpoint_volume():
+    from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
+    from comtypes import CLSCTX_ALL
+    sp = AudioUtilities.GetSpeakers()
+    raw = getattr(sp, "_dev", None) or sp
+    unknown = raw.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+    return unknown.QueryInterface(IAudioEndpointVolume)
+
+def _run(stop_event):
+    import comtypes
+    from comtypes import GUID, IUnknown, COMMETHOD, HRESULT, CoCreateInstance, CLSCTX_ALL
+    from ctypes import POINTER, c_void_p, c_ulong
+    from pycaw.pycaw import IAudioClient, IMMDevice, IMMDeviceEnumerator
+    from pycaw.api.audioclient import WAVEFORMATEX
+    import miniaudio
+    comtypes.CoInitialize()
+
+    class IAudioRenderClient(IUnknown):
+        _iid_ = GUID("{F294ACFC-3146-4483-A7BF-ADDCA7C260E2}")
+        _methods_ = [COMMETHOD([], HRESULT, "GetBuffer", (["in"], c_ulong, "frames"), (["out"], POINTER(c_void_p), "data")),
+                     COMMETHOD([], HRESULT, "ReleaseBuffer", (["in"], c_ulong, "frames"), (["in"], c_ulong, "flags"))]
+
+    k32 = ctypes.windll.kernel32
+    ep = None; prev = None; prev_muted = None
+    try:
+        ep = _endpoint_volume(); prev = ep.GetMasterVolumeLevelScalar(); prev_muted = bool(ep.GetMute())
+        ep.SetMasterVolumeLevelScalar(max(0, min(100, volume)) / 100.0, None)
+        try: ep.SetMute(False, None)
+        except Exception: pass
+        hlog("exclusive hibernate volume remember old=%.3f -> set %.2f" % (prev, volume / 100.0))
+    except Exception as e:
+        hlog("volume control failed %r" % e)
+
+    render = None; client = None; ev = None
+    try:
+        enum = CoCreateInstance(GUID("{BCDE0395-E52F-467C-8E3D-C4579291692E}"), interface=IMMDeviceEnumerator, clsctx=CLSCTX_ALL)
+        device = enum.GetDefaultAudioEndpoint(0, 0).QueryInterface(IMMDevice)
+        client = device.Activate(IAudioClient._iid_, CLSCTX_ALL, None).QueryInterface(IAudioClient)
+        mix = client.GetMixFormat().contents
+        fmt = WAVEFORMATEX(); fmt.wFormatTag = 1; fmt.nChannels = mix.nChannels; fmt.nSamplesPerSec = mix.nSamplesPerSec
+        fmt.wBitsPerSample = 16; fmt.nBlockAlign = mix.nChannels * 2; fmt.nAvgBytesPerSec = mix.nSamplesPerSec * mix.nChannels * 2; fmt.cbSize = 0
+        kind = "s16"; rate = fmt.nSamplesPerSec; ch = fmt.nChannels; block = ch * 2
+        try:
+            client.IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, fmt)
+        except comtypes.COMError as e:
+            hlog("format rejected 0x%08x; try mix-as-is" % (e.hresult & 0xFFFFFFFF)); fmt = mix; kind = "s16" if mix.wBitsPerSample != 32 else "float"
+            block = ch * (2 if kind == "s16" else 4); rate = mix.nSamplesPerSec; ch = mix.nChannels
+        sfmt = miniaudio.SampleFormat.FLOAT32 if kind == "float" else miniaudio.SampleFormat.SIGNED16
+        dec = miniaudio.decode_file(wav, output_format=sfmt, nchannels=ch, sample_rate=rate)
+        pcm = _normalize_track(bytes(dec.samples), kind, 0.90)
+        total_frames = len(pcm) // block
+        if total_frames <= 0:
+            finish("fail")
+        def_period, min_period = client.GetDevicePeriod()
+        ev = k32.CreateEventW(None, False, False, None)
+        frames = None
+        for buf_dur in (def_period, def_period * 2, min_period, def_period * 10, REFTIMES_PER_SEC // 100):
+            try:
+                client.Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, buf_dur, buf_dur, fmt, None)
+                break
+            except comtypes.COMError as e:
+                if (e.hresult & 0xFFFFFFFF) == 0x8889000a:
+                    hlog("AUDCLNT_E_DEVICE_IN_USE"); finish("fail")
+                continue
+        client.SetEventHandle(ev)
+        frames = client.GetBufferSize()
+        render = client.GetService(IAudioRenderClient._iid_).QueryInterface(IAudioRenderClient)
+        hlog("exclusive buffer=%d frames total=%d" % (frames, total_frames))
+
+        pos = 0; done = 0
+        def render_chunk(n, start):
+            if n <= 0:
+                return start, 0
+            first = min(n, total_frames - start)
+            try:
+                ptr = render.GetBuffer(n)
+                ctypes.memmove(ptr, pcm[start * block:(start + first) * block], first * block)
+                if first < n:
+                    ctypes.memmove(ctypes.c_void_p(ptr + first * block), pcm[0:(n - first) * block], (n - first) * block)
+                render.ReleaseBuffer(n, 0)
+            except comtypes.COMError as e:
+                hlog("render error 0x%08x" % (e.hresult & 0xFFFFFFFF)); return start, 0
+            new = (start + n) % total_frames
+            wrapped = 1 if (start + n) >= total_frames else 0
+            return new, wrapped
+
+        # fill first buffer before start
+        pos, w = render_chunk(min(frames, total_frames), pos); done += w
+        client.Start()
+        while not stop_event.is_set() and not os.path.exists(stop_flag):
+            if repeats > 0 and done >= repeats:
+                break
+            k32.WaitForSingleObject(ev, 200)
+            pos, w = render_chunk(frames, pos); done += w
+        try: client.Stop()
+        except Exception: pass
+        try: client.Reset()
+        except Exception: pass
+    except Exception as e:
+        hlog("exclusive render failed %r" % e); ring_status = "fail"
+    finally:
+        try:
+            if k32 and ev: k32.CloseHandle(ev)
+        except Exception: pass
+        if ep is not None and prev is not None:
+            try: ep.SetMasterVolumeLevelScalar(prev, None); ep.SetMute(prev_muted, None); hlog("volume restored old=%.3f" % prev)
+            except Exception: pass
+
+def main():
+    try:
+        import comtypes; comtypes.CoInitialize()
+    except Exception:
+        pass
+    try:
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x1 | 0x2)
+    except Exception:
+        pass
+    stop_event = threading.Event()
+    t = threading.Thread(target=_run, args=(stop_event,), daemon=True); t.start()
+    while not os.path.exists(stop_flag) and t.is_alive():
+        time.sleep(0.2)
+    stop_event.set(); t.join(timeout=3)
+    finish("stop" if os.path.exists(stop_flag) else ring_status)
+
+if __name__ == "__main__":
+    main()
+'''
+
+
 _LAUNCHER_SRC = r'''
 """Эйдос: лаунчер будильника. SYSTEM-задача планировщика (сессия 0) стартует
 этот скрипт; он поднимает плеер в консольной сессии на защищённом рабочем
@@ -828,8 +1018,13 @@ def main():
     if not adv.SetTokenInformation(dup, 12, ctypes.byref(w.DWORD(sid)), 4):  # TokenSessionId = консоль
         return log("SetTokenInformation failed: %d" % ctypes.get_last_error())
     done = (m.get("done_prefix") or os.path.join(here, "alarm_done_")) + aid + ".flag"
+    hib_flag = m.get("hibernate_flag")
+    hibernate = bool(m.get("hibernate")) or (bool(hib_flag) and os.path.exists(hib_flag))
+    pl = m.get("player") or ""
+    if hibernate:
+        pl = m.get("player_exclusive") or pl  # ONLY hibernate/lock-screen uses exclusive code
     cmd = '"{p}" "{pl}" "{wav}" {vol} {rep} "{flag}" 0 "{log}" "{done}" "{lbl}" "{lock}"'.format(
-        p=m.get("python") or sys.executable, pl=m.get("player") or "", wav=cfg.get("wav") or "",
+        p=m.get("python") or sys.executable, pl=pl, wav=cfg.get("wav") or "",
         vol=int(cfg.get("volume", 70)), rep=int(cfg.get("repeats", 1)), flag=m.get("flag") or "",
         log=m.get("log") or "", done=done, lbl=cfg.get("label") or "",
         lock=m.get("ring_lock") or "")
@@ -1235,6 +1430,15 @@ class Alarm(Feature):
             log.debug("player materialize failed", exc_info=True)
         return str(path)
 
+    def _ensure_player_exclusive(self) -> str:
+        path = config.DATA / "alarm_sound_exclusive.py"
+        try:
+            if not path.exists() or path.read_text(encoding="utf-8") != _PLAYER_SRC_EXCL:
+                path.write_text(_PLAYER_SRC_EXCL, encoding="utf-8")
+        except Exception:  # noqa: BLE001
+            log.debug("exclusive player materialize failed", exc_info=True)
+        return str(path)
+
     def _ensure_launcher(self) -> str:
         path = config.DATA / "alarm_launcher.py"
         try:
@@ -1263,6 +1467,8 @@ class Alarm(Feature):
             lbl = str(a.get("label") or "").replace('"', " ").replace("\r", " ").replace("\n", " ").strip()
             alarms[str(a["id"])] = {"wav": wav, "volume": volume, "repeats": repeats, "label": lbl}
         data = {"python": sys.executable, "player": self._ensure_player(),
+                "player_exclusive": self._ensure_player_exclusive(),
+                "hibernate_flag": str(config.DATA / "alarm_hibernate.flag"), "hibernate": False,
                 "flag": str(self._stop_flag_path()), "done_prefix": str(config.DATA / "alarm_done_"),
                 "ring_lock": str(config.DATA / "alarm_ring.lock"),
                 "log": str(config.LOGS / "alarm_sound.log"), "alarms": alarms}

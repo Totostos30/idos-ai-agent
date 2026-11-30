@@ -712,6 +712,13 @@ class Agent:
             return
         self.pending_hibernate = False
         from .tools.system import power as run_power
+        # mark that hibernation WAS used; lock-screen exclusive path only then (no exclusive without hibernate)
+        try:
+            from . import config
+            config.DATA.mkdir(parents=True, exist_ok=True)
+            (config.DATA / "alarm_hibernate.flag").write_text("1", encoding="ascii")
+        except Exception:  # noqa: BLE001
+            log.debug("hibernate flag write failed", exc_info=True)
         try:
             run_power("hibernate", 0)
             log.info("agent: гибернация после ответа")
