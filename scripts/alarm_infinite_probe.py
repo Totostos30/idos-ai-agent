@@ -142,17 +142,6 @@ def render_infinite_exclusive(wav_path: str, volume: int) -> str:
     initialized = False
     event_mode = False
     used_duration = used_periodicity = None
-    # АВТООЧИСТКА буфера/устройства перед захватом: Stop + Reset текущего клиента
-    try:
-        client.Stop()
-    except comtypes.COMError:
-        pass
-    try:
-        client.Reset()  # IAudioClient::Reset — очистить буфер/состояние потока
-    except comtypes.COMError as e:
-        log("Reset before Initialize returned 0x%08x (continuing)" % (e.hresult & 0xFFFFFFFF))
-    except Exception:
-        pass
     # ВАРИАНТ C: hnsPeriodicity==hnsBufferDuration (event+exclusive); BUFFER_SIZE_NOT_ALIGNED -> re-init aligned
     for buf_dur in (def_period, def_period * 2, min_period, def_period * 10, REFTIMES_PER_SEC // 100, REFTIMES_PER_SEC):
         try:
@@ -184,6 +173,17 @@ def render_infinite_exclusive(wav_path: str, volume: int) -> str:
             log("Initialize(no event) failed 0x%08x" % (e.hresult & 0xFFFFFFFF))
     if not initialized:
         return "Initialize failed"
+    # АВТООЧИСТКА буфера ПОСЛЕ Initialize: Reset допустим только теперь (не до)
+    try:
+        client.Stop()
+    except comtypes.COMError:
+        pass
+    try:
+        client.Reset()  # очистить буфер/состояние потока; не считать padding мусором
+    except comtypes.COMError as e:
+        log("Reset after Initialize returned 0x%08x (continuing)" % (e.hresult & 0xFFFFFFFF))
+    except Exception:
+        pass
     if event_mode:
         client.SetEventHandle(ev)
     frames = client.GetBufferSize()  # реальный размер буфера (может отличаться от запрошенного)
