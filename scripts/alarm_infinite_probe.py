@@ -102,6 +102,18 @@ def render_infinite_exclusive(wav_path: str, volume: int) -> str:
                             interface=IMMDeviceEnumerator, clsctx=CLSCTX_ALL)
     device = enum.GetDefaultAudioEndpoint(0, 0).QueryInterface(IMMDevice)  # eRender, eConsole
     client = device.Activate(IAudioClient._iid_, CLSCTX_ALL, None).QueryInterface(IAudioClient)
+    # read-only: do NOT modify mixer; own gain via _scale. report hardware volume support.
+    try:
+        from pycaw.pycaw import IAudioEndpointVolume
+        _ep = device.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None).QueryInterface(IAudioEndpointVolume)
+        _master = _ep.GetMasterVolumeLevelScalar()
+        _muted = bool(_ep.GetMute())
+        _hw = _ep.QueryHardwareSupport()  # ENDPOINT_HARDWARE_SUPPORT_* flags
+        log("endpoint volume READ-ONLY master=%.3f muted=%s hw_support=0x%x (NOT modifying mixer; own _scale)" % (_master, _muted, _hw))
+        if _muted:
+            log("WARNING endpoint muted; cannot guarantee sound; software mute bypassed only if no hardware mute")
+    except Exception as _e:
+        log("endpoint volume inspection failed %r (continuing; own _scale used)" % _e)
     mix = client.GetMixFormat().contents
     log("mix rate=%s ch=%s bits=%s tag=0x%x" % (mix.nSamplesPerSec, mix.nChannels, mix.wBitsPerSample, mix.wFormatTag))
 
@@ -261,15 +273,8 @@ def render_infinite_shared_mci(wav_path: str, volume: int) -> None:
     rc = winmm.mciSendStringW('open "%s" type waveaudio alias %s' % (wav_path, alias), None, 0, 0)
     log("mci open rc=%s" % rc)
     # громкость через pycaw best-effort
-    try:
-        from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
-        from comtypes import CLSCTX_ALL
-        sp = AudioUtilities.GetSpeakers()
-        raw = getattr(sp, "_dev", None) or sp
-        unknown = raw.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-        unknown.QueryInterface(IAudioEndpointVolume).SetMasterVolumeLevelScalar(max(0, min(100, volume)) / 100.0, None)
-    except Exception as e:
-        log("volume set failed %r (continuing)" % e)
+    # NOTE: shared mode uses the Windows audio engine/mixer; NOT forcing master volume
+    # (do not modify user mixer). shared fallback is NOT exclusive/bypass.
     winmm.mciSendStringW("play %s from 0" % alias, None, 0, 0)
     buf = ctypes.create_unicode_buffer(32)
     while True:  # БЕСКОНЕЧНО
