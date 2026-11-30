@@ -67,7 +67,7 @@ def _to_wav(src: str, dst: str) -> str:
     return dst
 
 
-def render_infinite_exclusive(wav_path: str, volume: int) -> str:
+def render_infinite_exclusive(wav_path: str, volume: int, stop_event=None) -> str:
     """WASAPI exclusive, бесконечное кольцо. ВАРИАНТ C (по официальной документации Microsoft):
 
     Initialize(exclusive, event, hnsBufferDuration, hnsPeriodicity=hnsBufferDuration, format)
@@ -102,18 +102,6 @@ def render_infinite_exclusive(wav_path: str, volume: int) -> str:
                             interface=IMMDeviceEnumerator, clsctx=CLSCTX_ALL)
     device = enum.GetDefaultAudioEndpoint(0, 0).QueryInterface(IMMDevice)  # eRender, eConsole
     client = device.Activate(IAudioClient._iid_, CLSCTX_ALL, None).QueryInterface(IAudioClient)
-    # read-only: do NOT modify mixer; own gain via _scale. report hardware volume support.
-    try:
-        from pycaw.pycaw import IAudioEndpointVolume
-        _ep = device.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None).QueryInterface(IAudioEndpointVolume)
-        _master = _ep.GetMasterVolumeLevelScalar()
-        _muted = bool(_ep.GetMute())
-        _hw = _ep.QueryHardwareSupport()  # ENDPOINT_HARDWARE_SUPPORT_* flags
-        log("endpoint volume READ-ONLY master=%.3f muted=%s hw_support=0x%x (NOT modifying mixer; own _scale)" % (_master, _muted, _hw))
-        if _muted:
-            log("WARNING endpoint muted; cannot guarantee sound; software mute bypassed only if no hardware mute")
-    except Exception as _e:
-        log("endpoint volume inspection failed %r (continuing; own _scale used)" % _e)
     mix = client.GetMixFormat().contents
     log("mix rate=%s ch=%s bits=%s tag=0x%x" % (mix.nSamplesPerSec, mix.nChannels, mix.wBitsPerSample, mix.wFormatTag))
 
@@ -243,7 +231,7 @@ def render_infinite_exclusive(wav_path: str, volume: int) -> str:
     hns_actual = (frames * REFTIMES_PER_SEC) // rate
     sleep_ms = max(1, hns_actual // 10000 // 2)  # half buffer
     t_last = time.time()
-    while True:  # infinite; never stop on silence/login/lock; peak=0 != played
+    while not (stop_event is not None and stop_event.is_set()):  # play; stop on user key; peak=0 != played
         if event_mode:
             k32.WaitForSingleObject(ev, 200)
             pos = render_chunk(frames, pos)  # exclusive+event: render ENTIRE buffer
@@ -263,9 +251,23 @@ def render_infinite_exclusive(wav_path: str, volume: int) -> str:
             continue
         pos = render_chunk(min(avail, total_frames), pos)
         t_last = time.time()
+    # stopped by user key: cleanup stream
+    try:
+        client.Stop()
+    except comtypes.COMError:
+        pass
+    try:
+        client.Reset()
+    except comtypes.COMError:
+        pass
+    try:
+        k32.CloseHandle(ev)
+    except Exception:
+        pass
+    return "stopped"
 
 
-def render_infinite_shared_mci(wav_path: str, volume: int) -> None:
+def render_infinite_shared_mci(wav_path: str, volume: int, stop_event=None) -> None:
     """Обычный общий режим, бесконечный цикл. Не перезапускаем по тишине."""
     winmm = ctypes.windll.winmm
     alias = "infprobe"
@@ -273,24 +275,101 @@ def render_infinite_shared_mci(wav_path: str, volume: int) -> None:
     rc = winmm.mciSendStringW('open "%s" type waveaudio alias %s' % (wav_path, alias), None, 0, 0)
     log("mci open rc=%s" % rc)
     # громкость через pycaw best-effort
-    # NOTE: shared mode uses the Windows audio engine/mixer; NOT forcing master volume
-    # (do not modify user mixer). shared fallback is NOT exclusive/bypass.
+    # NOTE: shared mode still uses the Windows audio engine/mixer for mixing/format;
+    # this render does NOT itself change master. main wrapper remembers+sets+restores.
     winmm.mciSendStringW("play %s from 0" % alias, None, 0, 0)
     buf = ctypes.create_unicode_buffer(32)
-    while True:  # БЕСКОНЕЧНО
+    while not (stop_event is not None and stop_event.is_set()):  # БЕСКОНЕЧНО
         winmm.mciSendStringW("status %s mode" % alias, buf, 32, 0)
         if buf.value == "stopped":
             winmm.mciSendStringW("play %s from 0" % alias, None, 0, 0)  # заново СНАЧАЛА
         time.sleep(0.2)
+    winmm.mciSendStringW("stop %s" % alias, None, 0, 0)
+    winmm.mciSendStringW("close %s" % alias, None, 0, 0)
 
 
-def render_infinite_winsound(wav_path: str) -> None:
+def render_infinite_winsound(wav_path: str, stop_event=None) -> None:
     """Самый простой вариант: встроенный системный звук, бесконечный цикл."""
     import winsound
     log("winsound SND_LOOP infinite")
     winsound.PlaySound(wav_path, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_LOOP)
-    while True:
-        time.sleep(1.0)
+    while not (stop_event is not None and stop_event.is_set()):
+        time.sleep(0.2)
+    winsound.PlaySound(None, winsound.SND_PURGE)
+
+
+def _get_endpoint_volume():
+    from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
+    from comtypes import CLSCTX_ALL
+    sp = AudioUtilities.GetSpeakers()
+    raw = getattr(sp, "_dev", None) or sp
+    unknown = raw.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+    return unknown.QueryInterface(IAudioEndpointVolume)
+
+
+def _remember_and_set_volume(scalar: float = 0.90):
+    """Remember current system volume + mute, set scalar (default 90%), unmute. Restore with _restore_volume."""
+    ep = _get_endpoint_volume()
+    prev = ep.GetMasterVolumeLevelScalar()
+    prev_muted = bool(ep.GetMute())
+    ep.SetMasterVolumeLevelScalar(scalar, None)
+    try:
+        ep.SetMute(False, None)
+    except Exception:
+        pass
+    return ep, prev, prev_muted
+
+
+def _restore_volume(ep, prev: float, prev_muted: bool) -> None:
+    ep.SetMasterVolumeLevelScalar(prev, None)
+    try:
+        ep.SetMute(prev_muted, None)
+    except Exception:
+        pass
+
+
+def _wait_any_key() -> None:
+    print("...")
+    print("Press any key in console to stop and restore volume.")
+    try:
+        import msvcrt
+        msvcrt.getch()
+        return
+    except Exception:
+        pass
+    try:
+        input()
+    except Exception:
+        pass
+
+
+def _render_worker(wav_path, volume, stop_event) -> None:
+    try:
+        import comtypes
+        comtypes.CoInitialize()
+    except Exception:
+        pass
+    try:
+        res = render_infinite_exclusive(wav_path, volume, stop_event)
+        if stop_event.is_set():
+            return
+        log("exclusive returned %r; falling to shared" % res)
+    except Exception as e:
+        log("exclusive failed %r; falling to shared MCI" % e)
+    if stop_event.is_set():
+        return
+    try:
+        render_infinite_shared_mci(wav_path, volume, stop_event)
+        if stop_event.is_set():
+            return
+    except Exception as e:
+        log("shared MCI failed %r; falling to winsound" % e)
+    if stop_event.is_set():
+        return
+    try:
+        render_infinite_winsound(wav_path, stop_event)
+    except Exception as e:
+        log("winsound failed %r" % e)
 
 
 def _kill_stray_python() -> None:
@@ -340,21 +419,19 @@ def _kill_stray_python() -> None:
 
 
 def main() -> int:
-    _kill_stray_python()  # автоочистка старых процессов перед захватом устройства
+    _kill_stray_python()
     wav_src = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.environ.get("WINDIR", r"C:\Windows"),
                                                                  "Media", "Alarm01.wav")
-    volume = int(sys.argv[2]) if len(sys.argv) > 2 else 5  # громкость 5%
+    volume = int(sys.argv[2]) if len(sys.argv) > 2 else 5
     try:
         import comtypes
         comtypes.CoInitialize()
     except Exception:
         pass
-    # держим систему/экран активными; не усыпляем
     try:
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x1 | 0x2)
     except Exception:
         pass
-    # держим дисплей
     try:
         _REASON = type("_REASON", (ctypes.Structure,), {"_fields_": [("Version", ctypes.c_ulong),
                        ("Flags", ctypes.c_ulong), ("Reason", ctypes.c_wchar_p)]})
@@ -371,30 +448,35 @@ def main() -> int:
     except Exception as e:
         log("decode failed %r; using raw %s" % (e, wav_src))
         wav_path = wav_src
-    log("start infinite probe wav=%s volume=%s" % (wav_path, volume))
+    log("start probe wav=%s own_volume=%s; remember system volume -> set 0.90 -> restore on key" % (wav_path, volume))
 
-    # 1) WASAPI exclusive (напрямую в драйвер), бесконечно, без отмены по тишине
+    # remember current system volume + mute; set to 90%; unmute; restore at end
+    ep = None
+    prev_scalar = None
+    prev_muted = None
     try:
-        res = render_infinite_exclusive(wav_path, volume)
-        log("exclusive returned %r (unexpected for infinite loop); falling to shared" % res)
-    except KeyboardInterrupt:
-        return 0
+        ep, prev_scalar, prev_muted = _remember_and_set_volume(0.90)
+        log("system volume remembered old=%.3f muted=%s -> set 0.90 (not depending on current; restore later)" % (prev_scalar, prev_muted))
     except Exception as e:
-        log("exclusive failed %r; falling to shared MCI" % e)
+        log("system volume control failed %r (continuing; own _scale still applied)" % e)
 
-    # 2) обычный общий режим, бесконечно
+    stop_event = threading.Event()
+    t = threading.Thread(target=_render_worker, args=(wav_path, volume, stop_event), daemon=True)
+    t.start()
     try:
-        render_infinite_shared_mci(wav_path, volume)
+        _wait_any_key()  # any key in console finishes
     except KeyboardInterrupt:
-        return 0
-    except Exception as e:
-        log("shared MCI failed %r; falling to winsound" % e)
+        pass
+    finally:
+        stop_event.set()
+    t.join(timeout=3)
 
-    # 3) встроенный системный звук, бесконечно
-    try:
-        render_infinite_winsound(wav_path)
-    except KeyboardInterrupt:
-        return 0
+    if ep is not None and prev_scalar is not None:
+        try:
+            _restore_volume(ep, prev_scalar, prev_muted)
+            log("system volume restored old=%.3f muted=%s" % (prev_scalar, prev_muted))
+        except Exception as e:
+            log("volume restore failed %r" % e)
     return 0
 
 
