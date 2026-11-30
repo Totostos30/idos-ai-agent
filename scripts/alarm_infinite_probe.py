@@ -191,7 +191,7 @@ def render_infinite_exclusive(wav_path: str, volume: int, stop_event=None) -> st
     log("exclusive buffer=%d frames hnsBufferDuration=%s hnsPeriodicity=%s event=%s" % (
         frames, used_duration, used_periodicity, event_mode))
 
-    factor = max(0, min(100, volume)) / 100.0
+    factor = 1.0  # single volume; system master set to target; no extra own _scale
     pos = 0
     total_frames = total
 
@@ -422,7 +422,7 @@ def main() -> int:
     _kill_stray_python()
     wav_src = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.environ.get("WINDIR", r"C:\Windows"),
                                                                  "Media", "Alarm01.wav")
-    volume = int(sys.argv[2]) if len(sys.argv) > 2 else 5
+    volume = int(sys.argv[2]) if len(sys.argv) > 2 else 90  # ONE volume; set system master; default 90
     try:
         import comtypes
         comtypes.CoInitialize()
@@ -448,17 +448,18 @@ def main() -> int:
     except Exception as e:
         log("decode failed %r; using raw %s" % (e, wav_src))
         wav_path = wav_src
-    log("start probe wav=%s own_volume=%s; remember system volume -> set 0.90 -> restore on key" % (wav_path, volume))
+    log("start probe wav=%s volume=%s; remember system volume -> set %s%% -> restore on key" % (wav_path, volume, volume))
 
     # remember current system volume + mute; set to 90%; unmute; restore at end
     ep = None
     prev_scalar = None
     prev_muted = None
     try:
-        ep, prev_scalar, prev_muted = _remember_and_set_volume(0.90)
-        log("system volume remembered old=%.3f muted=%s -> set 0.90 (not depending on current; restore later)" % (prev_scalar, prev_muted))
+        target = max(0, min(100, volume)) / 100.0
+        ep, prev_scalar, prev_muted = _remember_and_set_volume(target)
+        log("system volume remembered old=%.3f muted=%s -> set %.2f (single volume; restore later)" % (prev_scalar, prev_muted, target))
     except Exception as e:
-        log("system volume control failed %r (continuing; own _scale still applied)" % e)
+        log("system volume control failed %r (continuing; no own volume scaling)" % e)
 
     stop_event = threading.Event()
     t = threading.Thread(target=_render_worker, args=(wav_path, volume, stop_event), daemon=True)
