@@ -217,7 +217,7 @@ def render_infinite_exclusive(wav_path: str, volume: int) -> str:
         return (start_frame + n_frames) % total_frames
 
     # ВАРИАНТ C: ЗАПОЛНИТЬ ВЕСЬ БУФЕР ДО Start (официальный пример Microsoft)
-    prefill = min(frames, total_frames)
+    prefill = frames  # exclusive+event: fill FIRST buffer; packet==buffer
     pos = render_chunk(prefill, pos)
     log("prefill %d frames before Start" % prefill)
     client.Start()
@@ -225,24 +225,31 @@ def render_infinite_exclusive(wav_path: str, volume: int) -> str:
     hns_actual = (frames * REFTIMES_PER_SEC) // rate
     sleep_ms = max(1, hns_actual // 10000 // 2)  # половина буфера
     t_last = time.time()
-    while True:  # БЕСКОНЕЧНО; не прерываемся по тишине/входу/блокировке; не перезапускаем
+    # OPTION C + official exclusive event-driven (ping-pong):
+    # two buffers allocated; on each event PROCESS THE WHOLE buffer;
+    # packet size == buffer size; GetCurrentPadding NOT needed in exclusive+event.
+    hns_actual = (frames * REFTIMES_PER_SEC) // rate
+    sleep_ms = max(1, hns_actual // 10000 // 2)  # half buffer
+    t_last = time.time()
+    while True:  # infinite; never stop on silence/login/lock; peak=0 != played
         if event_mode:
             k32.WaitForSingleObject(ev, 200)
-        else:
-            time.sleep(sleep_ms / 1000.0)
+            pos = render_chunk(frames, pos)  # exclusive+event: render ENTIRE buffer
+            t_last = time.time()
+            continue
+        time.sleep(sleep_ms / 1000.0)  # non-event exclusive (push)
         try:
             padding = client.GetCurrentPadding()
         except comtypes.COMError as e:
             log("GetCurrentPadding error 0x%08x (continuing)" % (e.hresult & 0xFFFFFFFF))
             continue
-        avail = frames - padding  # доступное место = размер буфера - padding
+        avail = frames - padding
         if avail <= 0:
             if time.time() - t_last > 5.0:
-                log("padding=%d frames=%d nothing rendered this tick (continuing; NOT counting as played)" % (padding, frames))
+                log("padding=%d frames=%d nothing rendered (continuing; NOT counting as played)" % (padding, frames))
                 t_last = time.time()
-            continue  # НЕ откатываемся по no progress, НЕ считаем успехом
-        n = min(avail, total_frames)
-        pos = render_chunk(n, pos)
+            continue
+        pos = render_chunk(min(avail, total_frames), pos)
         t_last = time.time()
 
 
