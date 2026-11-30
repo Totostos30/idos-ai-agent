@@ -142,6 +142,17 @@ def render_infinite_exclusive(wav_path: str, volume: int) -> str:
     initialized = False
     event_mode = False
     used_duration = used_periodicity = None
+    # АВТООЧИСТКА буфера/устройства перед захватом: Stop + Reset текущего клиента
+    try:
+        client.Stop()
+    except comtypes.COMError:
+        pass
+    try:
+        client.Reset()  # IAudioClient::Reset — очистить буфер/состояние потока
+    except comtypes.COMError as e:
+        log("Reset before Initialize returned 0x%08x (continuing)" % (e.hresult & 0xFFFFFFFF))
+    except Exception:
+        pass
     # ВАРИАНТ C: hnsPeriodicity==hnsBufferDuration (event+exclusive); BUFFER_SIZE_NOT_ALIGNED -> re-init aligned
     for buf_dur in (def_period, def_period * 2, min_period, def_period * 10, REFTIMES_PER_SEC // 100, REFTIMES_PER_SEC):
         try:
@@ -270,7 +281,54 @@ def render_infinite_winsound(wav_path: str) -> None:
         time.sleep(1.0)
 
 
+def _kill_stray_python() -> None:
+    """Автоочистка: завершить СТАРЫЕ процессы python/pythonw с тем же скриптом
+    (и, по возможности, осиротевшие `_PLAYER_SRC`/`alarm_sound.py`), НЕ убивая
+    самого себя, чтобы устройство не было занято `AUDCLNT_E_DEVICE_IN_USE`.
+    """
+    me = os.getpid()
+    self_script = os.path.abspath(__file__).lower()
+    needles = ("alarm_infinite_probe.py", "alarm_sound.py", "_player_src", "alarm_launcher.py")
+    try:
+        import psutil  # type: ignore
+        for p in psutil.process_iter(["pid", "name", "cmdline", "exe"]):
+            try:
+                info = p.info
+                pid = info.get("pid")
+                name = (info.get("name") or "").lower()
+                cmd = " ".join(info.get("cmdline") or []).lower()
+                exe = (info.get("exe") or "").lower()
+                if pid == me:
+                    continue
+                if name not in ("python.exe", "pythonw.exe", "python", "pythonw"):
+                    continue
+                # свой же экземпляр + будильник + лаунчер; не трогаем несвязанный python
+                if self_script in cmd or any(n in cmd for n in needles):
+                    log("killing stray python pid=%s cmd=%s" % (pid, cmd))
+                    p.terminate()
+                    try:
+                        p.wait(timeout=3)
+                    except Exception:
+                        p.kill()
+                    continue
+                # если вообще ничего не понятно из cmdline, но это pythonw нашего venv — оставить
+            except Exception:
+                continue
+        return
+    except ImportError:
+        pass
+    # fallback: taskkill по имени + фильтр по командной строке нельзя без psutil; гасим наши копии по имени скрипта
+    try:
+        import subprocess
+        subprocess.run(
+            ["taskkill", "/F", "/IM", "pythonw.exe", "/FI", "WINDOWTITLE eq alarm_infinite_probe*"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+
+
 def main() -> int:
+    _kill_stray_python()  # автоочистка старых процессов перед захватом устройства
     wav_src = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.environ.get("WINDIR", r"C:\Windows"),
                                                                  "Media", "Alarm01.wav")
     volume = int(sys.argv[2]) if len(sys.argv) > 2 else 5  # громкость 5%
