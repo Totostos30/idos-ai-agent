@@ -68,14 +68,28 @@ def _to_wav(src: str, dst: str) -> str:
 
 
 def render_infinite_exclusive(wav_path: str, volume: int) -> str:
-    """WASAPI exclusive, бесконечное кольцо. Не останавливаемся по тишине."""
+    """WASAPI exclusive, бесконечное кольцо. ВАРИАНТ C (по официальной документации Microsoft):
+
+    Initialize(exclusive, event, hnsBufferDuration, hnsPeriodicity=hnsBufferDuration, format)
+      -> GetBufferSize -> ЗАПОЛНИТЬ ВЕСЬ БУФЕР (GetBuffer+ReleaseBuffer) ДО Start
+      -> Start -> цикл GetCurrentPadding -> available -> GetBuffer -> ReleaseBuffer
+      -> Sleep/event по таймингу -> Stop -> Reset -> Release.
+    peak=0 не останавливает; не перезапускаем по тишине. Не считаем успехом без сигнала.
+    """
     import comtypes
     from comtypes import GUID, IUnknown, COMMETHOD, HRESULT, CoCreateInstance, CLSCTX_ALL
-    from ctypes import POINTER, c_void_p, c_ushort, c_ulong
+    from ctypes import POINTER, c_void_p, c_ulong
     from pycaw.pycaw import IAudioClient, IMMDevice, IMMDeviceEnumerator
     from pycaw.api.audioclient import WAVEFORMATEX
-    from pycaw.constants import AUDCLNT_SHAREMODE  # noqa: F401
     import miniaudio
+
+    AUDCLNT_SHAREMODE_EXCLUSIVE = 1
+    AUDCLNT_STREAMFLAGS_EVENTCALLBACK = 0x00040000
+    AUDCLNT_BUFFERFLAGS_SILENT = 0x2
+    AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED = 0x88890019  # re-Initialize с выровненным размером
+    AUDCLNT_E_DEVICE_IN_USE = 0x8889000a
+    REFTIMES_PER_SEC = 10000000
+    k32 = ctypes.windll.kernel32
 
     class IAudioRenderClient(IUnknown):
         _iid_ = GUID("{F294ACFC-3146-4483-A7BF-ADDCA7C260E2}")
@@ -86,20 +100,15 @@ def render_infinite_exclusive(wav_path: str, volume: int) -> str:
 
     enum = CoCreateInstance(GUID("{BCDE0395-E52F-467C-8E3D-C4579291692E}"),
                             interface=IMMDeviceEnumerator, clsctx=CLSCTX_ALL)
-    device = enum.GetDefaultAudioEndpoint(0, 0).QueryInterface(IMMDevice)
+    device = enum.GetDefaultAudioEndpoint(0, 0).QueryInterface(IMMDevice)  # eRender, eConsole
     client = device.Activate(IAudioClient._iid_, CLSCTX_ALL, None).QueryInterface(IAudioClient)
     mix = client.GetMixFormat().contents
     log("mix rate=%s ch=%s bits=%s tag=0x%x" % (mix.nSamplesPerSec, mix.nChannels, mix.wBitsPerSample, mix.wFormatTag))
 
     def pcm16(rate: int, ch: int):
         f = WAVEFORMATEX()
-        f.wFormatTag = 1
-        f.nChannels = ch
-        f.nSamplesPerSec = rate
-        f.wBitsPerSample = 16
-        f.nBlockAlign = ch * 2
-        f.nAvgBytesPerSec = rate * ch * 2
-        f.cbSize = 0
+        f.wFormatTag = 1; f.nChannels = ch; f.nSamplesPerSec = rate; f.wBitsPerSample = 16
+        f.nBlockAlign = ch * 2; f.nAvgBytesPerSec = rate * ch * 2; f.cbSize = 0
         return f
 
     candidates = [("pcm16@mix", pcm16(mix.nSamplesPerSec, mix.nChannels), "s16"),
@@ -109,10 +118,8 @@ def render_infinite_exclusive(wav_path: str, volume: int) -> str:
     fmt = kind = None
     for name, f, k in candidates:
         try:
-            client.IsFormatSupported(1, f)
-            fmt, kind = f, k
-            log("format %s accepted" % name)
-            break
+            client.IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, f)
+            fmt, kind = f, k; log("format %s accepted" % name); break
         except comtypes.COMError as e:
             log("format %s rejected 0x%08x" % (name, e.hresult & 0xFFFFFFFF))
     if fmt is None:
@@ -128,62 +135,104 @@ def render_infinite_exclusive(wav_path: str, volume: int) -> str:
         return "empty track"
     log("decoded %d frames %s" % (total, kind))
 
-    ev = ctypes.windll.kernel32.CreateEventW(None, False, False, None)
-    def_period, _min = client.GetDevicePeriod()
+    def_period, min_period = client.GetDevicePeriod()
+    log("device period default=%d min=%d" % (def_period, min_period))
+    ev = k32.CreateEventW(None, False, False, None)
+    block_align = getattr(fmt, "nBlockAlign", block) or block
     initialized = False
     event_mode = False
-    for buf_dur, per, flags in ((def_period * 20, def_period * 20, 0x00040000),
-                                (def_period * 10, def_period * 10, 0x00040000),
-                                (def_period, def_period, 0x00040000),
-                                (10000000, 0, 0)):
+    used_duration = used_periodicity = None
+    # ВАРИАНТ C: hnsPeriodicity==hnsBufferDuration (event+exclusive); BUFFER_SIZE_NOT_ALIGNED -> re-init aligned
+    for buf_dur in (def_period, def_period * 2, min_period, def_period * 10, REFTIMES_PER_SEC // 100, REFTIMES_PER_SEC):
         try:
-            client.Initialize(1, flags, buf_dur, per, fmt, None)
-            initialized = True
-            event_mode = bool(flags & 0x00040000)
-            break
+            client.Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                              buf_dur, buf_dur, fmt, None)  # hnsPeriodicity == hnsBufferDuration
+            initialized = True; event_mode = True; used_duration = used_periodicity = buf_dur; break
         except comtypes.COMError as e:
-            log("Initialize failed 0x%08x" % (e.hresult & 0xFFFFFFFF))
+            code = e.hresult & 0xFFFFFFFF
+            log("Initialize(exclusive,event,buf=%d,per=%d) failed 0x%08x" % (buf_dur, buf_dur, code))
+            if code == AUDCLNT_E_DEVICE_IN_USE:
+                log("AUDCLNT_E_DEVICE_IN_USE - устройство занято; fallback shared")
+                return "AUDCLNT_E_DEVICE_IN_USE"
+            if code == AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED:
+                frames_req = max(1, buf_dur * rate // REFTIMES_PER_SEC)
+                frames_aligned = max(1, (frames_req + block_align - 1) // block_align * block_align)
+                aligned = frames_aligned * REFTIMES_PER_SEC // rate
+                try:
+                    client.Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                                      aligned, aligned, fmt, None)
+                    initialized = True; event_mode = True; used_duration = used_periodicity = aligned; break
+                except comtypes.COMError as e2:
+                    log("re-init aligned=%d failed 0x%08x" % (aligned, e2.hresult & 0xFFFFFFFF))
+            continue
+    if not initialized:
+        try:
+            client.Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, 0, REFTIMES_PER_SEC, 0, fmt, None)
+            initialized = True; event_mode = False; used_duration = REFTIMES_PER_SEC; used_periodicity = 0
+        except comtypes.COMError as e:
+            log("Initialize(no event) failed 0x%08x" % (e.hresult & 0xFFFFFFFF))
     if not initialized:
         return "Initialize failed"
     if event_mode:
         client.SetEventHandle(ev)
-    frames = client.GetBufferSize()
+    frames = client.GetBufferSize()  # реальный размер буфера (может отличаться от запрошенного)
     render = client.GetService(IAudioRenderClient._iid_).QueryInterface(IAudioRenderClient)
-    log("exclusive buffer %d frames; infinite loop; will NOT stop on silence" % frames)
+    log("exclusive buffer=%d frames hnsBufferDuration=%s hnsPeriodicity=%s event=%s" % (
+        frames, used_duration, used_periodicity, event_mode))
 
     factor = max(0, min(100, volume)) / 100.0
     pos = 0
+    total_frames = total
+
+    def render_chunk(n_frames: int, start_frame: int, silent: bool = False) -> int:
+        if n_frames <= 0:
+            return start_frame
+        first = min(n_frames, total_frames - start_frame)
+        try:
+            ptr = render.GetBuffer(n_frames)
+            if silent:
+                ctypes.memset(ptr, 0, n_frames * block)
+                render.ReleaseBuffer(n_frames, AUDCLNT_BUFFERFLAGS_SILENT)
+            else:
+                ctypes.memmove(ptr, _scale(pcm[start_frame * block:(start_frame + first) * block], factor, kind),
+                               first * block)
+                if first < n_frames:
+                    ctypes.memmove(ctypes.c_void_p(ptr + first * block),
+                                   _scale(pcm[0:(n_frames - first) * block], factor, kind), (n_frames - first) * block)
+                render.ReleaseBuffer(n_frames, 0)
+        except comtypes.COMError as e:
+            log("render error 0x%08x (continuing)" % (e.hresult & 0xFFFFFFFF))
+            return start_frame
+        return (start_frame + n_frames) % total_frames
+
+    # ВАРИАНТ C: ЗАПОЛНИТЬ ВЕСЬ БУФЕР ДО Start (официальный пример Microsoft)
+    prefill = min(frames, total_frames)
+    pos = render_chunk(prefill, pos)
+    log("prefill %d frames before Start" % prefill)
     client.Start()
+
+    hns_actual = (frames * REFTIMES_PER_SEC) // rate
+    sleep_ms = max(1, hns_actual // 10000 // 2)  # половина буфера
     t_last = time.time()
-    while True:  # БЕСКОНЕЧНО; не прерываемся по тишине/входу/блокировке
+    while True:  # БЕСКОНЕЧНО; не прерываемся по тишине/входу/блокировке; не перезапускаем
         if event_mode:
-            ctypes.windll.kernel32.WaitForSingleObject(ev, 200)
+            k32.WaitForSingleObject(ev, 200)
         else:
-            time.sleep(0.01)
+            time.sleep(sleep_ms / 1000.0)
         try:
             padding = client.GetCurrentPadding()
         except comtypes.COMError as e:
             log("GetCurrentPadding error 0x%08x (continuing)" % (e.hresult & 0xFFFFFFFF))
-            continue  # НЕ откатываемся, НЕ перезапускаем, НЕ выходим
-        avail = frames - padding
+            continue
+        avail = frames - padding  # доступное место = размер буфера - padding
         if avail <= 0:
             if time.time() - t_last > 5.0:
-                log("still infinite; buffer full, nothing rendered this tick")
+                log("padding=%d frames=%d nothing rendered this tick (continuing; NOT counting as played)" % (padding, frames))
                 t_last = time.time()
-            continue  # НЕ откатываемся по 'no progress'
-        n = min(avail, total)
-        first = min(n, total - pos)
-        try:
-            ptr = render.GetBuffer(n)
-            ctypes.memmove(ptr, _scale(pcm[pos * block:(pos + first) * block], factor, kind), first * block)
-            if first < n:
-                ctypes.memmove(ctypes.c_void_p(ptr + first * block),
-                               _scale(pcm[0:(n - first) * block], factor, kind), (n - first) * block)
-            render.ReleaseBuffer(n, 0)
-        except comtypes.COMError as e:
-            log("render error 0x%08x (continuing)" % (e.hresult & 0xFFFFFFFF))
-            continue
-        pos = (pos + n) % total
+            continue  # НЕ откатываемся по no progress, НЕ считаем успехом
+        n = min(avail, total_frames)
+        pos = render_chunk(n, pos)
+        t_last = time.time()
 
 
 def render_infinite_shared_mci(wav_path: str, volume: int) -> None:
