@@ -40,19 +40,6 @@ def log(msg: str) -> None:
         pass
 
 
-def _scale(chunk: bytes, factor: float, kind: str) -> bytes:
-    from array import array
-    if kind == "s16":
-        a = array("h", chunk)
-        for i, v in enumerate(a):
-            a[i] = int(v * factor)
-        return a.tobytes()
-    a = array("f", chunk)
-    for i, v in enumerate(a):
-        a[i] = v * factor
-    return a.tobytes()
-
-
 def _to_wav(src: str, dst: str) -> str:
     if os.path.splitext(src)[1].lower() == ".wav":
         return src
@@ -191,7 +178,6 @@ def render_infinite_exclusive(wav_path: str, volume: int, stop_event=None) -> st
     log("exclusive buffer=%d frames hnsBufferDuration=%s hnsPeriodicity=%s event=%s" % (
         frames, used_duration, used_periodicity, event_mode))
 
-    factor = 1.0  # single volume; system master set to target; no extra own _scale
     pos = 0
     total_frames = total
 
@@ -205,11 +191,10 @@ def render_infinite_exclusive(wav_path: str, volume: int, stop_event=None) -> st
                 ctypes.memset(ptr, 0, n_frames * block)
                 render.ReleaseBuffer(n_frames, AUDCLNT_BUFFERFLAGS_SILENT)
             else:
-                ctypes.memmove(ptr, _scale(pcm[start_frame * block:(start_frame + first) * block], factor, kind),
-                               first * block)
+                ctypes.memmove(ptr, pcm[start_frame * block:(start_frame + first) * block], first * block)
                 if first < n_frames:
                     ctypes.memmove(ctypes.c_void_p(ptr + first * block),
-                                   _scale(pcm[0:(n_frames - first) * block], factor, kind), (n_frames - first) * block)
+                                   pcm[0:(n_frames - first) * block], (n_frames - first) * block)
                 render.ReleaseBuffer(n_frames, 0)
         except comtypes.COMError as e:
             log("render error 0x%08x (continuing)" % (e.hresult & 0xFFFFFFFF))
