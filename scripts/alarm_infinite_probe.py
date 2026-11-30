@@ -54,6 +54,39 @@ def _to_wav(src: str, dst: str) -> str:
     return dst
 
 
+def _normalize_track(pcm: bytes, kind: str, target_peak: float = 0.90) -> bytes:
+    """Auto-normalize whole track to a fixed peak level (no per-melody knob; no clipping).
+
+    peak normalization; silence left unchanged; clamp to range. NOT loudness/RMS.
+    """
+    from array import array
+    if not pcm:
+        return pcm
+    if kind == "s16":
+        a = array("h")
+        a.frombytes(pcm)
+        if len(a) == 0:
+            return pcm
+        max_abs = max(max(a), -min(a))
+        if max_abs <= 0:
+            return pcm
+        factor = (target_peak * 32767.0) / float(max_abs)
+        for i, v in enumerate(a):
+            a[i] = max(-32768, min(32767, int(round(v * factor))))
+        return a.tobytes()
+    a = array("f")
+    a.frombytes(pcm)
+    if len(a) == 0:
+        return pcm
+    max_abs = max(abs(v) for v in a)
+    if max_abs <= 0.0:
+        return pcm
+    factor = target_peak / max_abs
+    for i, v in enumerate(a):
+        a[i] = max(-1.0, min(1.0, v * factor))
+    return a.tobytes()
+
+
 def render_infinite_exclusive(wav_path: str, volume: int, stop_event=None) -> str:
     """WASAPI exclusive, бесконечное кольцо. ВАРИАНТ C (по официальной документации Microsoft):
 
@@ -117,6 +150,7 @@ def render_infinite_exclusive(wav_path: str, volume: int, stop_event=None) -> st
     decoded = miniaudio.decode_file(wav_path, output_format=sfmt, nchannels=ch, sample_rate=rate)
     pcm = bytes(decoded.samples)
     block = ch * (2 if kind == "s16" else 4)
+    pcm = _normalize_track(pcm, kind, 0.90)  # auto normalize; no per-melody volume
     total = len(pcm) // block
     if total <= 0:
         return "empty track"
