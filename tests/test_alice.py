@@ -1,7 +1,7 @@
-"""Инструмент alice: композиция запроса, выбор ответа и пошаговый диалог на поддельной странице.
+"""Инструмент alice: вход, селекторы, капча и постоянный чат на поддельной странице.
 
-Живой Яндекс не нужен: страница-заглушка воспроизводит только то, на что опирается код, — поле ввода,
-блоки ответа и кнопку «Стоп» во время генерации.
+Живой Яндекс не нужен: заглушка воспроизводит поле ввода, блоки ответа, кнопку
+«Стоп» во время генерации и маркеры капчи.
 """
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from urllib.parse import urlparse
 
 TMP = pathlib.Path(tempfile.mkdtemp(prefix="idos-alice-"))
 os.environ.setdefault("IDOS_HOME", str(TMP))
@@ -49,14 +50,14 @@ class FakeKeyboard:
     async def press(self, key):
         if key == "Enter":
             self.page.submitted = True
+            if self.page.reply:
+                self.page.messages.append(self.page.reply)
 
     async def type(self, text, **kwargs):
         self.page.typed = text
 
 
 class FakeLocator:
-    """Поле ввода, блоки ответа и кнопка «Стоп»: гаснет после первого опроса, как конец генерации."""
-
     def __init__(self, page, selector):
         self.page = page
         self.selector = selector
@@ -66,21 +67,31 @@ class FakeLocator:
         return self
 
     async def count(self):
-        if "stop" in self.selector.lower():
-            self.page.polls += 1
-            return 1 if self.page.polls <= 1 else 0
+        low = self.selector.lower()
+        if "stop" in low:
+            self.page.stop_polls += 1
+            return 1 if self.page.stop_polls <= 1 else 0
+        if "captcha" in low:
+            return self.page.captcha
         if self.selector == self.page.answer_selector:
-            self.page.polls += 1
             return len(self.page.messages)
-        return 1
+        if ("textarea" in low or "contenteditable" in low or "textbox" in low
+                or self.selector.startswith("input")):
+            return 1 if self.page.has_field else 0
+        return 0
 
-    async def nth(self, index):
+    def nth(self, index):
         return FakeNode(self.page.messages[index])
 
+    async def inner_text(self):
+        return self.page.sample
+
+    async def is_visible(self):
+        return self.page.has_field
+
     async def wait_for(self, **kwargs):
-        if self.selector != self.page.answer_selector and not self.page.has_field:
+        if not self.page.has_field:
             raise RuntimeError("нет поля ввода")
-        return None
 
     async def fill(self, value, **kwargs):
         self.page.typed = value
@@ -96,19 +107,28 @@ class FakePage:
         self.messages = list(messages or [])
         self.typed = ""
         self.submitted = False
-        self.polls = 0
+        self.stop_polls = 0
         self.has_field = True
         self.closed = False
         self.url = alice.DEFAULT_URL
+        self.reply = "Ответ Алисы."
+        self.captcha = 0
+        self.sample = "пример"
+        self.body_text = ""
         self.keyboard = FakeKeyboard(self)
 
     def locator(self, selector):
         return FakeLocator(self, selector)
 
     async def evaluate(self, script, *args):
+        if "host" in script:
+            return urlparse(self.url).netloc
         return self.url
 
-    async def bring_to_front(self):
+    async def inner_text(self, selector):
+        return self.body_text
+
+    async def wait_for_load_state(self, state, **kwargs):
         return None
 
     def is_closed(self):
@@ -117,9 +137,6 @@ class FakePage:
     async def goto(self, url, **kwargs):
         self.url = url
         return None
-
-    async def screenshot(self, **kwargs):
-        return b"\xff\xd8\xff\x00"
 
 
 class FakeContext:
@@ -131,10 +148,12 @@ class FakeContext:
 
 
 class FakeManager:
-    def __init__(self, page):
+    def __init__(self, page, headless=True):
         self.page = page
         self.context = FakeContext(page)
         self.lock = asyncio.Lock()
+        self.headless_mode = headless
+        self.closed = 0
 
     def pages(self):
         return [self.page]
@@ -142,12 +161,29 @@ class FakeManager:
     async def ensure(self):
         return None
 
-    async def new_page(self):
-        return self.page
+    async def close(self):
+        self.closed += 1
 
 
 def run(coro):
     return asyncio.run(coro)
+
+
+class SlowTests(unittest.TestCase):
+    """Опрос ответа/входа не должен ждать реальные секунды."""
+
+    def setUp(self):
+        self.saved_poll = alice.POLL_SECONDS
+        self.saved_login = alice.LOGIN_POLL_SECONDS
+        self.saved_min = alice.LOGIN_MIN_SECONDS
+        alice.POLL_SECONDS = 0.01
+        alice.LOGIN_POLL_SECONDS = 0.01
+        alice.LOGIN_MIN_SECONDS = 0.5
+
+    def tearDown(self):
+        alice.POLL_SECONDS = self.saved_poll
+        alice.LOGIN_POLL_SECONDS = self.saved_login
+        alice.LOGIN_MIN_SECONDS = self.saved_min
 
 
 class ComposeTest(unittest.TestCase):
@@ -187,8 +223,22 @@ class ComposeTest(unittest.TestCase):
         custom = alice.Alice(FakeSettings({"alice.answer_selector": ".reply"}), FakeManager(FakePage()))
         self.assertEqual(custom.answer_selector(), ".reply")
 
+    def test_new_chat_url_is_built_from_base(self):
+        self.assertEqual(alice.chat_url("https://alice.yandex.ru/"), "https://alice.yandex.ru/chat/")
+        self.assertEqual(alice.chat_url("https://alice.yandex.ru/chat/old"), "https://alice.yandex.ru/chat/")
+        self.assertEqual(alice.chat_url(""), "https://alice.yandex.ru/chat/")
 
-class AskFlowTest(unittest.TestCase):
+    def test_profile_and_headless_settings(self):
+        state = alice.Alice(FakeSettings(), FakeManager(FakePage()))
+        self.assertTrue(state.profile_dir().endswith("alice-profile"))
+        self.assertTrue(state.headless())
+        custom = alice.Alice(FakeSettings({"experimental.alice_profile": "D:\\alice",
+                                           "experimental.alice_headless": False}), FakeManager(FakePage()))
+        self.assertEqual(custom.profile_dir(), "D:\\alice")
+        self.assertFalse(custom.headless())
+
+
+class AskFlowTest(SlowTests):
     def make(self, **settings):
         page = FakePage()
         state = alice.Alice(FakeSettings(settings), FakeManager(page))
@@ -196,52 +246,34 @@ class AskFlowTest(unittest.TestCase):
 
     def test_ask_types_and_returns_answer(self):
         state, page = self.make()
-
-        async def read_messages(p, selector):
-            return ["Привет! Чем помочь?", "Ближайшая булочная на Тверской, 300 метров."]
-
-        saved = alice.read_messages
-        alice.read_messages = read_messages
-        try:
-            answer = run(state.ask("где ближайшая булочная?", timeout=15))
-        finally:
-            alice.read_messages = saved
+        page.reply = "Ближайшая булочная на Тверской, 300 метров."
+        answer = run(state.ask("где ближайшая булочная?", timeout=15))
         self.assertEqual(answer, "Ближайшая булочная на Тверской, 300 метров.")
         self.assertEqual(page.typed, "где ближайшая булочная?")
         self.assertTrue(page.submitted)
 
-    def test_ask_trims_history_of_previous_answers(self):
+    def test_ask_keeps_the_same_page_and_chat(self):
         state, page = self.make()
-
-        async def read_messages(p, selector):
-            return ["Привет! Чем помочь?", "Старый ответ про погоду, довольно длинный.", "Новый ответ на вопрос."]
-
-        saved = alice.read_messages
-        alice.read_messages = read_messages
-        try:
-            answer = run(state.ask("вопрос", timeout=15))
-        finally:
-            alice.read_messages = saved
-        self.assertIn(answer, ("Старый ответ про погоду, довольно длинный.", "Новый ответ на вопрос."))
+        page.reply = "Первый ответ."
+        run(state.ask("первый вопрос", timeout=10))
+        page.reply = "Уточнение по тому же чату."
+        answer = run(state.ask("а если точнее?", timeout=10))
+        self.assertIn("Уточнение", answer)
+        self.assertIs(state.page, page)
+        self.assertEqual(state.manager.closed, 0)
+        self.assertFalse(page.url.endswith("/chat/"))
 
     def test_ask_without_field_raises(self):
         state, page = self.make()
         page.has_field = False
-        with self.assertRaises(ToolError):
+        with self.assertRaises(ToolError) as ctx:
             run(state.ask("вопрос", timeout=5))
+        self.assertIn("alice login", str(ctx.exception))
 
     def test_ask_returns_empty_when_nothing_appears(self):
         state, page = self.make()
-
-        async def no_messages(p, selector):
-            return []
-
-        saved = alice.read_messages
-        alice.read_messages = no_messages
-        try:
-            self.assertEqual(run(state.ask("вопрос", timeout=6)), "")
-        finally:
-            alice.read_messages = saved
+        page.reply = ""
+        self.assertEqual(run(state.ask("вопрос", timeout=6)), "")
 
     def test_wait_stops_when_the_browser_was_closed(self):
         page = FakePage()
@@ -249,8 +281,114 @@ class AskFlowTest(unittest.TestCase):
         page.closed = True
         self.assertEqual(run(state._wait_answer(page, "вопрос", 0, 30)), "")
 
+    def test_new_chat_navigates_to_chat_url(self):
+        page = FakePage()
+        state = alice.Alice(FakeSettings(), FakeManager(page))
+        run(state.new_chat())
+        self.assertEqual(page.url, "https://alice.yandex.ru/chat/")
+
+
+class LoginTest(SlowTests):
+    def test_login_opens_visible_window_and_closes_after_success(self):
+        page = FakePage()
+        visible = FakeManager(page, headless=False)
+
+        def factory(*args, **kwargs):
+            self.assertEqual(kwargs.get("headless"), False)
+            return visible
+
+        state = alice.Alice(FakeSettings(), None)
+        calls = {"n": 0}
+
+        async def logged_in(self, _page):
+            calls["n"] += 1
+            return calls["n"] > 1  # первый опрос — ещё нет, второй — вошли
+
+        with mock.patch.object(alice, "BrowserManager", factory), \
+                mock.patch.object(alice.Alice, "logged_in", logged_in):
+            message = run(state.login(timeout=60))
+        self.assertIn("Вход выполнен", message)
+        self.assertEqual(visible.closed, 1)
+        self.assertIsNone(state.manager)
+
+    def test_login_times_out_cleanly(self):
+        page = FakePage()
+        visible = FakeManager(page, headless=False)
+        state = alice.Alice(FakeSettings(), None)
+
+        async def never(self, _page):
+            return False
+
+        with mock.patch.object(alice, "BrowserManager", lambda *a, **k: visible), \
+                mock.patch.object(alice.Alice, "logged_in", never):
+            message = run(state.login(timeout=0.5))
+        self.assertIn("Не дождались", message)
+        self.assertEqual(visible.closed, 1)
+
+
+class SelectorsTest(unittest.TestCase):
+    def test_report_lists_working_candidates(self):
+        page = FakePage(messages=["Ответ"])
+        page.sample = "Напишите сообщение"
+        state = alice.Alice(FakeSettings(), FakeManager(page))
+
+        async def logged(self, _page):
+            return True
+
+        with mock.patch.object(alice.Alice, "logged_in", logged):
+            report = run(state.selectors_report())
+        self.assertIn("Вход: да", report)
+        self.assertIn("textarea", report)
+        self.assertIn("Капча: не видно", report)
+
+    def test_report_shows_not_logged_in(self):
+        state = alice.Alice(FakeSettings(), FakeManager(FakePage()))
+
+        async def not_logged(self, _page):
+            return False
+
+        with mock.patch.object(alice.Alice, "logged_in", not_logged):
+            report = run(state.selectors_report())
+        self.assertIn("Вход: нет", report)
+        self.assertIn("alice login", report)
+
+
+class CaptchaTest(SlowTests):
+    def test_signs_find_marked_page(self):
+        page = FakePage()
+        page.captcha = 2
+        page.body_text = "Подтвердите, что запросы отправляли вы"
+        signs = run(alice.captcha_signs(page))
+        self.assertTrue(any("captcha" in s.lower() for s in signs))
+        self.assertTrue(any("запросы отправляли" in s for s in signs))
+
+    def test_report_logs_a_warning(self):
+        with self.assertLogs("idos.alice", level="WARNING") as logs:
+            message = alice.report_captcha(["селектор .smart-captcha ×1"], "вход")
+        self.assertIn("похоже на капчу", message)
+        self.assertTrue(any("похоже на капчу" in line for line in logs.output))
+        self.assertEqual(alice.report_captcha([]), "")
+
 
 class HandlerTest(unittest.TestCase):
+    def test_ask_keeps_the_browser_open(self):
+        page = FakePage()
+        manager = FakeManager(page)
+        state = alice.Alice(FakeSettings(), manager)
+        app = App()
+        app.alice = state
+
+        async def fake_ask(self, question, timeout=None):
+            return "ответ"
+
+        async def call():
+            with mock.patch.object(alice.Alice, "ask", fake_ask):
+                return await alice.handler("ask", {"question": "где булочная?"},
+                                           Context(app=app, cancel=asyncio.Event()))
+
+        self.assertEqual(run(call()), "ответ")
+        self.assertEqual(manager.closed, 0)
+
     def test_empty_question_is_rejected(self):
         async def call():
             return await alice.handler("ask", {"question": "  "}, Context(app=App(), cancel=asyncio.Event()))
@@ -258,27 +396,10 @@ class HandlerTest(unittest.TestCase):
         with self.assertRaises(ToolError):
             run(call())
 
-    def test_ask_closes_the_browser_afterwards(self):
-        closed = []
-
-        class Manager:
-            def __init__(self):
-                self.lock = asyncio.Lock()
-
-            async def close(self):
-                closed.append(True)
-
-        async def fake_ask(self, question, timeout):
-            return "ответ"
-
-        async def call():
-            with mock.patch.object(alice, "get_manager", return_value=Manager()), \
-                    mock.patch.object(alice.Alice, "ask", fake_ask):
-                return await alice.handler("ask", {"question": "где булочная?"},
-                                           Context(app=App(), cancel=asyncio.Event()))
-
-        self.assertEqual(run(call()), "ответ")
-        self.assertEqual(closed, [True])
+    def test_actions_are_registered(self):
+        reg = build_registry(App(), ["alice"])
+        for action in ("ask", "new_chat", "login", "selectors", "close"):
+            self.assertIn(action, reg.tools["alice"].actions)
 
 
 class RegistryTest(unittest.TestCase):

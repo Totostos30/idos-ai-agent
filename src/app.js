@@ -75,6 +75,9 @@ const SETTING_LABELS = {
   "web.search_provider": "Поисковик", "web.searxng_url": "Адрес SearXNG", "web.region": "Регион поиска",
   "web.tavily_key": "Ключ Tavily", "web.brave_key": "Ключ Brave",
   "web.firecrawl": "Firecrawl (auto/first/off)", "web.firecrawl_cmd": "Путь к firecrawl",
+  "experimental.alice_profile": "Профиль браузера Алисы", "experimental.alice_headless": "Алиса без окна",
+  "experimental.alice_login_timeout": "Ожидание входа в Алису, с",
+  "experimental.alice_answer_timeout": "Ожидание ответа Алисы, с",
   "browser.channel": "Канал браузера", "browser.cdp_url": "Адрес CDP", "browser.headless": "Без окна",
   "browser.executable": "Путь к браузеру", "browser.search_url": "Адрес поиска",
   "browser.user_data_dir": "Каталог профилей", "browser.profile_directory": "Каталог профиля",
@@ -457,7 +460,7 @@ const SECTION_NAMES = {
   theme: "Тема", island: "Остров", hotkeys: "Горячие клавиши", voice: "Голос", audio: "Звук и микрофон", agent: "Агент",
   models: "Модели", web: "Интернет", capture: "Скриншоты и запись", integrations: "Интеграции", weather: "Погода",
   clipboard: "Буфер обмена", memory: "Память", mcp: "MCP", obs: "OBS", media: "Музыка", security: "Безопасность",
-  alarm: "Будильник",
+  alarm: "Будильник", experimental: "Экспериментальные",
   browser: "Браузер", alice: "Алиса (Яндекс)",
 };
 let settingsMode = "basic";

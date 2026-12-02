@@ -1,7 +1,17 @@
-"""Алиса (Яндекс): вопрос в чат Alice AI в браузере. Открывает alice.yandex.ru в отдельной вкладке, печатает
-запрос, ждёт конец генерации и возвращает последний ответ ассистента. Адрес и селекторы берутся из настроек
-(alice.*), поэтому смену вёрстки лечит правка настроек, а не кода: без входа Алиса не отвечает, поэтому вкладка
-нужна в любом случае, и availability не прячет инструмент от модели.
+"""Алиса (Яндекс) — единственный источник ответов из интернета.
+
+Работает в скрытом (headless) браузере Playwright с отдельным persistent-профилем:
+сессия Яндекса живёт между запросами, вкладка и чат не закрываются, поэтому
+уточнения продолжают ту же беседу. Новый чат — только по явной просьбе
+(action=new_chat → https://alice.yandex.ru/chat/).
+
+Первый вход выполняется один раз в видимом окне (action=login): пользователь
+логинится в Яндекс, профиль сохраняется в каталоге из experimental.alice_profile,
+дальше Алиса открывается без окна.
+
+При смене вёрстки селекторы правятся в настройках (alice.input_selector /
+alice.answer_selector), а action=selectors показывает, какие кандидаты реально
+работают. Капча пока только диагностируется (лог + отчёт), без обхода.
 """
 from __future__ import annotations
 
@@ -11,9 +21,10 @@ import logging
 import re
 from typing import Any, Callable
 
+from .. import config
 from ..util import clip
-from . import A, Result, S, Tool, ToolError, get_bool, get_float, need
-from .browser import BrowserManager, get_manager, settle, snapshot
+from . import A, S, Result, Tool, ToolError, get_bool, get_float, need
+from .browser import BrowserManager, settle, snapshot
 
 log = logging.getLogger("idos.alice")
 DEFAULT_URL = "https://alice.yandex.ru/"
@@ -21,10 +32,25 @@ DEFAULT_INPUT = ("textarea, [contenteditable='true'], [role='textbox'], input[ty
                  "input[type='search'], input:not([type])")
 DEFAULT_ANSWER = ("[data-testid='answer'], [class*='answer' i], [class*='response' i], "
                   "[class*='Markdown' i], [class*='markdown' i]")
+# Кандидаты для отчёта action=selectors: по ним видно, что менять в настройках при смене вёрстки.
+INPUT_CANDIDATES = ("textarea", "[contenteditable='true']", "[role='textbox']", "input[type='text']",
+                    "input[type='search']", "input:not([type])")
+ANSWER_CANDIDATES = ("[data-testid='answer']", "[class*='answer' i]", "[class*='response' i]",
+                     "[class*='Markdown' i]", "[class*='markdown' i]")
 STOP_BUTTON = "[data-testid*='stop' i], [class*='stop-button' i]"
+# Гостевая страница Алисы тоже показывает поле ввода, поэтому вход проверяем по cookie
+# сессии Яндекса; кнопка «Войти» — запасной признак, если cookie недоступны.
+LOGIN_BUTTON = "button:has-text('Войти')"
+# Отладочный детект капчи: показываем проблему в логе, но не пытаемся её решать.
+CAPTCHA_SELECTORS = (".smart-captcha", "[class*='smart-captcha' i]", "iframe[src*='captcha' i]",
+                     "#captcha", "[data-testid*='captcha' i]", "[class*='captcha' i]")
+CAPTCHA_TEXTS = ("подтвердите, что запросы отправляли вы", "я не робот", "введите символы с картинки",
+                 "введите код с картинки", "доступ ограничен")
 MAX_QUERY = 1500
 MAX_ANSWER = 4000
 POLL_SECONDS = 1.2
+LOGIN_POLL_SECONDS = 2.0
+LOGIN_MIN_SECONDS = 30.0  # меньше ждать вход смысла нет; в тестах подменяется
 IDLE_POLLS = 3  # столько подряд одинаковых опросов подряд считаем концом ответа
 UI_NOISE = {"скопировать", "поделиться", "источники", "нравится", "не нравится", "ещё", "стоп", "остановить"}
 
@@ -32,6 +58,15 @@ UI_NOISE = {"скопировать", "поделиться", "источник�
 def _first(get: Callable[[str], Any], key: str, default: str) -> str:
     value = get(key)
     return str(value).strip() if value not in (None, "") else default
+
+
+def _as_bool(value: Any, default: bool = True) -> bool:
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower() if value is not None else ""
+    if not text:
+        return default
+    return text not in ("0", "false", "no", "off", "нет", "выкл")
 
 
 def build_query(app: Any, question: str) -> str:
@@ -67,6 +102,13 @@ def pick_answer(texts: list[str], query: str) -> str:
     return max(candidates or cleaned, key=len)
 
 
+def chat_url(base: str = DEFAULT_URL) -> str:
+    """Новый чат по просьбе пользователя: тот же домен, путь /chat/."""
+    match = re.match(r"^(https?://[^/]+)", str(base or DEFAULT_URL).strip(), re.I)
+    origin = match.group(1) if match else "https://alice.yandex.ru"
+    return origin.rstrip("/") + "/chat/"
+
+
 async def read_messages(page: Any, selector: str) -> list[str]:
     """Тексты блоков ответа; пусто, если разметка изменилась или вкладку закрыли."""
     out: list[str] = []
@@ -81,18 +123,67 @@ async def read_messages(page: Any, selector: str) -> list[str]:
     return out
 
 
-class Alice:
-    """Своя вкладка Алисы и пошаговый диалог, чтобы не мешать вкладкам пользователя."""
+async def captcha_signs(page: Any) -> list[str]:
+    """Признаки капчи на странице. Только диагностика: ничего не обходим и не решаем."""
+    signs: list[str] = []
+    for selector in CAPTCHA_SELECTORS:
+        try:
+            count = await page.locator(selector).count()
+        except Exception:  # noqa: BLE001 - страница закрыта/меняется
+            continue
+        if count:
+            signs.append(f"селектор {selector} ×{count}")
+    try:
+        body = await page.inner_text("body")
+    except Exception:  # noqa: BLE001
+        body = ""
+    low = " ".join((body or "").lower().split())[:6000]
+    for text in CAPTCHA_TEXTS:
+        if text in low:
+            signs.append(f"текст «{text}»")
+    return signs
 
-    def __init__(self, settings: Any, manager: BrowserManager) -> None:
-        self.settings = settings
+
+def report_captcha(signs: list[str], where: str = "") -> str:
+    """Сообщение в консоль/лог. Отладочная функция: проблема видна, но не обрабатывается."""
+    if not signs:
+        return ""
+    message = "alice: похоже на капчу" + (f" ({where})" if where else "") + ": " + "; ".join(signs)
+    log.warning(message)
+    return message
+
+
+class Alice:
+    """Одна сессия Алисы на процесс: свой профиль, одна вкладка, один чат."""
+
+    def __init__(self, settings: Any = None, manager: Any = None, app: Any = None) -> None:
+        self.app = app
+        self.settings = settings if settings is not None else getattr(app, "settings", None)
         self.manager = manager
         self.page: Any = None
-        self.last_url = ""
+        self.lock = asyncio.Lock()
 
     def get(self, key: str, default: Any = None) -> Any:
         value = self.settings.get(key, default) if self.settings is not None else default
         return default if value is None else value
+
+    # --- настройки сессии ---------------------------------------------------------------------------
+
+    def profile_dir(self) -> str:
+        raw = str(self.get("experimental.alice_profile", "") or "").strip()
+        return raw or str(config.DATA / "alice-profile")
+
+    def headless(self) -> bool:
+        return _as_bool(self.get("experimental.alice_headless", True), True)
+
+    def login_timeout(self) -> float:
+        return max(LOGIN_MIN_SECONDS, float(self.get("experimental.alice_login_timeout", 300) or 300))
+
+    def answer_timeout(self) -> float:
+        return max(10.0, float(self.get("experimental.alice_answer_timeout", 120) or 120))
+
+    def base_url(self) -> str:
+        return _first(self.get, "alice.url", DEFAULT_URL)
 
     def input_selector(self) -> str:
         return _first(self.get, "alice.input_selector", DEFAULT_INPUT)
@@ -100,40 +191,167 @@ class Alice:
     def answer_selector(self) -> str:
         return _first(self.get, "alice.answer_selector", DEFAULT_ANSWER)
 
-    async def page_for(self) -> Any:
-        """Открытая вкладка Алисы: переиспользуем существующую, иначе создаём новую."""
-        url = _first(self.get, "alice.url", DEFAULT_URL)
-        host = re.sub(r"^https?://", "", url).split("/")[0].lower()
-        if self.page is not None and not self.page.is_closed():
-            await self.page.bring_to_front()
-            return self.page
-        for candidate in self.manager.pages():
-            try:
-                current = (await candidate.evaluate("location.host")) or ""
-            except Exception:  # noqa: BLE001 - вкладка закрывается прямо сейчас
-                continue
-            if host and str(current).lower() == host:
-                self.page = candidate
-                await candidate.bring_to_front()
-                return candidate
-        self.page = self.manager.page = await self.manager.context.new_page()
-        await self.page.goto(url, wait_until="domcontentloaded", timeout=45000)
-        await settle(self.page)
-        return self.page
+    # --- браузер и страница -------------------------------------------------------------------------
+
+    async def _manager(self, headless: bool) -> Any:
+        """Свой BrowserManager: режим окна сравниваем, чтобы login мог открыть видимое окно."""
+        manager = self.manager
+        mode = getattr(manager, "headless_mode", headless) if manager is not None else headless
+        if manager is not None and mode == headless:
+            await manager.ensure()
+            return manager
+        if manager is not None:
+            await self.close()
+        manager = BrowserManager(self.settings, profile_dir=self.profile_dir(), headless=headless)
+        self.manager = manager
+        self.page = None
+        await manager.ensure()
+        return manager
+
+    async def current_page(self, new_chat: bool = False) -> Any:
+        """Та же вкладка и тот же чат; new_chat=True — только по просьбе пользователя."""
+        manager = await self._manager(self.headless())
+        page = self.page if self.page is not None and not self.page.is_closed() else None
+        if page is None:
+            page = getattr(manager, "page", None)
+        if page is None or page.is_closed():
+            page = await manager.context.new_page()
+        self.page = page
+        url = str(getattr(page, "url", "") or "")
+        if new_chat or "alice.yandex" not in url:
+            await page.goto(chat_url(self.base_url()) if new_chat else self.base_url(),
+                            wait_until="domcontentloaded")
+            await settle(page)
+        return page
+
+    async def logged_in(self, page: Any) -> bool:
+        """Вход в Яндекс: страница Алисы (не passport) и сессия Яндекса.
+
+        Гостевая Алиса тоже даёт поле ввода, поэтому одного него мало: сначала смотрим
+        cookie Session_id, затем — видимую кнопку «Войти» (она есть только у гостя)."""
+        try:
+            host = str(await page.evaluate("location.host") or "").lower()
+        except Exception:  # noqa: BLE001
+            return False
+        if "passport" in host or "alice.yandex" not in host:
+            return False
+        try:
+            cookies = await page.context.cookies()
+            if "Session_id" in {str(c.get("name")) for c in cookies or []}:
+                return True
+        except Exception:  # noqa: BLE001 - контекст недоступен в тестах/при закрытии
+            pass
+        try:
+            button = page.locator(LOGIN_BUTTON)
+            if await button.count() and await button.first.is_visible():
+                return False
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            return bool(await page.locator(self.input_selector()).first.is_visible())
+        except Exception:  # noqa: BLE001
+            return False
+
+    # --- действия -----------------------------------------------------------------------------------
 
     async def open(self) -> str:
-        await self.manager.ensure()
-        return await snapshot(await self.page_for(), 20, 900)
+        page = await self.current_page()
+        await settle(page)
+        return await snapshot(page, 20, 900)
 
-    async def ask(self, question: str, timeout: float = 90.0) -> str:
-        await self.manager.ensure()
-        page = await self.page_for()
-        await self._new_chat(page)
+    async def login(self, timeout: float | None = None) -> str:
+        """Первый вход: видимое окно с профилем Алисы, ждём авторизацию, сохраняем профиль."""
+        timeout = timeout or self.login_timeout()
+        await self.close()
+        manager = await self._manager(headless=False)
+        page = getattr(manager, "page", None)
+        if page is None or page.is_closed():
+            page = await manager.context.new_page()
+        self.page = page
+        try:
+            if "alice.yandex" not in str(getattr(page, "url", "") or ""):
+                await page.goto(self.base_url(), wait_until="domcontentloaded")
+                await settle(page)
+            report_captcha(await captcha_signs(page), "вход")
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + max(LOGIN_MIN_SECONDS, timeout)
+            while loop.time() < deadline:
+                if page.is_closed():
+                    await self.close()
+                    return "Окно закрыто до входа: профиль не сохранён."
+                if await self.logged_in(page):
+                    await self.close()
+                    return ("Вход выполнен, профиль сохранён. Дальше Алиса открывается без окна "
+                            f"(профиль: {self.profile_dir()}).")
+                await asyncio.sleep(LOGIN_POLL_SECONDS)
+            await self.close()
+            return "Не дождались входа в Яндекс — попробуйте ещё раз (alice login)."
+        except BaseException:
+            await self.close()
+            raise
+
+    async def selectors_report(self) -> str:
+        """Отчёт по селекторам: что реально работает на текущей вёрстке."""
+        page = await self.current_page()
+        try:
+            url = str(await page.evaluate("location.href") or "")
+        except Exception:  # noqa: BLE001
+            url = ""
+        captcha = report_captcha(await captcha_signs(page), "selectors")
+        lines = [f"Алиса: {url or '—'}", f"Вход: {'да' if await self.logged_in(page) else 'нет (нужен alice login)'}",
+                 "Капча: " + (f"да — {captcha}" if captcha else "не видно")]
+        for title, candidates in (("Поле ввода", INPUT_CANDIDATES), ("Блоки ответа", ANSWER_CANDIDATES)):
+            rows = []
+            for selector in candidates:
+                try:
+                    locator = page.locator(selector)
+                    count = await locator.count()
+                except Exception:  # noqa: BLE001
+                    count = 0
+                if not count:
+                    continue
+                visible = False
+                try:
+                    visible = bool(await locator.first.is_visible())
+                except Exception:  # noqa: BLE001
+                    pass
+                sample = ""
+                try:
+                    sample = clip(" ".join((await locator.first.inner_text()).split()), 60)
+                except Exception:  # noqa: BLE001
+                    pass
+                rows.append(f"    {selector} ×{count}" + (" (видим)" if visible else " (скрыт)")
+                            + (f" — «{sample}»" if sample else ""))
+            lines.append(f"  {title}:")
+            lines.extend(rows or ["    ничего не найдено"])
+        lines.append("Если вёрстка изменилась — подставьте рабочий селектор в alice.input_selector / "
+                     "alice.answer_selector (Настройки → Расширенные).")
+        return "\n".join(lines)
+
+    async def new_chat(self) -> str:
+        page = await self.current_page(new_chat=True)
+        report_captcha(await captcha_signs(page), "новый чат")
+        return f"Новый чат Алисы открыт: {getattr(page, 'url', '') or chat_url(self.base_url())}"
+
+    async def close(self) -> str:
+        manager, self.manager, self.page = self.manager, None, None
+        if manager is not None:
+            try:
+                await manager.close()
+            except Exception:  # noqa: BLE001
+                log.debug("alice: browser close failed", exc_info=True)
+        return "браузер Алисы закрыт"
+
+    async def ask(self, question: str, timeout: float | None = None) -> str:
+        """Вопрос в тот же чат; новый чат — отдельным действием, не здесь."""
+        page = await self.current_page()
+        report_captcha(await captcha_signs(page), "перед вопросом")
         field = page.locator(self.input_selector()).first
         try:
             await field.wait_for(state="visible", timeout=20000)
         except Exception:  # noqa: BLE001
-            raise ToolError("поле ввода Алисы не найдено — откройте вкладку и войдите в аккаунт Яндекса") from None
+            raise ToolError("поле ввода Алисы не найдено — выполните alice login или обновите "
+                            "селекторы (alice selectors)") from None
         try:
             await field.fill(question, timeout=10000)
         except Exception:  # noqa: BLE001 - не обычное поле: пишем посимвольно
@@ -141,23 +359,9 @@ class Alice:
             await page.keyboard.type(question, delay=8)
         before = len(await read_messages(page, self.answer_selector()))
         await page.keyboard.press("Enter")
-        answer = await self._wait_answer(page, question, before, timeout)
+        answer = await self._wait_answer(page, question, before, timeout or self.answer_timeout())
+        report_captcha(await captcha_signs(page), "после вопроса")
         return answer or ""
-
-    async def _new_chat(self, page: Any) -> None:
-        """Новый чат при переходе в другую вкладку: иначе ответ ищется среди старых сообщений."""
-        try:
-            current = await page.evaluate("location.href")
-        except Exception:  # noqa: BLE001
-            return
-        if self.last_url and current == self.last_url:
-            return
-        if self.last_url:
-            await page.goto(_first(self.get, "alice.url", DEFAULT_URL), wait_until="domcontentloaded",
-                            timeout=30000)
-            await settle(page)
-        self.last_url = current
-
 
     async def _wait_answer(self, page: Any, query: str, before: int, timeout: float) -> str:
         loop = asyncio.get_running_loop()
@@ -188,25 +392,34 @@ class Alice:
 async def handler(action: str, args: dict, ctx: Any) -> Any:
     app = getattr(ctx, "app", None)
     settings = getattr(app, "settings", None)
-    manager = get_manager(app)
     state = getattr(app, "alice", None)
     if not isinstance(state, Alice):
-        state = Alice(settings, manager)
+        state = Alice(settings=settings, app=app)
         if app is not None:
-            app.alice = state
-    async with manager.lock:
+            try:
+                app.alice = state
+            except AttributeError:  # noqa: BLE001
+                pass
+    async with state.lock:
         ctx.check()
+        if action == "close":
+            return await state.close()
+        if action == "login":
+            return await state.login(get_float(args, "timeout", state.login_timeout()))
+        if action == "selectors":
+            return await state.selectors_report()
+        if action == "new_chat":
+            return await state.new_chat()
         if action == "open":
             return await state.open()
-        try:
-            question = build_query(app, need(args, "question", "что спросить у Алисы"))[:MAX_QUERY]
-            answer = await state.ask(question, get_float(args, "timeout", 90.0) or 90.0)
-            head = clip(answer or "", MAX_ANSWER) or "(Алиса не дала ответа)"
-            if not get_bool(args, "screenshot"):
-                return head
-            return Result(head, image=await _preview(state.page))
-        finally:
-            await manager.close()
+        if action != "ask":
+            raise ToolError(f"неизвестное действие {action}")
+        question = build_query(app, need(args, "question", "что спросить у Алисы"))[:MAX_QUERY]
+        answer = await state.ask(question, get_float(args, "timeout", state.answer_timeout()))
+        head = clip(answer or "", MAX_ANSWER) or "(Алиса не дала ответа)"
+        if not get_bool(args, "screenshot"):
+            return head
+        return Result(head, image=await _preview(state.page))
 
 
 async def _preview(page: Any) -> str:
@@ -229,10 +442,13 @@ def register(reg: Any, app: Any) -> None:
     settings = getattr(app, "settings", None)
     reg.add(Tool(
         "alice",
-        "Алиса (Яндекс, чат Alice AI в браузере пользователя): ask — задать вопрос и вернуть ответ Алисы, "
-        "open — открыть вкладку Алисы (войти или посмотреть состояние). Спрашивай, когда пользователь сам "
-        "называет «Алису» или «Нейро»; вопрос формулируй кратко и по делу.",
-        {"ask": A("Спрашиваю Алису: {question}", "read"), "open": A("Открываю Алису", "read")},
-        {"question": S("вопрос для Алисы"), "timeout": S("сколько ждать ответа, секунд (по умолчанию 90)"),
+        "Алиса (Яндекс) — единственный поиск: ask — задать вопрос и получить ответ; сессия и чат "
+        "сохраняются между запросами, уточнения продолжают ту же беседу. new_chat — начать новый чат "
+        "(только по просьбе пользователя). login — первый вход в Яндекс в видимом окне (один раз). "
+        "selectors — отчёт по рабочим селекторам при смене вёрстки. close — закрыть браузер Алисы.",
+        {"ask": A("Спрашиваю Алису: {question}", "read"), "new_chat": A("Начинаю новый чат Алисы", "read"),
+         "open": A("Открываю Алису", "read"), "login": A("Вхожу в Алису (видимое окно)"),
+         "selectors": A("Проверяю селекторы Алисы", "read"), "close": A("Закрываю Алису")},
+        {"question": S("вопрос для Алисы"), "timeout": S("сколько ждать, секунд"),
          "screenshot": S("ask: true — вернуть и снимок чата")},
-        handler, available=lambda: _available(settings), timeout=200))
+        handler, available=lambda: _available(settings), timeout=420))

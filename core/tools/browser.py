@@ -146,12 +146,16 @@ def format_elements(items: list[dict]) -> str:
 
 
 class BrowserManager:
-    def __init__(self, settings: Any = None) -> None:
+    def __init__(self, settings: Any = None, *, profile_dir: str = "", headless: bool | None = None) -> None:
         self.settings = settings
         self.lock = asyncio.Lock()
         self.context: Any = None
         self.page: Any = None
         self.mode = ""
+        # Переопределения для отдельной сессии (Алиса): свой профиль и/или свой режим окна.
+        # None — брать из настроек browser.*; так инструмент browser ведёт себя как раньше.
+        self.profile_override = str(profile_dir or "")
+        self.headless_mode = headless
         self._pw: Any = None
         self._browser: Any = None
 
@@ -202,13 +206,22 @@ class BrowserManager:
         self.mode = "cdp"
 
     async def _launch(self) -> None:
-        profile_raw = str(self.get("browser.user_data_dir", "")).strip()
-        profile = _expand_profile(profile_raw)
-        if profile_raw and profile is None:
-            raise ToolError(f"browser.user_data_dir не найден: {profile_raw}")
-        PROFILE.mkdir(parents=True, exist_ok=True)
-        user_data = str(profile or PROFILE)
-        headless = bool(self.get("browser.headless", False))
+        if self.profile_override:
+            # Отдельная сессия (Алиса): свой каталог профиля, создаём его при необходимости.
+            folder = pathlib.Path(os.path.expandvars(os.path.expanduser(self.profile_override)))
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise ToolError(f"не удалось создать профиль {folder}: {exc}") from exc
+            user_data = str(folder)
+        else:
+            profile_raw = str(self.get("browser.user_data_dir", "")).strip()
+            profile = _expand_profile(profile_raw)
+            if profile_raw and profile is None:
+                raise ToolError(f"browser.user_data_dir не найден: {profile_raw}")
+            PROFILE.mkdir(parents=True, exist_ok=True)
+            user_data = str(profile or PROFILE)
+        headless = self.headless_mode if self.headless_mode is not None else bool(self.get("browser.headless", False))
         args = ["--disable-blink-features=AutomationControlled", "--no-first-run", "--no-default-browser-check"]
         profile_directory = str(self.get("browser.profile_directory", "")).strip()
         if profile_directory:

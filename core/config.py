@@ -222,6 +222,15 @@ DEFAULTS: dict[str, Any] = {
             # Firecrawl — дополнение к бесплатным поисковикам: auto = фолбэк для поиска и «трудных»
             # страниц, first = пробовать первым, off = не использовать (2 кредита/поиск, 1/страница)
             "firecrawl": "auto", "firecrawl_cmd": ""},
+    # Экспериментальные функции: пока только «Алиса вместо поиска».
+    # Профиль браузера Алисы отдельный от профиля инструмента browser: вход в аккаунт
+    # не пересекается с вкладками пользователя, а сессия переживает перезапуски.
+    "experimental": {
+        "alice_profile": "",        # каталог профиля; пусто = data/alice-profile
+        "alice_headless": True,     # скрытое окно (false — видимое, для отладки)
+        "alice_login_timeout": 300,  # сколько ждать входа в Яндекс, с
+        "alice_answer_timeout": 120,  # сколько ждать ответа Алисы, с
+    },
     "browser": {"channel": "msedge", "cdp_url": "", "headless": False, "executable": "",
                 "search_url": "https://duckduckgo.com/?q=",
                 "user_data_dir": "",  # каталог с профилями (для Яндекс.Браузера — ...\\User Data); пусто — профиль IDOS
