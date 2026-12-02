@@ -126,23 +126,47 @@ def real_actions(run: Any) -> list[str]:
     return [a for a in run.actions if not a.startswith("tools ")]
 
 
+def _speech_block(block: str) -> str:
+    """Один абзац в вид для озвучки: без markdown, картинок и URL."""
+    text = " ".join(line.strip() for line in block.splitlines() if line.strip())
+    text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)       # картинки целиком
+    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)    # ссылки → текст
+    text = re.sub(r"https?://\S+", "", text)
+    text = re.sub(r"[*_`#>|]+", "", text)
+    text = re.sub(r"^[-•\d.)\s]+", "", text)
+    return " ".join(text.split())
+
+
+_DETAILS_RE = re.compile(
+    r"^\s*(?:[-*+•]\s|\d{1,2}[.)]\s|#{1,6}\s|```|~~~|\||>\s|"
+    r"(?:источник\w*|ссылк\w*|подробност\w*|подробнее|детал\w*|примечан\w*)\s*:)", re.I)
+
+
 def speech_part(text: str, limit: int = 700) -> str:
-    """First paragraph of the answer, cleaned for text-to-speech."""
-    text = (text or "").strip()
-    if not text:
+    """Озвучиваемые абзацы: обычный текст до первого списка/таблицы/кода.
+
+    Раньше брался ровно первый абзац, и ответ, разбитый пустой строкой на два
+    обычных абзаца, терял половину. Теперь читаем все обычные абзацы подряд, а на
+    «подробностях» (список, таблица, код, цитата, блок источников) останавливаемся.
+    """
+    blocks = [b.strip() for b in re.split(r"\n\s*\n", (text or "").strip()) if b.strip()]
+    if not blocks:
         return ""
-    first = re.split(r"\n\s*\n", text, maxsplit=1)[0]
-    first = " ".join(line.strip() for line in first.splitlines() if line.strip())
-    first = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", first)
-    first = re.sub(r"https?://\S+", "", first)
-    first = re.sub(r"[*_`#>|]+", "", first)
-    first = re.sub(r"^[-•\d.)\s]+", "", first)
-    first = " ".join(first.split())
-    if len(first) > limit:
-        cut = first[:limit]
+    spoken: list[str] = []
+    for block in blocks:
+        if _DETAILS_RE.match(block):
+            break
+        chunk = _speech_block(block)
+        if re.search(r"[0-9A-Za-zА-Яа-яЁё]", chunk):
+            spoken.append(chunk)
+    if not spoken:
+        spoken = [_speech_block(blocks[0])]  # ответ целиком из списка — читаем хотя бы начало
+    speech = " ".join(spoken)
+    if len(speech) > limit:
+        cut = speech[:limit]
         end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
-        first = cut[:end + 1] if end > limit * 0.4 else cut.rsplit(" ", 1)[0] + "…"
-    return first
+        speech = cut[:end + 1] if end > limit * 0.4 else cut.rsplit(" ", 1)[0] + "…"
+    return speech
 
 
 def short_args(args: dict, limit: int = 90) -> str:

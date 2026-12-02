@@ -355,6 +355,20 @@ class HelpersTest(unittest.TestCase):
         self.assertTrue(speech_part(long, 100).endswith("."))
         self.assertLessEqual(len(speech_part(long, 100)), 100)
 
+    def test_speech_part_reads_all_prose_paragraphs(self) -> None:
+        # Регресс: ответ разбит пустой строкой на два обычных абзаца — раньше второй терялся.
+        text = ("JAS 1126 — лучший вариант за ~1830 ₽: сопло 0,3 мм, двойное независимое действие.\n\n"
+                "Бюджетнее — OPHIR 0,3 мм за ~1340 ₽, если хочешь просто попробовать.")
+        speech = speech_part(text)
+        self.assertIn("JAS 1126", speech)
+        self.assertIn("OPHIR", speech)
+
+    def test_speech_part_stops_at_details(self) -> None:
+        self.assertEqual(speech_part("Коротко о главном.\n\n1. первый пункт\n\nВывод не читаем."),
+                         "Коротко о главном.")
+        self.assertEqual(speech_part("Итог: всё хорошо.\n\n| a | b |"), "Итог: всё хорошо.")
+        self.assertEqual(speech_part("Коротко.\n\nИсточники: https://a.b"), "Коротко.")
+
     def test_memory(self) -> None:
         database = dbmod.DB(str(TMP / "memory.sqlite"))
         memory = Memory(database)
