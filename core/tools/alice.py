@@ -323,7 +323,13 @@ class Alice:
                 rows.append(f"    {selector} ×{count}" + (" (видим)" if visible else " (скрыт)")
                             + (f" — «{sample}»" if sample else ""))
             lines.append(f"  {title}:")
-            lines.extend(rows or ["    ничего не найдено"])
+            if rows:
+                lines.extend(rows)
+            elif title == "Блоки ответа":
+                # пустой новый чат — норма, а не смена вёрстки: селектор проверится после первого ответа
+                lines.append("    пока пусто — в новом чате ещё нет ответов (это не обязательно смена вёрстки)")
+            else:
+                lines.append("    ничего не найдено")
         lines.append("Если вёрстка изменилась — подставьте рабочий селектор в alice.input_selector / "
                      "alice.answer_selector (Настройки → Расширенные).")
         return "\n".join(lines)

@@ -341,6 +341,17 @@ class SelectorsTest(unittest.TestCase):
         self.assertIn("textarea", report)
         self.assertIn("Капча: не видно", report)
 
+    def test_report_explains_empty_chat(self):
+        state = alice.Alice(FakeSettings(), FakeManager(FakePage()))
+
+        async def logged(self, _page):
+            return True
+
+        with mock.patch.object(alice.Alice, "logged_in", logged):
+            report = run(state.selectors_report())
+        self.assertIn("пока пусто", report)
+        self.assertIn("не обязательно смена вёрстки", report)
+
     def test_report_shows_not_logged_in(self):
         state = alice.Alice(FakeSettings(), FakeManager(FakePage()))
 
