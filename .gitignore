@@ -29,6 +29,20 @@ tools/gigastt/
 # Локальные данные дерева коммитов (переводы тем храним в репозитории)
 /commit-tree/commits.json
 
+# Граф кода Graphify (генерируемые артефакты: graph.json, graph.html, отчёт, кэш)
+graphify-out/
+
+# Разовый отчёт о починке прав Windows
+acl-recovery/
+
+# Кэш CLI Firecrawl — служебный каталог ИИ-агента (см. .firecrawl/README.md).
+# Не часть IDOS: при смене агента/инструментов каталог можно удалить.
+.firecrawl/
+
+# Локальные кэши и логи прогонов
+data-gym-cache/
+scripts/alarm_infinite_probe.log
+
 # Среда
 .idea/
 .vscode/
