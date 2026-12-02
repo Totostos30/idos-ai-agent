@@ -281,12 +281,7 @@ button:active > .gmic-wrap .gmic { transform: scale(.86); }
 .mic.on { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 @media (prefers-reduced-motion: reduce) { .gwaves i, .g-cap, .gspin { animation: none !important; } }
 
-/* Общие настройки капсулы и раскрытого островка. */
-.island-settings-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin-bottom: 16px; }
-.island-settings-header h3 { margin: 0; }
-.island-settings-nav .settings-mode { display: inline-flex; align-items: center; gap: 8px; }
-.settings-island .island-settings-hint { margin: 0 0 16px; }
-/* Визуальный редактор: образцы данных, общая сетка и палитра скрытых блоков. */
+/* Визуальный редактор островка: образцы данных, общая сетка и палитра скрытых блоков. */
 .visual-editor .settings-modes { margin:16px 0; gap:4px; }
 .visual-editor .settings-mode { font-size:12px; padding:8px 12px; }
 .editor-scroll { overflow:auto; padding:24px 8px; border-radius:16px; background:var(--fill-1); }

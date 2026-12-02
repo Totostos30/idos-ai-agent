@@ -110,11 +110,6 @@ button:disabled { opacity: 0.35; cursor: default; }
 @keyframes talk { from { scale: 0.85; } to { scale: 1.08; } }
 .orb.s-listening { --c1: #ff5a8a; --c2: #ff8a5a; --c3: #ffd1e0; }
 .orb.s-listening i { animation-duration: 2.4s; }
-.orb.s-waiting { --c1: var(--warn); --c2: #ffe08a; --c3: var(--fg); }
-.orb.s-waiting { animation: pulse 1s ease-in-out infinite; }
-@keyframes pulse { 50% { transform: scale(0.82); } }
-.orb.cube i { border-radius: 4px; }
-.orb.dot i:nth-child(n + 2) { display: none; }
 
 /* музыка */
 .cover { width: 24px; height: 24px; border-radius: 7px; background: var(--soft2) center / cover; display: grid; place-items: center; flex: none; font-size: 12px; }
@@ -210,8 +205,7 @@ button:disabled { opacity: 0.35; cursor: default; }
 .clip.expanded .clip-content { align-items: flex-start; }
 .clip.expanded .t { white-space: pre-wrap; overflow: visible; overflow-wrap: anywhere; word-break: break-word; text-overflow: clip; }
 .clip img { max-height: 48px; border-radius: 6px; }
-.clip-paste { flex: none; }
-.clip.expanded > .clip-paste, .clip.expanded > .icon { align-self: flex-start; }
+.clip.expanded > .icon { align-self: flex-start; }
 .clip.pinned { box-shadow: inset 2px 0 0 var(--warn); }
 .empty { color: var(--mut); text-align: center; padding: 18px; }
 
@@ -357,7 +351,7 @@ button:disabled { opacity: 0.35; cursor: default; }
   padding: 0 5px; margin-left: 3px; border-radius: 999px; box-sizing: border-box; }
 /* батарея — вертикальная «палочка» из концептов: контур из fg, уровень снизу вверх.
    Не заряжается — белая (fg), заряжается — цвет темы приложения, низкий заряд — err.
-   Процент — отдельный блок (.bat-pct), включается/выключается в редакторе независимо. */
+   Процент показывается отдельным блоком, включается/выключается в редакторе независимо. */
 .bat-mini { position: relative; display: inline-block; width: 11px; height: 19px; border-radius: 3px;
   box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--fg) 50%, transparent); }
 .bat-mini::after { content: ""; position: absolute; left: 50%; top: calc(100% + 1.5px); transform: translateX(-50%);
@@ -366,7 +360,6 @@ button:disabled { opacity: 0.35; cursor: default; }
   max-height: calc(100% - 4px); transition: height 0.4s, background 0.3s; }
 .bat-mini.low i { background: var(--err); }
 .bat-mini.charging i { background: var(--accent); }
-.bat-pct { font-size: 10px; font-weight: 700; color: var(--fg); opacity: 0.92; }
 .dot { width: 7px; height: 7px; border-radius: 50%; padding: 0; flex: none; }
 .dot.mic { background: var(--warn); box-shadow: 0 0 6px var(--warn); }
 .dot.mic.muted { background: var(--err); box-shadow: 0 0 6px var(--err); }
