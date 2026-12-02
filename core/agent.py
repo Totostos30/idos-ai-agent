@@ -412,7 +412,7 @@ class Agent:
             except ToolCallFailed as exc:
                 missing = missing_tool_name(str(exc), getattr(self.app.tools, "tools", {}))
                 if missing and missing not in run.enabled and fails["enable"] < 4:
-                    # the model called a real tool that was not in this step's list (e.g. 'web') -> plug it in and retry
+                    # the model called a real tool that was not in this step's list (e.g. 'browser') -> plug it in and retry
                     fails["enable"] += 1
                     run.enabled.add(missing)
                     log.info("model called tool %r outside the step list - enabling it", missing)

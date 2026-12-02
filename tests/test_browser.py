@@ -22,7 +22,41 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from core.tools import Context, Result, ToolError  # noqa: E402
 from core.tools import browser  # noqa: E402
 
-CHROME = shutil.which("chromium") or shutil.which("google-chrome") or shutil.which("chrome") or ""
+def _find_chrome() -> str:
+    """Chromium для E2E: PATH -> установленный Chrome/Edge -> браузер Playwright.
+
+    На Windows chrome.exe обычно не лежит в PATH, поэтому прежняя проверка через
+    shutil.which() всегда давала пусто и весь сценарий молча скипался.
+    """
+    for name in ("chromium", "google-chrome", "chrome"):
+        path = shutil.which(name)
+        if path:
+            return path
+    candidates = [
+        os.path.join(os.environ.get("PROGRAMFILES", r"C:\Program Files"),
+                     "Google", "Chrome", "Application", "chrome.exe"),
+        os.path.join(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"),
+                     "Google", "Chrome", "Application", "chrome.exe"),
+        os.path.join(os.environ.get("LOCALAPPDATA", ""),
+                     "Google", "Chrome", "Application", "chrome.exe"),
+        os.path.join(os.environ.get("PROGRAMFILES", r"C:\Program Files"),
+                     "Microsoft", "Edge", "Application", "msedge.exe"),
+    ]
+    for path in candidates:
+        if path and os.path.isfile(path):
+            return path
+    # Браузер, скачанный `playwright install chromium`
+    base = pathlib.Path(os.environ.get("LOCALAPPDATA", "")) / "ms-playwright"
+    if base.is_dir():
+        for dist in sorted(base.glob("chromium-*"), reverse=True):
+            for rel in ("chrome-win64/chrome.exe", "chrome-win/chrome.exe", "chrome-linux/chrome"):
+                exe = dist / rel
+                if exe.is_file():
+                    return str(exe)
+    return ""
+
+
+CHROME = _find_chrome()
 HAVE = importlib.util.find_spec("playwright") is not None and bool(CHROME)
 HOME = ("<html><head><title>Главная</title></head><body><h1>Тест</h1><a href='/form'>Форма</a> "
         "<a href='/new' target='_blank'>Новая вкладка</a> "
@@ -85,13 +119,14 @@ class HelpersTest(unittest.TestCase):
         self.assertIsNotNone(browser._expand_profile(tempfile.gettempdir()))
 
     def test_to_url(self):
-        search = "https://duckduckgo.com/?q="
-        self.assertEqual(browser.to_url("example.com", search), "https://example.com")
-        self.assertEqual(browser.to_url("ya.ru/search?x=1", search), "https://ya.ru/search?x=1")
-        self.assertEqual(browser.to_url("localhost:8000/x", search), "http://localhost:8000/x")
-        self.assertEqual(browser.to_url("https://a.b/c", search), "https://a.b/c")
-        self.assertEqual(browser.to_url("погода в москве", search), search + urllib.parse.quote_plus("погода в москве"))
-        self.assertEqual(browser.to_url("котики", search), search + urllib.parse.quote_plus("котики"))
+        self.assertEqual(browser.to_url("example.com"), "https://example.com")
+        self.assertEqual(browser.to_url("ya.ru/search?x=1"), "https://ya.ru/search?x=1")
+        self.assertEqual(browser.to_url("localhost:8000/x"), "http://localhost:8000/x")
+        self.assertEqual(browser.to_url("https://a.b/c"), "https://a.b/c")
+        for plain in ("погода в москве", "котики"):
+            with self.assertRaises(ToolError) as ctx:
+                browser.to_url(plain)
+            self.assertIn("alice ask", str(ctx.exception))
 
     def test_names_and_format(self):
         disposition = {"content-disposition": "attachment; filename*=UTF-8''" + urllib.parse.quote("отчёт.txt")}
@@ -122,8 +157,7 @@ class BrowserFlowTest(unittest.TestCase):
         cls.saved = (browser.PROFILE, browser.downloads_dir)
         browser.PROFILE = TMP / "profile"
         browser.downloads_dir = lambda: cls.downloads
-        cls.app = App(Settings({"browser.executable": CHROME, "browser.headless": True,
-                                "browser.search_url": cls.base + "/result?q="}))
+        cls.app = App(Settings({"browser.executable": CHROME, "browser.headless": True}))
         cls.loop = asyncio.new_event_loop()
 
     @classmethod
@@ -147,8 +181,10 @@ class BrowserFlowTest(unittest.TestCase):
         self.assertIn("кнопка сработала", self.tool("read"))
         self.tool("open", url=self.base + "/form")
         self.assertIn("Результат: погода", self.tool("type", target="Запрос", text="погода", submit=True))
-        self.assertIn("Результат: котики", self.tool("open", query="котики"))
-        self.assertIn("Результат: погода", self.tool("back"))
+        with self.assertRaises(ToolError) as ctx:
+            self.tool("open", query="котики")  # поиска больше нет: свободный текст — только alice ask
+        self.assertIn("alice ask", str(ctx.exception))
+        self.assertIn("Форма", self.tool("back"))
         self.tool("open", url=self.base + "/")
         self.assertIn("Вторая", self.tool("click", target="Новая вкладка"))
         tabs = self.tool("tabs").splitlines()

@@ -100,7 +100,7 @@ class AppRpcTest(unittest.TestCase):
             self.assertNotIn("gsk_test_key_app_" + suffix, dumped)
         self.assertEqual(out["setting"], "voice")
         names = {t["name"] for t in out["tools"]}
-        self.assertTrue({"files", "memory", "island", "web"} <= names, names)
+        self.assertTrue({"files", "memory", "island", "alice"} <= names, names)
         self.assertTrue(all("available" in t and "actions" in t for t in out["tools"]))
         self.assertTrue(out["found"])
         self.assertEqual((out["timer"]["label"], float(out["timer"]["seconds"])), ("чай", 300.0))

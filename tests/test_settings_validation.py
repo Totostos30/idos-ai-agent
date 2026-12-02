@@ -87,19 +87,18 @@ class ValidateSettingTest(unittest.TestCase):
 
 class RedactTest(unittest.TestCase):
     def test_credential_leaves_are_masked(self):
-        out = config.redact({"web": {"tavily_key": "sk-real", "brave_key": "bk", "region": "ru-ru"},
+        out = config.redact({"weather": {"yandex_key": "sk-real", "city": "Казань"},
                              "integrations": {"obs": {"password": "pw", "port": 4455}}})
-        self.assertEqual(out["web"]["tavily_key"], "•••")
-        self.assertEqual(out["web"]["brave_key"], "•••")
-        self.assertEqual(out["web"]["region"], "ru-ru")
+        self.assertEqual(out["weather"]["yandex_key"], "•••")
+        self.assertEqual(out["weather"]["city"], "Казань")
         self.assertEqual(out["integrations"]["obs"]["password"], "•••")
         self.assertEqual(out["integrations"]["obs"]["port"], 4455)
 
     def test_empty_values_are_left_alone(self):
-        self.assertEqual(config.redact({"web": {"tavily_key": ""}})["web"]["tavily_key"], "")
+        self.assertEqual(config.redact({"weather": {"yandex_key": ""}})["weather"]["yandex_key"], "")
 
     def test_redact_value_uses_the_key_path(self):
-        self.assertEqual(config.redact_value("web.tavily_key", "sk-real"), "•••")
+        self.assertEqual(config.redact_value("weather.yandex_key", "sk-real"), "•••")
         self.assertEqual(config.redact_value("integrations.obs.password", "pw"), "•••")
         self.assertEqual(config.redact_value("language", "ru"), "ru")
         self.assertEqual(config.redact_value("weather", {"yandex_key": "yk", "city": "Казань"}),
@@ -108,10 +107,10 @@ class RedactTest(unittest.TestCase):
     def test_public_snapshot_masks_the_real_settings(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "settings.json"
-            path.write_text(json.dumps({"web": {"tavily_key": "sk-live"}}), encoding="utf-8")
+            path.write_text(json.dumps({"weather": {"yandex_key": "sk-live"}}), encoding="utf-8")
             store = config.Settings(path)
-            self.assertEqual(store.snapshot()["web"]["tavily_key"], "sk-live")
-            self.assertEqual(store.public_snapshot()["web"]["tavily_key"], "•••")
+            self.assertEqual(store.snapshot()["weather"]["yandex_key"], "sk-live")
+            self.assertEqual(store.public_snapshot()["weather"]["yandex_key"], "•••")
 
 
 class SettingsSetTest(unittest.TestCase):

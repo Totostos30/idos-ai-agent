@@ -218,10 +218,6 @@ DEFAULTS: dict[str, Any] = {
         "vpn_ip_lookup": True,
         "downloads": True,
     },
-    "web": {"search_provider": "auto", "searxng_url": "", "region": "ru-ru", "tavily_key": "", "brave_key": "",
-            # Firecrawl — дополнение к бесплатным поисковикам: auto = фолбэк для поиска и «трудных»
-            # страниц, first = пробовать первым, off = не использовать (2 кредита/поиск, 1/страница)
-            "firecrawl": "auto", "firecrawl_cmd": ""},
     # Экспериментальные функции: пока только «Алиса вместо поиска».
     # Профиль браузера Алисы отдельный от профиля инструмента browser: вход в аккаунт
     # не пересекается с вкладками пользователя, а сессия переживает перезапуски.
@@ -232,7 +228,6 @@ DEFAULTS: dict[str, Any] = {
         "alice_answer_timeout": 120,  # сколько ждать ответа Алисы, с
     },
     "browser": {"channel": "msedge", "cdp_url": "", "headless": False, "executable": "",
-                "search_url": "https://duckduckgo.com/?q=",
                 "user_data_dir": "",  # каталог с профилями (для Яндекс.Браузера — ...\\User Data); пусто — профиль IDOS
                 "profile_directory": "Default"},  # профиль при запуске браузера (логин и Алиса Про)
     # Алиса (Яндекс) в браузере: alice.yandex.ru в отдельной вкладке. Селекторы — в настройках, чтобы смену
@@ -553,7 +548,7 @@ class Settings:
             return copy.deepcopy(self.data)
 
     def public_snapshot(self) -> dict:
-        """Snapshot for the UI: credentials (web/capture/weather keys, OBS password) are masked."""
+        """Snapshot for the UI: credentials (capture/weather keys, OBS password) are masked."""
         return redact(self.snapshot())
 
 

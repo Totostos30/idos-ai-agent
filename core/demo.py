@@ -41,7 +41,7 @@ async def agent_run() -> None:
     run = uuid.uuid4().hex[:8]
     bus.emit("agent.state", {"state": "thinking", "label": "Думаю…", "run": run})
     await asyncio.sleep(0.8)
-    for tool, action, label in (("web", "search", "Ищу погоду в Москве"), ("apps", "launch", "Открываю Блокнот")):
+    for tool, action, label in (("alice", "ask", "Спрашиваю Алису: погода в Москве"), ("apps", "launch", "Открываю Блокнот")):
         sid = uuid.uuid4().hex[:8]
         bus.emit("agent.state", {"state": "acting", "label": label, "run": run})
         bus.emit("agent.step", {"id": sid, "run": run, "tool": tool, "action": action, "label": label, "status": "running"})

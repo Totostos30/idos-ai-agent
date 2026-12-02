@@ -25,7 +25,7 @@ from .. import config, vision
 from ..util import clip, human_bytes
 from . import A, B, I, N, Result, S, Tool, ToolError, get_bool, get_float, get_int, get_str, need
 from .document import LIMIT, chunk
-from .web import extract, first_line
+from .pages import extract, first_line
 
 log = logging.getLogger("idos.browser")
 PROFILE = config.DATA / "browser-profile"
@@ -87,7 +87,8 @@ def find_executable() -> str:
     return ""
 
 
-def to_url(target: str, search_url: str) -> str:
+def to_url(target: str) -> str:
+    """Адрес страницы из того, что ввёл пользователь. Поиска здесь больше нет: он только в Алисе."""
     raw = target.strip()
     if re.match(r"^[a-z][a-z0-9+.-]*:", raw, re.I) and not re.match(r"^[\w.-]+:\d", raw):
         return raw
@@ -95,7 +96,7 @@ def to_url(target: str, search_url: str) -> str:
         return "http://" + raw
     if " " not in raw and re.search(r"\.[a-zа-я]{2,}(/|:|\?|$)", raw, re.I):
         return "https://" + raw
-    return search_url + urllib.parse.quote_plus(raw)
+    raise ToolError("это не адрес страницы — для поиска в интернете используйте alice ask")
 
 
 def safe_name(name: str) -> str:
@@ -371,7 +372,7 @@ async def run(m: BrowserManager, action: str, args: dict, ctx: Any) -> Any:  # n
     before = len(m.pages())
     if action == "open":
         target = get_str(args, "url").strip() or need(args, "query", "адрес или что искать")
-        url = to_url(target, str(m.get("browser.search_url", "https://duckduckgo.com/?q=")))
+        url = to_url(target)
         if get_bool(args, "new_tab"):
             page = m.page = await m.context.new_page()
         try:
@@ -462,7 +463,7 @@ async def run(m: BrowserManager, action: str, args: dict, ctx: Any) -> Any:  # n
         folder.mkdir(parents=True, exist_ok=True)
         url = get_str(args, "url").strip()
         if url:
-            response = await m.context.request.get(to_url(url, ""), timeout=180000)
+            response = await m.context.request.get(to_url(url), timeout=180000)
             if not response.ok:
                 raise ToolError(f"сервер ответил {response.status}")
             body = await response.body()
@@ -511,12 +512,13 @@ async def handler(action: str, args: dict, ctx: Any) -> Any:
 def register(reg: Any, app: Any) -> None:
     reg.add(Tool(
         "browser",
-        "Браузер агента: сайты со входом, кнопками и формами. open — адрес или поисковый запрос; в ответе "
+        "Браузер агента: сайты со входом, кнопками и формами. open — адрес страницы (URL или домен); "
+        "для поиска в интернете — alice ask. В ответе "
         "snapshot — элементы с номерами [ref]. click/type — по ref или target (подпись элемента; css=селектор); "
         "type: text, submit — нажать Enter. read — весь текст, screenshot — посмотреть глазами, "
         "tabs/tab/close_tab, back/forward, scroll, wait, download (url или target), eval — JavaScript. "
-        "Просто прочитать страницу дешевле через web fetch.",
-        {"open": A("Открываю {url}{query}", "read"), "snapshot": A("Смотрю страницу", "read"),
+        "Текст страницы — browser read; PDF и документы на диске — document.",
+        {"open": A("Открываю {url}", "read"), "snapshot": A("Смотрю страницу", "read"),
          "read": A("Читаю страницу", "read"), "click": A("Нажимаю {target}{text}{ref}"),
          "type": A("Ввожу «{text}»"), "press": A("Нажимаю клавишу {key}"), "scroll": A("Листаю страницу", "read"),
          "back": A("Назад", "read"), "forward": A("Вперёд", "read"), "tabs": A("Смотрю вкладки", "read"),

@@ -210,7 +210,7 @@ class SystemTest(unittest.IsolatedAsyncioTestCase):
 
     def test_select_budget(self) -> None:
         with mock.patch.object(win, "IS_WINDOWS", True):
-            reg = build_registry(None, ["computer", "windows", "apps", "files", "web", "system", "island", "shell"])
+            reg = build_registry(None, ["computer", "windows", "apps", "files", "alice", "system", "island", "shell"])
             picked = [s["function"]["name"] for s in reg.select("сделай погромче и поставь таймер на 5 минут", (), 1200)]
             self.assertIn("system", picked)
             self.assertIn("island", picked)

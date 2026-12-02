@@ -1,6 +1,6 @@
 """Command bar (Alt+Space): one line that launches apps, counts, converts, starts timers, opens sites and settings,
-searches the web or hands the request to the agent. Results are ranked by match quality and by how often the user
-picked them (table `launcher`)."""
+or hands the request to the agent. Results are ranked by match quality and by how often the user picked them
+(table `launcher`)."""
 from __future__ import annotations
 
 import ast
@@ -9,7 +9,6 @@ import math
 import operator
 import re
 import time
-import urllib.parse
 
 from .. import bus, config
 from . import Feature
@@ -73,7 +72,6 @@ URL_RE = re.compile(r"^(https?://\S+|(?:www\.)?[\w-]+(?:\.[\w-]+)*\.(?:ru|com|or
                     r"(?:/\S*)?)$", re.I)
 TIMER_RE = re.compile(r"^\s*(?:таймер|timer)\s+(.+)$", re.I)
 REMIND_RE = re.compile(r"^\s*(?:напомни|напоминание|remind)\s+(.+)$", re.I)
-WEB_RE = re.compile(r"^\s*(?:\?|g\s|гугл\s|найди в интернете\s|search\s)\s*(.+)$", re.I)
 
 
 def _eval(node: ast.AST) -> float:
@@ -225,10 +223,6 @@ class CommandBar(Feature):
         if m:
             items.append(item("remind", f"Напомнить: {m.group(1)}", "Создать напоминание",
                               {"type": "ask", "text": q}, 96, "bell"))
-        m = WEB_RE.match(q)
-        if m:
-            items.append(item("web", f"Найти в интернете: {m.group(1)}", "Браузер", {"type": "web", "query": m.group(1)},
-                              95, "globe"))
         if URL_RE.match(q):
             url = q if "://" in q else "https://" + q
             items.append(item("url", url, "Открыть сайт", {"type": "open", "target": url}, 94, "link", f"url:{url}"))
@@ -243,8 +237,6 @@ class CommandBar(Feature):
         items += await self.apps(q)
         items.append(item("ask", f"Спросить Эйдос: {q}", "Агент выполнит или ответит", {"type": "ask", "text": q}, 40,
                           "spark", "ask"))
-        items.append(item("web", f"Искать «{q}» в интернете", "Браузер", {"type": "web", "query": q}, 20, "globe",
-                          "web"))
         return self.rank(items)
 
     # ------------------------------------------------------------------ run
@@ -275,9 +267,6 @@ class CommandBar(Feature):
                 bus.emit("commandbar.ask", {"text": text})
                 self.app.background(self.app.agent.ask(text, source="commandbar"), "commandbar-ask")
             return {"ok": True, "asked": text}
-        if kind == "web":
-            base = self.settings.get("browser.search_url", "https://duckduckgo.com/?q=") or "https://duckduckgo.com/?q="
-            return await self._open(base + urllib.parse.quote_plus(str(action.get("query", ""))))
         if kind == "open":
             return await self._open(str(action.get("target", "")))
         if kind == "launch":

@@ -44,7 +44,7 @@ Frontend (Vite/JavaScript) ── WebSocket RPC/events ── Python CoreServer
 | `tests/` | Модульные и интеграционные проверки ядра |
 | `commit-tree/`, `scripts/Update-CommitTree.ps1` | Локальный просмотрщик истории коммитов в браузере (`Start-CommitTree.bat`) |
 
-Поиск в интернете, цепочка провайдеров и необязательное дополнение Firecrawl описаны в [docs/WEB_SEARCH.md](docs/WEB_SEARCH.md).
+Поиск в интернете (только через Алису), сессия, первый вход и селекторы описаны в [docs/ALICE_SEARCH.md](docs/ALICE_SEARCH.md).
 
 ## Жизненный цикл
 

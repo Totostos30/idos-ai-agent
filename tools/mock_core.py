@@ -36,7 +36,6 @@ def cfg() -> dict:
         "audio": {"silence_ms": 1300, "input_device": "Микрофон (USB Audio Device)"},
         "agent": {"auto_memory": True, "confirm_tools": "ask", "max_steps": 25},
         "models": {"stt": "groq:whisper-large-v3-turbo", "vision": ""},
-        "web": {"engine": "duckduckgo"},
         "capture": {"fps": 30, "quality": 80},
         "weather": {"city": "Казань", "units": "metric"},
         "clipboard": {"max_items": 20},

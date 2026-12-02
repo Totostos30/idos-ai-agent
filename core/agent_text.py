@@ -12,16 +12,19 @@ from .tools import META_TOOL
 from .util import clip
 
 TOOL_ALIASES = {
-    "browser": "web", "browser_search": "web", "search": "web", "web_search": "web", "websearch": "web",
-    "internet": "web", "open_url": "web", "fetch": "web",
+    # поиска, кроме Алисы, больше нет: «search», «найди» и т. п. ведут к alice
+    "search": "alice", "web_search": "alice", "websearch": "alice", "internet": "alice",
+    "browser_search": "alice", "search_web": "alice",
+    # открыть/прочитать адрес — это браузер, а не поиск
+    "open_url": "browser", "fetch": "browser",
     "python": "shell", "code_interpreter": "shell", "terminal": "shell", "powershell": "shell", "cmd": "shell",
     "window": "windows", "app": "apps", "file": "files", "remember": "memory",
 }
 
 
 def missing_tool_name(message: str, known: Any) -> str | None:
-    """Name of a registered tool from a provider error like "attempted to call tool 'web' which was not in
-    request.tools". Handles aliases and namespaced names (browser.search, web_search, functions.web)."""
+    """Name of a registered tool from a provider error like "attempted to call tool 'alice' which was not in
+    request.tools". Handles aliases and namespaced names (browser.search, web_search, functions.alice)."""
     m = re.search(r"(?:call(?:ed)?|use[ds]?)\s+(?:the\s+)?(?:tool|function)\s+['\"`]([^'\"`]+)['\"`]", message or "", re.I)
     if not m:
         return None
@@ -39,7 +42,7 @@ ALICE_RE = re.compile(r"\bалис\w*|\bнейро\b|нейросет|яндек
 
 
 def wants_alice(text: str) -> bool:
-    """The user asked for Yandex Alice/Alisa AI by name, so send the question there instead of web search."""
+    """The user asked for Yandex Alice/Alisa AI by name, so the question goes to the alice tool."""
     return bool(ALICE_RE.search(text or ""))
 
 

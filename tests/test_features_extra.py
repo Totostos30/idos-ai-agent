@@ -101,12 +101,12 @@ class CommandBarTest(unittest.TestCase):
             items = await bar.query("настрой bluetooth")
             self.assertIn("ms-settings:bluetooth", [i["action"].get("target") for i in items])
             items = await bar.query("что нового")
-            self.assertEqual({i["kind"] for i in items}, {"ask", "web"})
+            self.assertEqual({i["kind"] for i in items}, {"ask"})
             self.assertEqual(items[0]["kind"], "ask")
             for _ in range(5):
-                bar.remember("web")
+                bar.remember("ask")
             items = await bar.query("что нового")
-            self.assertEqual(items[0]["kind"], "web")  # picked often → ranked first
+            self.assertEqual(items[0]["kind"], "ask")
             with Events() as ev:
                 result = await bar.run({"type": "ask", "text": "открой блокнот"}, "ask")
                 await asyncio.sleep(0)

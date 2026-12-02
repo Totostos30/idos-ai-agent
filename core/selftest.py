@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
-import shutil
 import sys
 import tempfile
 
@@ -21,7 +20,6 @@ PACKAGES = [
     ("winrt.windows.media.ocr", "распознавание текста на экране", "pip install winrt-Windows.Media.Ocr", True),
     ("psutil", "процессы и сеть", "pip install psutil", False),
     ("pycaw", "громкость", "pip install pycaw comtypes", True),
-    ("ddgs", "поиск в интернете без ключа", "pip install ddgs", False),
     ("PIL", "картинки и скриншоты", "pip install Pillow", False),
     ("markitdown", "чтение документов", "pip install markitdown[docx,pdf,pptx,xlsx]", False),
     ("torch", "голос Silero", "README, раздел «Голос»", False),
@@ -62,10 +60,6 @@ def environment_checks() -> list[dict]:
         out.append(item("Папка данных", "ok", str(config.DATA)))
     except OSError as exc:
         out.append(item("Папка данных", "error", f"{config.DATA}: {exc}"))
-    firecrawl = shutil.which("firecrawl")
-    out.append(item("firecrawl", "ok" if firecrawl else "info",
-                    "дополнение поиска: запасной поиск и чтение «трудных» страниц" if firecrawl
-                    else "не установлен — поиск работает и без него (npm i -g firecrawl)"))
     return out
 
 
