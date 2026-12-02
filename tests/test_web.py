@@ -24,6 +24,8 @@ from core.router import RouterError  # noqa: E402
 from core.tools import Context, ToolError  # noqa: E402
 from core.tools import web  # noqa: E402
 
+REAL_FIRECRAWL_AVAILABLE = web.firecrawl_available  # до патча в setUpModule: проверяем настоящую реализацию
+
 ARTICLE = "<p>" + "Это длинный абзац статьи о погоде в Москве. " * 12 + "</p>"
 PAGE = ("<html><head><meta charset='windows-1251'><title>Погода — новости</title>"
         "<meta name='description' content='Краткое описание страницы'></head><body>"
@@ -118,13 +120,16 @@ def setUpModule():
     SERVER = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=SERVER.serve_forever, daemon=True).start()
     BASE = f"http://127.0.0.1:{SERVER.server_address[1]}"
-    SAVED.update(ddg=web.DDG_HTML, ddgs=web.search_ddgs)
+    SAVED.update(ddg=web.DDG_HTML, ddgs=web.search_ddgs, avail=web.firecrawl_available)
     web.DDG_HTML = BASE + "/ddg/html/"
     web.search_ddgs = _no_ddgs
+    # Firecrawl выключен по умолчанию: обычные тесты не должны ходить в сеть и тратить кредиты
+    web.firecrawl_available = lambda settings=None: False
 
 
 def tearDownModule():
     web.DDG_HTML, web.search_ddgs = SAVED["ddg"], SAVED["ddgs"]
+    web.firecrawl_available = SAVED["avail"]
     SERVER.shutdown()
 
 
@@ -205,6 +210,93 @@ class WebTest(unittest.TestCase):
         self.assertIn("Москва", asyncio.run(web.handler("fetch", {"url": BASE + "/data.json"}, ctx)))
         with self.assertRaises(ToolError):
             asyncio.run(web.handler("search", {}, ctx))
+
+
+class FirecrawlTest(unittest.TestCase):
+    """Firecrawl — дополнение: запасной поиск и чтение «трудных» страниц, а не замена цепочки."""
+
+    def setUp(self):
+        self.saved_avail = web.firecrawl_available
+        self.saved_run = web._firecrawl
+        self.calls: list[list[str]] = []
+        self.stdout = ""
+        web.firecrawl_available = lambda settings=None: True
+
+        def fake(args, timeout=web.FIRECRAWL_TIMEOUT, settings=None):
+            self.calls.append(list(args))
+            return self.stdout
+
+        web._firecrawl = fake
+        web._pages.clear()
+
+    def tearDown(self):
+        web.firecrawl_available = self.saved_avail
+        web._firecrawl = self.saved_run
+        web._pages.clear()
+
+    def test_search_parses_cli_json(self):
+        self.stdout = json.dumps({"data": {"web": [
+            {"title": "Сайт", "url": "https://site.ru/a", "description": "Описание"},
+            {"title": "Без ссылки"}]}})
+        rows = web.search_firecrawl("погода", 5)
+        self.assertEqual(rows, [{"title": "Сайт", "url": "https://site.ru/a", "snippet": "Описание", "date": ""}])
+        self.assertEqual(self.calls[0][:3], ["search", "погода", "--json"])
+
+    def test_search_news_uses_news_source(self):
+        self.stdout = json.dumps({"data": {"news": [
+            {"title": "Новость", "url": "https://n.ru/x", "date": "1 hour ago"}]}})
+        rows = web.search_firecrawl("новости", 3, news=True)
+        self.assertEqual(rows[0]["date"], "1 hour ago")
+        self.assertEqual(self.calls[0][-2:], ["--sources", "news"])
+
+    def test_search_provider_firecrawl_goes_first(self):
+        self.stdout = json.dumps({"data": {"web": [{"title": "F", "url": "https://f.ru", "description": "d"}]}})
+        provider, rows = web.search(FakeSettings(**{"web.search_provider": "firecrawl"}), "погода", 3)
+        self.assertEqual((provider, rows[0]["url"]), ("Firecrawl", "https://f.ru"))
+
+    def test_search_falls_back_to_firecrawl(self):
+        self.stdout = json.dumps({"data": {"web": [{"title": "F", "url": "https://f.ru", "description": "d"}]}})
+        provider, rows = web.search(FakeSettings(**{"web.searxng_url": BASE + "/searx"}), "пусто", 3)
+        self.assertEqual((provider, rows[0]["url"]), ("Firecrawl", "https://f.ru"))
+
+    def test_firecrawl_off_keeps_old_chain(self):
+        settings = FakeSettings(**{"web.searxng_url": BASE + "/searx", "web.firecrawl": "off"})
+        provider, rows = web.search(settings, "пусто", 3)
+        self.assertEqual((provider, len(rows)), ("DuckDuckGo HTML", 2))
+        self.assertEqual(self.calls, [])
+
+    def test_first_mode_puts_firecrawl_before_free_providers(self):
+        self.stdout = json.dumps({"data": {"web": [{"title": "F", "url": "https://f.ru", "description": "d"}]}})
+        settings = FakeSettings(**{"web.searxng_url": BASE + "/searx", "web.firecrawl": "first"})
+        provider, _rows = web.search(settings, "погода", 3)
+        self.assertEqual(provider, "Firecrawl")
+
+    def test_read_page_uses_firecrawl_for_thin_pages(self):
+        self.stdout = "Подробный текст страницы. " * 20
+        text = web.read_page(BASE + "/tiny.html", settings=FakeSettings(**{"web.firecrawl": "auto"}))
+        self.assertIn("Подробный текст", text)
+        self.assertEqual(self.calls[0][:2], ["scrape", BASE + "/tiny.html"])
+
+    def test_read_page_falls_back_on_http_error(self):
+        self.stdout = "Страница через Firecrawl. " * 20
+        text = web.read_page(BASE + "/forbidden", settings=FakeSettings(**{"web.firecrawl": "auto"}))
+        self.assertIn("через Firecrawl", text)
+        self.assertEqual(self.calls[0][:2], ["scrape", BASE + "/forbidden"])
+
+    def test_read_page_keeps_original_error_when_firecrawl_fails(self):
+        self.stdout = "мало"  # Firecrawl «ничего не дал» → ToolError, наружу идёт исходная ошибка
+        with self.assertRaises(ToolError) as ctx:
+            web.read_page(BASE + "/forbidden", settings=FakeSettings(**{"web.firecrawl": "auto"}))
+        self.assertIn("403", str(ctx.exception))
+
+    def test_without_settings_firecrawl_is_off(self):
+        # прямые вызовы (тесты, RPC-обвязка) не должны внезапно включать платный путь
+        with self.assertRaises(ToolError):
+            web.read_page(BASE + "/forbidden")
+
+    def test_available_checks_custom_path(self):
+        missing = str(pathlib.Path(TMP) / "no-such-firecrawl.exe")
+        self.assertFalse(REAL_FIRECRAWL_AVAILABLE(FakeSettings(**{"web.firecrawl_cmd": missing})))
 
 
 if __name__ == "__main__":

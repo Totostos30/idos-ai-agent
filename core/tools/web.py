@@ -7,6 +7,8 @@ import json
 import logging
 import os
 import re
+import shutil
+import subprocess
 import time
 import urllib.error
 import urllib.parse
@@ -26,6 +28,9 @@ MAX_BYTES = 6_000_000
 CACHE_SECONDS = 600
 DDG_HTML = "https://html.duckduckgo.com/html/"
 DEEP_CHAIN = ["groq:openai/gpt-oss-120b", "groq:openai/gpt-oss-20b"]
+FIRECRAWL_TIMEOUT = 45
+FIRECRAWL_OFF = ("off", "false", "0", "no", "нет", "выкл")
+_CREATE_NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW: CLI не мигает консолью на Windows
 META_CHARSET = re.compile(rb"""<meta[^>]+charset=["']?([\w-]+)""", re.I)
 _pages: dict[str, tuple[float, str]] = {}
 
@@ -187,18 +192,52 @@ def to_text(final: str, ctype: str, body: bytes, charset: str) -> str:
     raise ToolError(f"по ссылке файл ({ctype}), а не страница; скачайте его через browser download")
 
 
-def read_page(url: str, start: int = 0) -> str:
+def read_page(url: str, start: int = 0, settings: Any = None) -> str:
     url = normalize_url(url)
     now = time.time()
     cached = _pages.get(url)
     if cached and now - cached[0] < CACHE_SECONDS:
         text = cached[1]
     else:
-        text = to_text(*fetch_url(url))
+        text = page_text(url, settings)
         _pages[url] = (now, text)
         while len(_pages) > 24:
             _pages.pop(next(iter(_pages)))
     return chunk(text, start, LIMIT)
+
+
+def page_text(url: str, settings: Any = None) -> str:
+    """Страница своим читалком; если он не справился — Firecrawl (когда включён).
+
+    Свой путь бесплатный и покрывает обычные HTML/JSON/PDF. Firecrawl берём только
+    там, где он действительно нужен: сервер ответил 401/403/429/редиректом или HTML
+    оказался пустым (страница строится скриптами). Это платные кредиты, поэтому по
+    умолчанию Firecrawl — последний шанс, а не основной путь."""
+    firecrawl = firecrawl_allowed(settings)
+    try:
+        final, ctype, body, charset = fetch_url(url)
+    except ToolError as exc:
+        if not firecrawl:
+            raise
+        log.info("web: %s не открылся (%s) — пробую Firecrawl", url, first_line(exc))
+        try:
+            return fetch_firecrawl(url, settings)
+        except ToolError as fallback:
+            # исходная ошибка полезнее (в ней подсказка про browser open), Firecrawl — только лог
+            log.info("web: Firecrawl не помог для %s: %s", url, first_line(fallback))
+            raise exc from None
+    text = to_text(final, ctype, body, charset)
+    html = "html" in (ctype or "") or body.lstrip()[:1] == b"<"
+    if firecrawl and html and len(text) < 400:
+        log.info("web: %s дал мало текста (%d) — пробую Firecrawl", url, len(text))
+        try:
+            rich = fetch_firecrawl(url, settings)
+        except ToolError as exc:
+            log.info("web: Firecrawl не помог для %s: %s", url, first_line(exc))
+        else:
+            if len(rich) > len(text):
+                return rich
+    return text
 
 
 # ---------------------------------------------------------------- search providers
@@ -300,6 +339,112 @@ def search_ddg_html(query: str, limit: int, region: str) -> list[dict]:
             for r in rows[:limit]]
 
 
+# ---------------------------------------------------------------- Firecrawl (дополнение)
+
+def firecrawl_cmd(settings: Any = None) -> str:
+    """Путь к CLI: настройка web.firecrawl_cmd, переменная FIRECRAWL_CMD или «firecrawl» из PATH."""
+    custom = ""
+    try:
+        custom = str(settings.get("web.firecrawl_cmd", "") or "") if settings is not None else ""
+    except Exception:  # noqa: BLE001 - настройки могут быть заглушкой в тестах
+        custom = ""
+    return custom or os.environ.get("FIRECRAWL_CMD", "") or "firecrawl"
+
+
+def firecrawl_available(settings: Any = None) -> bool:
+    """Есть ли CLI Firecrawl (наличие файла/команды, без запуска и без кредитов)."""
+    cmd = firecrawl_cmd(settings)
+    if os.path.isabs(cmd) or os.sep in cmd or (os.altsep and os.altsep in cmd):
+        return os.path.isfile(cmd)
+    return shutil.which(cmd) is not None
+
+
+def firecrawl_mode(settings: Any = None) -> str:
+    try:
+        value = settings.get("web.firecrawl", "auto") if settings is not None else "auto"
+    except Exception:  # noqa: BLE001
+        value = "auto"
+    return str(value or "auto").strip().lower()
+
+
+def firecrawl_allowed(settings: Any = None) -> bool:
+    """Firecrawl включён настройкой и установлен. Без настроек (тесты, прямые вызовы) — выключен."""
+    if settings is None or firecrawl_mode(settings) in FIRECRAWL_OFF:
+        return False
+    return firecrawl_available(settings)
+
+
+def _firecrawl(args: list[str], timeout: float = FIRECRAWL_TIMEOUT, settings: Any = None) -> str:
+    """Запустить CLI и вернуть stdout. Ошибки — ToolError: цепочка провайдеров пойдёт дальше.
+
+    На Windows npm-обёртка — это firecrawl.cmd, а CreateProcess по «голому» имени ищет
+    только .exe, поэтому путь обязательно резолвим через shutil.which."""
+    cmd = firecrawl_cmd(settings)
+    if not (os.path.isabs(cmd) or os.sep in cmd or (os.altsep and os.altsep in cmd)):
+        cmd = shutil.which(cmd) or cmd
+    options: dict[str, Any] = {"capture_output": True, "text": True, "encoding": "utf-8",
+                               "errors": "replace", "timeout": timeout}
+    if os.name == "nt":
+        options["creationflags"] = _CREATE_NO_WINDOW
+    try:
+        proc = subprocess.run([cmd, *args], **options)  # noqa: S603 - запускаем свой CLI по настройке
+    except FileNotFoundError as exc:
+        raise ToolError(f"firecrawl не установлен ({cmd})") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise ToolError(f"firecrawl не ответил за {int(timeout)} с") from exc
+    except OSError as exc:
+        raise ToolError("firecrawl не запустился: " + first_line(exc)) from exc
+    if proc.returncode != 0:
+        detail = (proc.stderr or "").strip() or (proc.stdout or "").strip() or f"код {proc.returncode}"
+        raise ToolError("firecrawl: " + first_line(RuntimeError(detail)))
+    return proc.stdout or ""
+
+
+def search_firecrawl(query: str, limit: int, news: bool = False, settings: Any = None) -> list[dict]:
+    """Поиск через Firecrawl CLI. Возвращает те же строки, что и остальные провайдеры."""
+    args = ["search", query, "--json", "--limit", str(limit)]
+    if news:
+        args += ["--sources", "news"]
+    raw = _firecrawl(args, FIRECRAWL_TIMEOUT, settings)
+    start = raw.find("{")
+    if start < 0:
+        raise ToolError("firecrawl: пустой ответ поиска")
+    try:
+        data = json.loads(raw[start:])
+    except ValueError as exc:
+        raise ToolError("firecrawl: не разобрал JSON ответа") from exc
+    grouped = data.get("data") or {}
+    rows = (grouped.get("news") if news else grouped.get("web")) or []
+    out = []
+    for row in rows:
+        url = str(row.get("url") or "")
+        if not url:
+            continue
+        out.append({"title": str(row.get("title") or ""), "url": url,
+                    "snippet": str(row.get("description") or row.get("snippet") or ""),
+                    "date": str(row.get("date") or "")})
+    return out[:limit]
+
+
+def fetch_firecrawl(url: str, settings: Any = None) -> str:
+    """Прочитать «трудную» страницу через Firecrawl: markdown, который отдаёт CLI."""
+    text = _firecrawl(["scrape", url, "--format", "markdown"], FIRECRAWL_TIMEOUT * 2, settings).strip()
+    if len(text) < 200:
+        raise ToolError("firecrawl вернул слишком мало текста")
+    return f"{url}\n\n{text}"
+
+
+def _firecrawl_order(query: str, limit: int, news: bool, settings: Any, provider: str,
+                     mode: str, enabled: bool) -> tuple[list[tuple[str, Any]], list[tuple[str, Any]]]:
+    """(в начало цепочки, перед DDG HTML): «first» — первым, иначе как запасной вариант."""
+    entry = ("Firecrawl", lambda: search_firecrawl(query, limit, news, settings))
+    if provider == "firecrawl" or (enabled and mode == "first"):
+        return [entry], []
+    if enabled:
+        return [], [entry]
+    return [], []
+
+
 def search(settings: Any, query: str, limit: int = 6, news: bool = False) -> tuple[str, list[dict]]:
     def get(key: str, default: Any = "") -> Any:
         value = settings.get(key, default) if settings is not None else default
@@ -310,7 +455,9 @@ def search(settings: Any, query: str, limit: int = 6, news: bool = False) -> tup
     tavily = str(get("web.tavily_key", "") or os.environ.get("TAVILY_API_KEY", ""))
     brave = str(get("web.brave_key", "") or os.environ.get("BRAVE_API_KEY", ""))
     searx = str(get("web.searxng_url", "") or "")
-    order: list[tuple[str, Any]] = []
+    head, tail = _firecrawl_order(query, limit, news, settings, provider, firecrawl_mode(settings),
+                                  firecrawl_allowed(settings))
+    order: list[tuple[str, Any]] = list(head)
     if provider in ("tavily", "auto") and tavily and not news:
         order.append(("Tavily", lambda: search_tavily(query, limit, tavily)))
     if provider in ("brave", "auto") and brave and not news:
@@ -318,6 +465,7 @@ def search(settings: Any, query: str, limit: int = 6, news: bool = False) -> tup
     if provider in ("searxng", "auto") and searx:
         order.append(("SearXNG", lambda: search_searxng(query, limit, searx, news)))
     order.append(("DuckDuckGo", lambda: search_ddgs(query, limit, region, news)))
+    order.extend(tail)
     if not news:
         order.append(("DuckDuckGo HTML", lambda: search_ddg_html(query, limit, region)))
     errors = []
@@ -364,7 +512,8 @@ async def handler(action: str, args: dict, ctx: Any) -> Any:
         provider, rows = await asyncio.to_thread(search, settings, query, limit, action == "news")
         return format_results(provider, rows)
     if action == "fetch":
-        return await asyncio.to_thread(read_page, need(args, "url"), max(0, get_int(args, "start", 0) or 0))
+        return await asyncio.to_thread(read_page, need(args, "url"),
+                                       max(0, get_int(args, "start", 0) or 0), settings)
     if action == "deep":
         query = need(args, "query", "вопрос")
         try:
@@ -384,6 +533,7 @@ def register(reg: Any, app: Any) -> None:
         "web",
         "Интернет без браузера: search — поиск, news — новости, fetch — прочитать страницу или PDF по url "
         "(start — продолжить), deep — сложный вопрос: модель сама ищет и читает источники (дорого по лимитам). "
+        "Если страница не открылась или пустая, fetch при включённом Firecrawl читает её через него. "
         "Если на сайте нужно нажимать или входить — browser.",
         {"search": A("Ищу в интернете: {query}", "read"), "news": A("Ищу новости: {query}", "read"),
          "fetch": A("Читаю {url}", "read"), "deep": A("Исследую: {query}", "read")},

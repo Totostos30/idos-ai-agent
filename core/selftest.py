@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import shutil
 import sys
 import tempfile
 
@@ -61,6 +62,10 @@ def environment_checks() -> list[dict]:
         out.append(item("Папка данных", "ok", str(config.DATA)))
     except OSError as exc:
         out.append(item("Папка данных", "error", f"{config.DATA}: {exc}"))
+    firecrawl = shutil.which("firecrawl")
+    out.append(item("firecrawl", "ok" if firecrawl else "info",
+                    "дополнение поиска: запасной поиск и чтение «трудных» страниц" if firecrawl
+                    else "не установлен — поиск работает и без него (npm i -g firecrawl)"))
     return out
 
 

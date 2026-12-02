@@ -44,6 +44,8 @@ Frontend (Vite/JavaScript) ── WebSocket RPC/events ── Python CoreServer
 | `tests/` | Модульные и интеграционные проверки ядра |
 | `commit-tree/`, `scripts/Update-CommitTree.ps1` | Локальный просмотрщик истории коммитов в браузере (`Start-CommitTree.bat`) |
 
+Поиск в интернете, цепочка провайдеров и необязательное дополнение Firecrawl описаны в [docs/WEB_SEARCH.md](docs/WEB_SEARCH.md).
+
 ## Жизненный цикл
 
 1. `Start-IDOS.ps1` задаёт корень проекта; при наличии `tools\gigastt\bin\gigastt.exe` и свободного порта запускает локальное распознавание речи.

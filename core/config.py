@@ -71,6 +71,7 @@ DEFAULTS: dict[str, Any] = {
             "anymodel:am/nemotron-3-ultra-550b-a55b",
         ],
         "fast": "groq:openai/gpt-oss-120b",
+        "timeout": 45,  # таймаут одного запроса к модели, с (плохой VPN -> «провайдер не отвечает»)
         "force": "",  # "" = Auto (активная + резервные), иначе только эта модель, без переключений
         "vision": "groq:qwen/qwen3.8-27b",
         # Models matching these substrings are used only to read images (Qwen ignores tool-use rules).
@@ -217,7 +218,10 @@ DEFAULTS: dict[str, Any] = {
         "vpn_ip_lookup": True,
         "downloads": True,
     },
-    "web": {"search_provider": "auto", "searxng_url": "", "region": "ru-ru", "tavily_key": "", "brave_key": ""},
+    "web": {"search_provider": "auto", "searxng_url": "", "region": "ru-ru", "tavily_key": "", "brave_key": "",
+            # Firecrawl — дополнение к бесплатным поисковикам: auto = фолбэк для поиска и «трудных»
+            # страниц, first = пробовать первым, off = не использовать (2 кредита/поиск, 1/страница)
+            "firecrawl": "auto", "firecrawl_cmd": ""},
     "browser": {"channel": "msedge", "cdp_url": "", "headless": False, "executable": "",
                 "search_url": "https://duckduckgo.com/?q=",
                 "user_data_dir": "",  # каталог с профилями (для Яндекс.Браузера — ...\\User Data); пусто — профиль IDOS

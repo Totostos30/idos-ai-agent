@@ -74,6 +74,7 @@ const SETTING_LABELS = {
   "integrations.calendar_url": "Адрес iCal (Google Календарь)", "integrations.downloads_folder": "Папка загрузок",
   "web.search_provider": "Поисковик", "web.searxng_url": "Адрес SearXNG", "web.region": "Регион поиска",
   "web.tavily_key": "Ключ Tavily", "web.brave_key": "Ключ Brave",
+  "web.firecrawl": "Firecrawl (auto/first/off)", "web.firecrawl_cmd": "Путь к firecrawl",
   "browser.channel": "Канал браузера", "browser.cdp_url": "Адрес CDP", "browser.headless": "Без окна",
   "browser.executable": "Путь к браузеру", "browser.search_url": "Адрес поиска",
   "browser.user_data_dir": "Каталог профилей", "browser.profile_directory": "Каталог профиля",
