@@ -14,7 +14,7 @@ from . import prompts
 from .bus import bus
 from .llm import Cancelled
 from .router import ContextTooLong, Exhausted, ProviderDown, RouterError, ToolCallFailed, estimate_tokens
-from .tools import Aborted, Context, Result
+from .tools import Aborted, Context, FinalAnswer, Result
 from .tools import META_TOOL
 from .util import clip
 
@@ -40,6 +40,7 @@ class Run:
     history_len: int = 0
     actions: list[str] = field(default_factory=list)
     facts: dict[str, str] = field(default_factory=dict)  # name.action -> ok|error: что реально подтвердили инструменты
+    spoken: bool = False  # ответ уже озвучен инструментом (alice), повторно не читаем
     steer: list[str] = field(default_factory=list)
     enabled: set[str] = field(default_factory=set)
     spec: str = ""
@@ -195,6 +196,10 @@ class Agent:
             final = await self._execute(run)
         except (Aborted, Cancelled, asyncio.CancelledError):
             ok, final = False, "Остановлено."
+        except FinalAnswer as exc:
+            # инструмент сам сформировал ответ (alice): ход закончен, текст уже озвучен при необходимости
+            ok, final = True, exc.text
+            run.spoken = bool(exc.spoken)
         except ProviderDown as exc:
             ok, final = False, str(exc)
         except Exhausted as exc:
@@ -563,7 +568,21 @@ class Agent:
             self._set_state("acting", label)
         ctx = Context(app=self.app, chat_id=run.chat_id, cancel=run.cancel, step_id=step_id, request=run.text)
         started = time.perf_counter()
-        result = await tools.run(name, args, ctx)
+        try:
+            result = await tools.run(name, args, ctx)
+        except FinalAnswer as exc:
+            # Инструмент сам дал окончательный ответ (alice): шаг фиксируем, ход завершаем.
+            # Модель текст не получает — он попадёт только в историю как ответ ассистента.
+            took = round((time.perf_counter() - started) * 1000, 1)
+            bus.emit("agent.step", {**step, "status": "ok", "preview": clip(exc.text, 280), "ms": took})
+            run.actions.append(
+                f"{name}.{action} {short_args(args, 60)} → ok".replace("  ", " "))
+            try:
+                self.db.log_action(run.chat_id, f"{name}.{action}", args, exc.text, True)
+            except Exception:  # noqa: BLE001
+                log.debug("log_action failed", exc_info=True)
+            self._set_state("thinking", "Думаю…")
+            raise
         took = round((time.perf_counter() - started) * 1000, 1)
         registered = getattr(tools, "tools", {}).get(name)
         acted = action or (next(iter(registered.actions), "") if registered is not None else "")
@@ -702,13 +721,19 @@ class Agent:
     # --- voice --------------------------------------------------------------------------------------
 
     async def _speak(self, text: str, run: Run) -> None:
+        tts = getattr(self.app, "tts", None)
+        if getattr(run, "spoken", False):
+            # Ответ уже озвучен инструментом (Алиса): повторно не читаем, но гибернация
+            # должна дождаться окончания уже начатой речи.
+            if tts is not None:
+                await self._await_speech(tts)
+            return
         mode = str(self.settings.get("voice.speak_replies", "always") or "always")
         if mode == "never" or (mode == "voice" and run.source != "voice"):
             return
-        tts = getattr(self.app, "tts", None)
         if tts is None:
             return
-        speech = speech_part(text, int(self.settings.get("voice.max_speech_chars", 700) or 700))
+        speech = speech_part(text)
         if not speech:
             return
         try:

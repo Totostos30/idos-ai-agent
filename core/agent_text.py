@@ -142,12 +142,13 @@ _DETAILS_RE = re.compile(
     r"(?:источник\w*|ссылк\w*|подробност\w*|подробнее|детал\w*|примечан\w*)\s*:)", re.I)
 
 
-def speech_part(text: str, limit: int = 700) -> str:
+def speech_part(text: str, limit: int | None = None) -> str:
     """Озвучиваемые абзацы: обычный текст до первого списка/таблицы/кода.
 
     Раньше брался ровно первый абзац, и ответ, разбитый пустой строкой на два
     обычных абзаца, терял половину. Теперь читаем все обычные абзацы подряд, а на
     «подробностях» (список, таблица, код, цитата, блок источников) останавливаемся.
+    limit=None — без обрезки по количеству символов (озвучка целиком).
     """
     blocks = [b.strip() for b in re.split(r"\n\s*\n", (text or "").strip()) if b.strip()]
     if not blocks:
@@ -162,7 +163,7 @@ def speech_part(text: str, limit: int = 700) -> str:
     if not spoken:
         spoken = [_speech_block(blocks[0])]  # ответ целиком из списка — читаем хотя бы начало
     speech = " ".join(spoken)
-    if len(speech) > limit:
+    if limit and len(speech) > limit:
         cut = speech[:limit]
         end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
         speech = cut[:end + 1] if end > limit * 0.4 else cut.rsplit(" ", 1)[0] + "…"

@@ -17,7 +17,7 @@ TMP = pathlib.Path(tempfile.mkdtemp(prefix="idos-alice-"))
 os.environ.setdefault("IDOS_HOME", str(TMP))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from core.tools import Context, ToolError, build_registry  # noqa: E402
+from core.tools import Context, FinalAnswer, ToolError, build_registry  # noqa: E402
 from core.tools import alice  # noqa: E402
 from unittest import mock  # noqa: E402
 
@@ -33,6 +33,15 @@ class FakeSettings:
 class App:
     def __init__(self, **settings):
         self.settings = FakeSettings(settings)
+
+
+class FakeTTS:
+    def __init__(self) -> None:
+        self.said: list[str] = []
+
+    async def say(self, text, interrupt=True):
+        self.said.append(text)
+        return True
 
 
 class FakeNode:
@@ -191,15 +200,16 @@ class ComposeTest(unittest.TestCase):
         question = "где ближайшая булочная?"
         plain = alice.build_query(App(), question)
         self.assertTrue(plain.startswith(question))
-        self.assertIn("Отвечай максимально кратко и лаконично", plain)
+        self.assertIn("одним коротким абзацем", plain)
+        self.assertIn("Запрещены списки", plain)
         composed = alice.build_query(App(**{"alice.home_address": "Москва, Тверская 1"}), question)
         self.assertIn("Москва, Тверская 1", composed)
         self.assertIn(question, composed)
-        self.assertTrue(composed.endswith("Отвечай максимально кратко и лаконично."))
+        self.assertTrue(composed.endswith(alice.ANSWER_RULES))
 
     def test_brevity_suffix_is_always_appended(self):
         out = alice.build_query(App(), "погода")
-        self.assertTrue(out.endswith("Отвечай максимально кратко и лаконично."))
+        self.assertTrue(out.endswith(alice.ANSWER_RULES))
         self.assertFalse(out.startswith("Пользователь живёт"))
 
     def test_pick_answer_prefers_the_question_echo(self):
@@ -283,7 +293,14 @@ class AskFlowTest(SlowTests):
         page = FakePage()
         state = alice.Alice(FakeSettings(), FakeManager(page))
         page.closed = True
-        self.assertEqual(run(state._wait_answer(page, "вопрос", 0, 30)), "")
+        self.assertEqual(run(state._wait_answer(page, "вопрос", [], 30)), "")
+
+    def test_pick_answer_prefers_the_last_block(self):
+        # после перерисовки страницы в выдаче есть старые ответы: новый — последний
+        texts = ["Старый ответ про JAS 1126, довольно длинный.", "4"]
+        self.assertEqual(alice.pick_answer(texts, "сколько будет 2 плюс 2?", prefer_last=True), "4")
+        self.assertEqual(alice.pick_answer(texts, "сколько будет 2 плюс 2?"),
+                         "Старый ответ про JAS 1126, довольно длинный.")
 
     def test_new_chat_navigates_to_chat_url(self):
         page = FakePage()
@@ -386,23 +403,48 @@ class CaptchaTest(SlowTests):
 
 
 class HandlerTest(unittest.TestCase):
-    def test_ask_keeps_the_browser_open(self):
+    def test_ask_speaks_and_raises_final_answer(self):
         page = FakePage()
         manager = FakeManager(page)
         state = alice.Alice(FakeSettings(), manager)
         app = App()
         app.alice = state
+        app.tts = FakeTTS()
 
         async def fake_ask(self, question, timeout=None):
-            return "ответ"
+            return "Алиса: ответ."
 
         async def call():
             with mock.patch.object(alice.Alice, "ask", fake_ask):
-                return await alice.handler("ask", {"question": "где булочная?"},
-                                           Context(app=app, cancel=asyncio.Event()))
+                with self.assertRaises(FinalAnswer) as caught:
+                    await alice.handler("ask", {"question": "где булочная?"},
+                                        Context(app=app, cancel=asyncio.Event()))
+                return caught.exception
 
-        self.assertEqual(run(call()), "ответ")
+        final = run(call())
+        self.assertEqual(final.text, "Алиса: ответ.")
+        self.assertTrue(final.spoken)
+        self.assertEqual(app.tts.said, ["Алиса: ответ."])
         self.assertEqual(manager.closed, 0)
+
+    def test_speak_never_suppresses_voice(self):
+        app = App(**{"voice.speak_replies": "never"})
+        app.alice = alice.Alice(app.settings, FakeManager(FakePage()))
+        app.tts = FakeTTS()
+
+        async def fake_ask(self, question, timeout=None):
+            return "Ответ."
+
+        async def call():
+            with mock.patch.object(alice.Alice, "ask", fake_ask):
+                with self.assertRaises(FinalAnswer) as caught:
+                    await alice.handler("ask", {"question": "вопрос"}, Context(app=app, cancel=asyncio.Event()))
+                return caught.exception
+
+        final = run(call())
+        self.assertEqual(final.text, "Ответ.")
+        self.assertFalse(final.spoken)
+        self.assertEqual(app.tts.said, [])
 
     def test_empty_question_is_rejected(self):
         async def call():

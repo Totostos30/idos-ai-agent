@@ -41,7 +41,7 @@ const SETTING_LABELS = {
   "voice.silero_speaker": "Голос Silero", "voice.sample_rate": "Частота сэмплов", "voice.device": "Устройство (cpu/gpu)",
   "voice.rate": "Скорость речи", "voice.volume": "Громкость речи", "voice.stt": "Распознавание речи",
   "voice.stt_url": "Адрес STT-сервера", "voice.silence_ms": "Пауза конца речи, мс",
-  "voice.max_speech_chars": "Максимум символов речи", "voice.lexicon": "Словарь произношения",
+  "voice.lexicon": "Словарь произношения",
   "island.theme": "Тема островка", "island.scale": "Масштаб", "island.opacity_collapsed": "Прозрачность в покое",
   "island.opacity_open": "Прозрачность раскрытым", "island.character": "Характер жидкости",
   "island.auto_hide": "Скрываться в покое", "island.auto_hide_delay": "Задержка скрытия, с",

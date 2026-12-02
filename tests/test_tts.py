@@ -154,6 +154,15 @@ class ManagerTest(unittest.TestCase):
         legacy = FakeSettings(**{"voice.tts_engine": "edge", "voice.fallback": "windows"})
         self.assertEqual([e.name for e in build_engines(legacy)], ["silero"])
 
+    def test_long_text_is_not_clipped(self):
+        engine = FakeEngine("silero")
+        tts = TTS(FakeSettings(**{"voice.max_speech_chars": 50}), engines=[engine], player=FakePlayer(), emit=quiet)
+        asyncio.run(tts.say("Первое предложение. " * 20, wait=True))
+        spoken = " ".join(engine.calls)
+        self.assertNotIn("…", spoken)
+        self.assertIn("Первое предложение.", spoken)
+        self.assertGreater(sum(len(chunk) for chunk in engine.calls), 200)
+
     def test_wav_helpers(self):
         audio = Audio(tone(0.5), "wav")
         self.assertAlmostEqual(audio.duration, 0.5, places=2)

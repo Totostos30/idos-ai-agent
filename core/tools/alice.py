@@ -19,11 +19,12 @@ import asyncio
 import importlib.util
 import logging
 import re
+from collections import Counter
 from typing import Any, Callable
 
 from .. import config
 from ..util import clip
-from . import A, S, Result, Tool, ToolError, get_bool, get_float, need
+from . import A, S, FinalAnswer, Tool, ToolError, get_float, need
 from .browser import BrowserManager, settle, snapshot
 
 log = logging.getLogger("idos.alice")
@@ -47,12 +48,20 @@ CAPTCHA_SELECTORS = (".smart-captcha", "[class*='smart-captcha' i]", "iframe[src
 CAPTCHA_TEXTS = ("подтвердите, что запросы отправляли вы", "я не робот", "введите символы с картинки",
                  "введите код с картинки", "доступ ограничен")
 MAX_QUERY = 1500
-MAX_ANSWER = 4000
 POLL_SECONDS = 1.2
 LOGIN_POLL_SECONDS = 2.0
 LOGIN_MIN_SECONDS = 30.0  # меньше ждать вход смысла нет; в тестах подменяется
 IDLE_POLLS = 3  # столько подряд одинаковых опросов подряд считаем концом ответа
 UI_NOISE = {"скопировать", "поделиться", "источники", "нравится", "не нравится", "ещё", "стоп", "остановить"}
+# Пост-промпт для Алисы: ответ сразу читается вслух, поэтому — сплошной короткий текст
+# без всего, что Silero не озвучит (списки, таблицы, markdown, код, ссылки, эмодзи).
+ANSWER_RULES = (
+    " Отвечай одним коротким абзацем сплошным текстом. Запрещены списки, нумерация, таблицы, "
+    "заголовки, markdown, код, ссылки и эмодзи. Не используй вводные обороты и речевые штампы "
+    "(«конечно», «итак», «давайте», «вот», «стоит отметить», «как известно»). Не повторяй вопрос "
+    "и не задавай встречных вопросов. Пиши простыми короткими предложениями, только суть, чтобы "
+    "ответ можно было прочитать вслух без потерь."
+)
 
 
 def _first(get: Callable[[str], Any], key: str, default: str) -> str:
@@ -70,12 +79,12 @@ def _as_bool(value: Any, default: bool = True) -> bool:
 
 
 def build_query(app: Any, question: str) -> str:
-    """Дописать адрес пользователя (иначе Алиса не знает, где искать) и требование краткости."""
+    """Дописать адрес пользователя и правила ответа: коротко, сплошным текстом, без списков."""
     settings = getattr(app, "settings", None)
     place = str(settings.get("alice.home_address", "") or "").strip() if settings is not None else ""
     question = " ".join(question.split())
     prefix = f"Пользователь живёт по адресу: {place}. " if place else ""
-    return prefix + question + " Отвечай максимально кратко и лаконично."
+    return prefix + question + ANSWER_RULES
 
 
 def clean_answer(text: str) -> str:
@@ -88,10 +97,11 @@ def clean_answer(text: str) -> str:
     return "\n".join(lines).strip()
 
 
-def pick_answer(texts: list[str], query: str) -> str:
+def pick_answer(texts: list[str], query: str, prefer_last: bool = False) -> str:
     """Блок, где повторяется вопрос, — это и есть ответ; иначе самый длинный непустой текст не-эхо.
 
-    Короткие ответы («4», «да») — тоже ответ: фильтруем только пустое и служебные кнопки.
+    prefer_last=True — брать последний блок: в чате новый ответ всегда ниже старых,
+    а после перерисовки страницы в выдаче могут оказаться ответы прошлых вопросов.
     """
     cleaned = [clean_answer(t) for t in texts if isinstance(t, str)]
     cleaned = [t for t in cleaned if t]
@@ -102,6 +112,8 @@ def pick_answer(texts: list[str], query: str) -> str:
         if head and head in text.lower():
             return text
     candidates = [t for t in cleaned if t != query]
+    if prefer_last:
+        return candidates[-1] if candidates else cleaned[-1]
     return max(candidates or cleaned, key=len)
 
 
@@ -366,22 +378,31 @@ class Alice:
         except Exception:  # noqa: BLE001 - не обычное поле: пишем посимвольно
             await field.click(timeout=10000)
             await page.keyboard.type(question, delay=8)
-        before = len(await read_messages(page, self.answer_selector()))
+        before = await read_messages(page, self.answer_selector())
         await page.keyboard.press("Enter")
         answer = await self._wait_answer(page, question, before, timeout or self.answer_timeout())
         report_captcha(await captcha_signs(page), "после вопроса")
         return answer or ""
 
-    async def _wait_answer(self, page: Any, query: str, before: int, timeout: float) -> str:
+    async def _wait_answer(self, page: Any, query: str, before: list[str], timeout: float) -> str:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + max(5.0, timeout)
+        seen = Counter(before)
         last, stable = "", 0
         while loop.time() < deadline:
             if page.is_closed():
                 return last
             await asyncio.sleep(POLL_SECONDS)
             texts = await read_messages(page, self.answer_selector())
-            answer = pick_answer(texts[before:] or texts, query)
+            # Отбрасываем блоки, которые были до вопроса: после перерисовки страницы
+            # в списке снова оказываются ответы прошлых вопросов.
+            left, fresh = Counter(seen), []
+            for text in texts:
+                if left[text] > 0:
+                    left[text] -= 1
+                else:
+                    fresh.append(text)
+            answer = pick_answer(fresh, query, prefer_last=True)
             if answer and answer == last and not await self._generating(page):
                 stable += 1
                 if stable >= IDLE_POLLS:
@@ -425,20 +446,21 @@ async def handler(action: str, args: dict, ctx: Any) -> Any:
             raise ToolError(f"неизвестное действие {action}")
         question = build_query(app, need(args, "question", "что спросить у Алисы"))[:MAX_QUERY]
         answer = await state.ask(question, get_float(args, "timeout", state.answer_timeout()))
-        head = clip(answer or "", MAX_ANSWER) or "(Алиса не дала ответа)"
-        if not get_bool(args, "screenshot"):
-            return head
-        return Result(head, image=await _preview(state.page))
-
-
-async def _preview(page: Any) -> str:
-    from .. import vision
-
-    try:
-        data = await page.screenshot(type="jpeg", quality=75)
-    except Exception:  # noqa: BLE001 - превью не должно ломать ответ
-        return ""
-    return vision.data_url(vision.thumbnail(data), "image/jpeg")
+        text = " ".join((answer or "").split())
+        if not text:
+            raise ToolError("Алиса не дала ответа")
+        # Ответ сразу уходит в озвучку и становится ответом пользователю; модель его
+        # не получает — иначе пришлось бы платить вторым запросом и пересказывать.
+        spoken = False
+        tts = getattr(app, "tts", None)
+        settings = getattr(app, "settings", None)
+        speak_mode = str(settings.get("voice.speak_replies", "always") or "always") if settings is not None else "always"
+        if tts is not None and speak_mode != "never":
+            try:
+                spoken = bool(await tts.say(text, interrupt=True))
+            except Exception:  # noqa: BLE001 - озвучка не должна терять ответ
+                log.warning("alice: tts failed", exc_info=True)
+        raise FinalAnswer(text, spoken=spoken)
 
 
 def _available(settings: Any) -> bool:
@@ -451,13 +473,14 @@ def register(reg: Any, app: Any) -> None:
     settings = getattr(app, "settings", None)
     reg.add(Tool(
         "alice",
-        "Алиса (Яндекс) — единственный поиск: ask — задать вопрос и получить ответ; сессия и чат "
-        "сохраняются между запросами, уточнения продолжают ту же беседу. new_chat — начать новый чат "
-        "(только по просьбе пользователя). login — первый вход в Яндекс в видимом окне (один раз). "
-        "selectors — отчёт по рабочим селекторам при смене вёрстки. close — закрыть браузер Алисы.",
+        "Алиса (Яндекс) — единственный поиск. ask: переформулируй запрос точнее (город, дата, детали "
+        "из диалога) и задай Алисе; её ответ сразу озвучивается и становится ответом пользователю — "
+        "модель текста не видит, он останется в истории чата. Сессия и чат сохраняются, уточнения "
+        "продолжают ту же беседу. new_chat — начать новый чат (только по просьбе пользователя). "
+        "login — первый вход в Яндекс в видимом окне (один раз). selectors — отчёт по рабочим "
+        "селекторам при смене вёрстки. close — закрыть браузер Алисы.",
         {"ask": A("Спрашиваю Алису: {question}", "read"), "new_chat": A("Начинаю новый чат Алисы", "read"),
          "open": A("Открываю Алису", "read"), "login": A("Вхожу в Алису (видимое окно)"),
          "selectors": A("Проверяю селекторы Алисы", "read"), "close": A("Закрываю Алису")},
-        {"question": S("вопрос для Алисы"), "timeout": S("сколько ждать, секунд"),
-         "screenshot": S("ask: true — вернуть и снимок чата")},
+        {"question": S("вопрос для Алисы"), "timeout": S("сколько ждать, секунд")},
         handler, available=lambda: _available(settings), timeout=420))

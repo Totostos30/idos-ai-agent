@@ -118,9 +118,12 @@ class TTS:
         return None
 
     async def say(self, text: str, interrupt: bool = True, wait: bool = False) -> bool:
-        """Speak in the background (the caller is not blocked unless wait=True). False when nothing will be said."""
-        limit = int(self.settings.get("voice.max_speech_chars", 700) or 700)
-        chunks = [c for c in sentences(clip_speech(clean(text), limit)) if c.strip(SILENT)]
+        """Speak in the background (the caller is not blocked unless wait=True). False when nothing will be said.
+
+        Текст не обрезается по количеству символов: длинный ответ читается целиком,
+        предложения синтезируются и проигрываются по очереди.
+        """
+        chunks = [c for c in sentences(clean(text)) if c.strip(SILENT)]
         if not chunks or not self.engines():
             return False
         if interrupt:

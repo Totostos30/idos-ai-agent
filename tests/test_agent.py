@@ -22,7 +22,7 @@ from core.llm import Cancelled, Completion  # noqa: E402
 from core.memory import Memory, fts_query  # noqa: E402
 from core.router import ContextTooLong, ToolCallFailed  # noqa: E402
 from core.skills import Skills  # noqa: E402
-from core.tools import A, Registry, S, Tool, ToolError  # noqa: E402
+from core.tools import A, FinalAnswer, Registry, S, Tool, ToolError  # noqa: E402
 
 WAIT = object()
 
@@ -291,6 +291,35 @@ class AgentTest(unittest.IsolatedAsyncioTestCase):
         result = await Agent(App(router)).ask_wait("какие будильники стоят?")
         self.assertEqual(result["text"], "Установлен будильник на 07:00.")
         self.assertEqual(len(router.calls), 1)
+
+    async def test_final_answer_tool_ends_run(self) -> None:
+        router = FakeRouter([comp(calls=[("final", {"action": "go"})])])
+        app = App(router)
+
+        def final_handler(action, args, ctx):
+            raise FinalAnswer("Готовый ответ Алисы.")
+
+        app.tools.add(Tool("final", "Финал", {"go": A("Отвечаю", "read")}, {}, final_handler))
+        agent = Agent(app)
+        result = await agent.ask_wait("найди что-нибудь")
+        await asyncio.sleep(0)
+        self.assertEqual(result["text"], "Готовый ответ Алисы.")
+        self.assertEqual(len(router.calls), 1)  # второй запрос к модели не нужен
+        self.assertEqual(app.tts.said, ["Готовый ответ Алисы."])
+        self.assertEqual(agent.messages()[-1]["content"], "Готовый ответ Алисы.")
+
+    async def test_final_answer_spoken_is_not_repeated(self) -> None:
+        router = FakeRouter([comp(calls=[("final", {"action": "go"})])])
+        app = App(router)
+
+        def final_handler(action, args, ctx):
+            raise FinalAnswer("Ответ уже озвучен.", spoken=True)
+
+        app.tools.add(Tool("final", "Финал", {"go": A("Отвечаю", "read")}, {}, final_handler))
+        result = await Agent(app).ask_wait("найди что-нибудь")
+        await asyncio.sleep(0)
+        self.assertEqual(result["text"], "Ответ уже озвучен.")
+        self.assertEqual(app.tts.said, [])
 
     async def test_stop_and_steering(self) -> None:
         router = FakeRouter([WAIT])

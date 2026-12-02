@@ -32,6 +32,19 @@ class Aborted(Exception):
     """Stopped by the user (kill switch, failsafe corner, cancel)."""
 
 
+class FinalAnswer(Exception):
+    """Инструмент сам сформировал окончательный ответ пользователю.
+
+    Ход агента завершается этим текстом, второй запрос к модели не нужен.
+    spoken=True — текст уже отдан в TTS, повторно озвучивать не надо.
+    """
+
+    def __init__(self, text: str, spoken: bool = False) -> None:
+        super().__init__(text)
+        self.text = text
+        self.spoken = spoken
+
+
 @dataclass
 class Result:
     text: str
@@ -265,6 +278,8 @@ class Registry:
         try:
             out = await self._call(tool, action, args, ctx)
         except Aborted:
+            raise
+        except FinalAnswer:
             raise
         except asyncio.CancelledError:
             raise

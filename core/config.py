@@ -109,7 +109,7 @@ DEFAULTS: dict[str, Any] = {
         "stt": "gigastt",  # gigastt | groq
         "stt_url": "ws://127.0.0.1:9876/v1/ws",
         "silence_ms": 1100,
-        "max_speech_chars": 700, "lexicon": {},
+        "lexicon": {},
     },
     "island": {
         "theme": "dark",  # dark | light | system
