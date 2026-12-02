@@ -153,6 +153,26 @@ class RouterTest(unittest.TestCase):
     def names(self):
         return [event for event, _ in self.events]
 
+    def test_timeout_setting(self):
+        self.settings.set("models.timeout", 12)
+        self.assertEqual(self.router._timeout(), 12.0)
+        self.settings.set("models.timeout", 1)
+        self.assertEqual(self.router._timeout(), 5.0)      # не меньше 5 с
+
+    def test_provider_down_message(self):
+        saved = dict(R.PROVIDERS["groq"])
+        try:
+            R.PROVIDERS["groq"]["base"] = "http://127.0.0.1:9"   # закрытый порт = нет связи
+            self.settings.set("models.chain", ["groq:openai/gpt-oss-120b"])
+            self.settings.set("models.max_wait_seconds", 0)
+            self.settings.set("models.timeout", 5)
+            with self.assertRaises(R.ProviderDown) as caught:
+                self.chat(stream=False)
+            self.assertIn("Провайдер не отвечает", str(caught.exception))
+        finally:
+            R.PROVIDERS["groq"].clear()
+            R.PROVIDERS["groq"].update(saved)
+
     def test_helpers(self):
         self.assertAlmostEqual(providers.parse_duration("2m59.56s"), 179.56, places=2)
         self.assertAlmostEqual(providers.parse_duration("120ms"), 0.12)
