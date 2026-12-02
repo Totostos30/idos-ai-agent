@@ -7,7 +7,6 @@ import { invoke, listen, el, fmtTime, inTauri, micIcon, setMicState } from "./sh
 import { Mic } from "./voice.js";
 import { createNous } from "./nous.js";
 import { iconNode } from "./icons.js";
-import { t, locale } from "./i18n.js";
 import { entries, shown, gridRegion } from "./island-layout.js";
 import { panelSize } from "./island-panel.js";
 import { timerSeconds } from "./island-motion.js";
@@ -81,7 +80,7 @@ let clipLoadRequest = 0, clipOpenRequest = 0, barRequest = 0;
 try { S.focus = JSON.parse(localStorage.getItem("idos.focus") || "null"); } catch (e) { /* пусто */ }
 // автоскрытие: полоска → (навели) капсула → (держишь курсор) большая панель
 let quietSince = Date.now(), tuckTimer = null, peeked = false;
-const mic = new Mic((st) => { S.mic = st; document.querySelectorAll("button.mic").forEach((b) => setMicState(b, st)); if (st.state === "error") pushCard({ title: t("Микрофон"), text: st.text, kind: "error" }); render(); });
+const mic = new Mic((st) => { S.mic = st; document.querySelectorAll("button.mic").forEach((b) => setMicState(b, st)); if (st.state === "error") pushCard({ title: ("Микрофон"), text: st.text, kind: "error" }); render(); });
 
 // ------------------------------------------------------------------ mode selection
 
@@ -191,7 +190,7 @@ function tickNow() {
     if (n.firstChild && n.firstChild.nodeValue !== hh) n.firstChild.nodeValue = hh;
     if (n.lastChild && n.lastChild.nodeValue !== mm) n.lastChild.nodeValue = mm;
   });
-  const date = new Date().toLocaleDateString(locale(), { weekday: "long", day: "numeric", month: "long" });
+  const date = new Date().toLocaleDateString("ru-RU", { weekday: "long", day: "numeric", month: "long" });
   isl.querySelectorAll('[data-tick="date"]').forEach((n) => { if (n.textContent !== date) n.textContent = date; });
   const m = S.media;
   if (m && m.active && m.duration) {
@@ -214,7 +213,7 @@ function tickNow() {
     const row = n.closest("[data-timer-id]");
     const tm = row && S.timers.get(row.dataset.timerId);
     if (!tm) return;
-    const txt = tm.state === "done" ? t("Готово") : fmtTime(tm.state === "running" ? timerLeft(tm) : 0);
+    const txt = tm.state === "done" ? ("Готово") : fmtTime(tm.state === "running" ? timerLeft(tm) : 0);
     if (n.textContent !== txt) n.textContent = txt;
   });
   // живые миллисекунды шага агента
@@ -231,12 +230,12 @@ function tickNow() {
 
 function batBlock() {
   const b = batInfo();
-  if (!b) return el("span",{class:"cblk",title:t("Батарея не обнаружена")},iconNode("battery",14),S.status.battery?.no_battery?t("Сеть"):"—");
+  if (!b) return el("span",{class:"cblk",title:("Батарея не обнаружена")},iconNode("battery",14),S.status.battery?.no_battery?("Сеть"):"—");
   const display=S.cfg.island.battery_display||"icon";
-  const label=(b.charging?t("Заряжается"):t("Батарея"))+" · "+b.percent+"%";
+  const label=(b.charging?("Заряжается"):("Батарея"))+" · "+b.percent+"%";
   if(display==="text")return el("span",{class:"cblk mono"},label);
   const gauge=el("span", { class: "bat-mini"+(display==="horizontal"?" horizontal":"") + (b.charging ? " charging" : "") + (b.percent < 20 ? " low" : ""),
-    title: (b.charging ? t("Заряжается") : t("Батарея")) + " · " + Math.round(b.percent) + "%" },
+    title: (b.charging ? ("Заряжается") : ("Батарея")) + " · " + Math.round(b.percent) + "%" },
     el("i", { style: { height: Math.max(8, Math.min(100, b.percent)) + "%" } }));
   return display==="combined"?el("span",{class:"cblk mono",title:label},gauge,b.percent+"%"):gauge;
 }
@@ -248,45 +247,44 @@ function weatherBlock() {
   const temp = w.temp !== undefined && w.temp !== null
     ? el("span", { class: "temp" }, (w.icon || "") + Math.round(w.temp) + "°") : null;
   const cityAsk = !temp && S.online
-    ? el("button", { class: "chip w-ask", title: (S.weather && S.weather.reason) || t("Погоде нужен город — Настройки · Погода"),
-      onclick: (e) => { e.stopPropagation(); invoke("show_main", { tab: "settings" }); } }, t("город?")) : null;
+    ? el("button", { class: "chip w-ask", title: (S.weather && S.weather.reason) || ("Погоде нужен город — Настройки · Погода"),
+      onclick: (e) => { e.stopPropagation(); invoke("show_main", { tab: "settings" }); } }, ("город?")) : null;
   return temp || cityAsk || el("span",{class:"cblk"},iconNode("sun",13),"—°");
 }
 
 function loadBlock() {
   const st = S.sysmon || {};
-  if (st.cpu === undefined || st.cpu === null) return el("span",{class:"cblk",title:t("Данные системы пока недоступны")},iconNode("gauge",13),"—%");
-  return el("span", { class: "cblk mono", title: t("ЦП {cpu}% · ОЗУ {ram}% · Диск {disk}%",
-    { cpu: st.cpu, ram: st.ram ?? "—", disk: st.disk ?? "—" }) },
+  if (st.cpu === undefined || st.cpu === null) return el("span",{class:"cblk",title:("Данные системы пока недоступны")},iconNode("gauge",13),"—%");
+  return el("span", { class: "cblk mono", title: `ЦП ${st.cpu}% · ОЗУ ${st.ram ?? "—"}% · Диск ${st.disk ?? "—"}%` },
     iconNode("gauge", 13), el("b", {}, st.cpu + "%"), el("i", { class: "sep" }, "·"), el("b", {}, (st.ram ?? "—") + "%"));
 }
 
 function focusBlock() {
   const f = S.focus;
-  if (!f) return el("button", {class:"cblk",title:t("Начать фокус-сессию"),onclick:e=>{e.stopPropagation();toggleFocus();}},iconNode("ring",13),"25:00");
+  if (!f) return el("button", {class:"cblk",title:("Начать фокус-сессию"),onclick:e=>{e.stopPropagation();toggleFocus();}},iconNode("ring",13),"25:00");
   const left = f.endsAt ? Math.max(0, f.endsAt - Date.now() / 1000) : (f.left || 0);
   if (!f.endsAt && !f.left) return null;
   return el("button", { class: "cblk mono focus " + f.phase,
-    title: (f.phase === "break" ? t("Перерыв") : t("Фокус-сессия")) + " — " + t("пауза/продолжить"),
+    title: (f.phase === "break" ? ("Перерыв") : ("Фокус-сессия")) + " — " + ("пауза/продолжить"),
     onclick: (e) => { e.stopPropagation(); toggleFocus(); } },
-    iconNode("ring", 13), el("b", {}, fmtTime(left)), el("i", { class: "sub-t" }, f.phase === "break" ? t("перерыв") : t("фокус")));
+    iconNode("ring", 13), el("b", {}, fmtTime(left)), el("i", { class: "sub-t" }, f.phase === "break" ? ("перерыв") : ("фокус")));
 }
 
 function eventBlock() {
   const evs = (S.calendar && S.calendar.events) || [];
   const now = Date.now() / 1000;
   const ev = evs.find((e) => e.end > now);
-  if (!ev) return el("span",{class:"cblk",title:t("Ближайших событий нет")},iconNode("calendar",13),t("Нет событий"));
-  const time = new Date(ev.start * 1000).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
+  if (!ev) return el("span",{class:"cblk",title:("Ближайших событий нет")},iconNode("calendar",13),("Нет событий"));
+  const time = new Date(ev.start * 1000).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
   const inMin = Math.round((ev.start - now) / 60);
-  const when = inMin > 0 && inMin < 1440 ? t("через {n} мин", { n: inMin }) : "";
+  const when = inMin > 0 && inMin < 1440 ? `через ${inMin} мин` : "";
   return el("span", { class: "cblk", title: ev.title + (when ? " · " + when : "") },
     iconNode("calendar", 13), el("b", {}, time), el("i", { class: "ev-t" }, ev.title.slice(0, 22)), when ? el("i", { class: "sub-t" }, when) : null);
 }
 
 function dlBlock() {
   const act = (S.downloads && S.downloads.active) || [];
-  if (!act.length) return el("span",{class:"cblk",title:t("Активных загрузок нет")},iconNode("download",13),"0");
+  if (!act.length) return el("span",{class:"cblk",title:("Активных загрузок нет")},iconNode("download",13),"0");
   const d = act[0];
   const pct = d.progress != null ? Math.round(d.progress * 100) : null;
   return el("span", { class: "cblk", title: d.name + (d.speed ? " · " + speedText(d.speed) : "") },
@@ -298,29 +296,29 @@ function dlBlock() {
 function tickerBlock() {
   const rates = (S.ticker && S.ticker.rates) || {};
   const usd = rates.usd, eur = rates.eur;
-  if (!usd && !eur) return el("span",{class:"cblk",title:S.ticker.error||t("Курсы пока недоступны")},"$ — · € —");
+  if (!usd && !eur) return el("span",{class:"cblk",title:S.ticker.error||("Курсы пока недоступны")},"$ — · € —");
   const cell = (r, sym) => el("span", { class: "tk mono" }, sym + " " + (r.value < 1000 ? r.value.toFixed(1) : Math.round(r.value))
     + (r.diff > 0 ? " ↑" : r.diff < 0 ? " ↓" : ""));
-  return el("span", { class: "cblk", title: t("Курс ЦБ на {d}", { d: new Date((S.ticker.updated || Date.now() / 1000) * 1000).toLocaleDateString(locale()) }) },
+  return el("span", { class: "cblk", title: `Курс ЦБ на ${new Date((S.ticker.updated || Date.now() / 1000) * 1000).toLocaleDateString("ru-RU")}` },
     usd ? cell(usd, "$") : null, eur ? cell(eur, "€") : null);
 }
 
 function sleepStart() {
   S.sleep = { endsAt: Date.now() / 1000 + 30 * 60 };
-  pushCard({ title: t("Таймер сна"), text: t("Компьютер уснёт через 30 минут. Повторный клик по значку отменит."), kind: "info", icon: "hourglass", timeout: 5 });
+  pushCard({ title: ("Таймер сна"), text: ("Компьютер уснёт через 30 минут. Повторный клик по значку отменит."), kind: "info", icon: "hourglass", timeout: 5 });
   render();
 }
 
 function sleepBlock() {
   const sl = S.sleep;
   if (!sl || !sl.endsAt) {
-    return el("button", { class: "cblk dim", title: t("Таймер сна: уснуть через 30 минут"),
+    return el("button", { class: "cblk dim", title: ("Таймер сна: уснуть через 30 минут"),
       onclick: (e) => { e.stopPropagation(); sleepStart(); } }, iconNode("hourglass", 13));
   }
   const left = Math.max(0, sl.endsAt - Date.now() / 1000);
-  return el("button", { class: "cblk mono", title: t("Отменить сон"),
+  return el("button", { class: "cblk mono", title: ("Отменить сон"),
     onclick: (e) => { e.stopPropagation(); S.sleep = null; render(); } },
-    iconNode("hourglass", 13), el("b", {}, fmtTime(left)), el("i", { class: "sub-t" }, t("сон")));
+    iconNode("hourglass", 13), el("b", {}, fmtTime(left)), el("i", { class: "sub-t" }, ("сон")));
 }
 
 function coreinfoBlock() {
@@ -328,10 +326,10 @@ function coreinfoBlock() {
   const ms = st.model_status || st.model;
   if (ms && Number(ms.progress ?? ms.percent) > 0) {
     const pct = Math.round(Number(ms.progress ?? ms.percent));
-    return el("span", { class: "cblk", title: ms.name || t("Модель") },
+    return el("span", { class: "cblk", title: ms.name || ("Модель") },
       iconNode("chipic", 13), el("span", { class: "thin c" }, el("i", { style: { width: pct + "%" } })), el("b", {}, pct + "%"));
   }
-  return el("span", {class:"cblk",title:S.router || t("Модель")},iconNode("chipic",13),S.router || "—");
+  return el("span", {class:"cblk",title:S.router || ("Модель")},iconNode("chipic",13),S.router || "—");
 }
 
 // Реестр блоков капсулы. dots() возвращает массив — flatMap раскрывает его.
@@ -339,7 +337,7 @@ const CAPS_BLOCKS = {
   dots: () => dots(),
   battery: batBlock,
   weather: weatherBlock,
-  core_status: () => el("span", { class: "chip" + (S.online ? "" : " warn"), title:t("Статус ядра") }, S.online ? t("Готов") : t("ядро…")),
+  core_status: () => el("span", { class: "chip" + (S.online ? "" : " warn"), title:("Статус ядра") }, S.online ? ("Готов") : ("ядро…")),
   load: loadBlock,
   focus: focusBlock,
   event: eventBlock,
@@ -364,7 +362,7 @@ function capsLayout() {
 
 function speedText(b) {
   if (!b || b <= 0) return "—";
-  return b >= 1048576 ? (b / 1048576).toFixed(1) + " " + t("МБ/с") : Math.max(1, Math.round(b / 1024)) + " " + t("КБ/с");
+  return b >= 1048576 ? (b / 1048576).toFixed(1) + " " + ("МБ/с") : Math.max(1, Math.round(b / 1024)) + " " + ("КБ/с");
 }
 
 function openCapsuleDetail(key) {
@@ -383,30 +381,30 @@ function openExpandedIsland() {
 
 function capsuleDetail() {
   const key=S.capsuleDetail;
-  const title=entries("capsule").find(i=>i.key===key)?.label||t("Островок");
+  const title=entries("capsule").find(i=>i.key===key)?.label||("Островок");
   const text=(value)=>el("div",{class:"widget"},el("span",{class:"sub"},value));
-  const setting=(label,tab="settings")=>el("button",{class:"btn ghost",onclick:()=>invoke("show_main",{tab})},t(label));
+  const setting=(label,tab="settings")=>el("button",{class:"btn ghost",onclick:()=>invoke("show_main",{tab})},(label));
   let content;
   if(key==="weather")content=[panelWeatherWidget(),daysWidget()];
   else if(key==="event")content=[agendaWidget()];
   else if(key==="downloads")content=[dlWidget()];
   else if(key==="load")content=[sysmonWidget()];
   else if(key==="volume_osd")content=[mixerWidget()];
-  else if(key==="battery")content=[text(batInfo()?`${batInfo().percent}% · ${t(batInfo().charging?"Заряжается":"Работа от батареи")}`:t(S.status.battery?.no_battery?"Питание от сети · батарея не обнаружена":"Данные питания пока недоступны")),setting("Вид питания","island-settings")];
-  else if(key==="privacy")content=[text([S.privacy.mic?t("Микрофон")+": "+(S.privacy.mic_app||t("Занят")):t("Микрофон свободен"),S.privacy.camera?t("Камера")+": "+(S.privacy.camera_app||t("Занята")):t("Камера свободна")].join(" · ")),el("button",{class:"btn ghost",onclick:()=>core.try("status.mic_mute",{})},t("Включить / выключить микрофон"))];
-  else if(key==="coreinfo")content=[text(S.router||t("Модель пока не выбрана")),setting("Ключи и модели","models")];
-  else if(key==="ticker")content=[text(S.ticker.error||t("Курс ЦБ")),tickerBlock(),el("button",{class:"btn ghost",onclick:async e=>{const button=e.currentTarget;button.disabled=true;const r=await core.try("ticker.refresh",{},30000);if(r&&!r.error)S.ticker=r;else toastCard(t("Курс валют"),r?.error||t("Не удалось обновить"));render();}},t("Обновить"))];
-  else content=[text(S.online?t("Ядро подключено"):t("Ядро не подключено")),setting("Настройки")];
-  return [el("div",{class:"row"},el("b",{class:"grow"},t(title)),el("button",{class:"btn ghost",onclick:()=>{S.capsuleDetail=null;S.pinned=false;S.expanded=false;render();}},t("Назад"))),el("div",{class:"panel-body capsule-detail"},...content)];
+  else if(key==="battery")content=[text(batInfo()?`${batInfo().percent}% · ${(batInfo().charging?"Заряжается":"Работа от батареи")}`:(S.status.battery?.no_battery?"Питание от сети · батарея не обнаружена":"Данные питания пока недоступны")),setting("Вид питания","island-settings")];
+  else if(key==="privacy")content=[text([S.privacy.mic?("Микрофон")+": "+(S.privacy.mic_app||("Занят")):("Микрофон свободен"),S.privacy.camera?("Камера")+": "+(S.privacy.camera_app||("Занята")):("Камера свободна")].join(" · ")),el("button",{class:"btn ghost",onclick:()=>core.try("status.mic_mute",{})},("Включить / выключить микрофон"))];
+  else if(key==="coreinfo")content=[text(S.router||("Модель пока не выбрана")),setting("Ключи и модели","models")];
+  else if(key==="ticker")content=[text(S.ticker.error||("Курс ЦБ")),tickerBlock(),el("button",{class:"btn ghost",onclick:async e=>{const button=e.currentTarget;button.disabled=true;const r=await core.try("ticker.refresh",{},30000);if(r&&!r.error)S.ticker=r;else toastCard(("Курс валют"),r?.error||("Не удалось обновить"));render();}},("Обновить"))];
+  else content=[text(S.online?("Ядро подключено"):("Ядро не подключено")),setting("Настройки")];
+  return [el("div",{class:"row"},el("b",{class:"grow"},(title)),el("button",{class:"btn ghost",onclick:()=>{S.capsuleDetail=null;S.pinned=false;S.expanded=false;render();}},("Назад"))),el("div",{class:"panel-body capsule-detail"},...content)];
 }
 
 function visualCapsule() {
   const idleIndicators={
-    privacy:()=>el("span",{class:"cblk",title:S.privacy.mic_app||S.privacy.camera_app||t("Микрофон и камера свободны")},iconNode(S.privacy.camera?"eye":"mic",13),S.privacy.mic||S.privacy.camera?t("Занят"):null),
+    privacy:()=>el("span",{class:"cblk",title:S.privacy.mic_app||S.privacy.camera_app||("Микрофон и камера свободны")},iconNode(S.privacy.camera?"eye":"mic",13),S.privacy.mic||S.privacy.camera?("Занят"):null),
     caps:()=>el("span",{class:"chip caps",title:"Caps Lock"},S.kbd.caps?"⇪":"⇪ —"),
     layout:()=>el("span",{class:"chip lay"},S.kbd.layout||"—"),
-    vpn:()=>el("span",{class:"cblk",title:S.status.vpn?.name||t("VPN не подключён")},iconNode("shield",14),S.status.vpn?.on?null:"—"),
-    volume_osd:()=>el("span",{class:"cblk",title:t("Микшер громкости")},iconNode("volume",14),String(S.vol&&Date.now()-S.vol.at<1200?S.vol.v:S.mixer.master??"—"))
+    vpn:()=>el("span",{class:"cblk",title:S.status.vpn?.name||("VPN не подключён")},iconNode("shield",14),S.status.vpn?.on?null:"—"),
+    volume_osd:()=>el("span",{class:"cblk",title:("Микшер громкости")},iconNode("volume",14),String(S.vol&&Date.now()-S.vol.at<1200?S.vol.v:S.mixer.master??"—"))
   };
   return gridRegion(S.cfg.island, "capsule", entries("capsule").filter(item => shown(S.cfg.island, item)).map(({key,label}) => {
     const node=key==="orb"?orb():key==="clock"?clockNode():idleIndicators[key]?.()||CAPS_BLOCKS[key]?.();
@@ -415,7 +413,7 @@ function visualCapsule() {
     // Чипы без содержательного виджета (раскладка, Caps Lock, VPN, статус ядра) просто раскрывают
     // островок — окна-заглушки с одной строкой текста больше нет.
     if(node.tagName==="BUTTON")return [key,node];
-    return [key,el("button",{class:"capsule-action",title:t(label),"aria-label":t(label),onclick:e=>{e.stopPropagation();if(key==="orb")invoke("show_main",{tab:"chat"});else if(["clock","layout","caps","vpn","core_status"].includes(key))openExpandedIsland();else openCapsuleDetail(key);}},node)];
+    return [key,el("button",{class:"capsule-action",title:(label),"aria-label":(label),onclick:e=>{e.stopPropagation();if(key==="orb")invoke("show_main",{tab:"chat"});else if(["clock","layout","caps","vpn","core_status"].includes(key))openExpandedIsland();else openCapsuleDetail(key);}},node)];
   }));
 }
 
@@ -424,7 +422,7 @@ const VIEWS = {
     // Пока ядро запускается, показываем одну надпись вместо полупустых иконок —
     // никаких «ядро…» по бокам и дёрганья при поступлении данных.
     if (S.coreStarting) return [el("div", { class: "row pill booting" },
-      el("span", { class: "label" }, t("Ядро запускается")))];
+      el("span", { class: "label" }, ("Ядро запускается")))];
     const liquid = (S.cfg.island.character || "liquid") === "liquid";
     if (!S.cfg.island.visual_layout?.capsule && on("volume_osd") && S.vol && Date.now() - S.vol.at < 1200) return [el("div", { class: "row pill" }, el("span", { class: "ic" }, iconNode(S.vol.v ? "volume" : "volume-x", 14)),
       el("span", { class: "vol" }, el("i", { style: { width: S.vol.v + "%" } })), el("span", { class: "mono sub" }, String(S.vol.v)))];
@@ -452,9 +450,9 @@ const VIEWS = {
     const thin = () => (on("music_progress") ? el("span", { class: "thin" }, el("i", { style: { width: prog } })) : null);
     if (S.cfg.island.visual_layout?.music) {
       const controls = el("span", {class:"row"},
-        el("button", {class:"icon", title:t("Назад"), disabled:!m.can_prev, onclick:e=>{e.stopPropagation();core.try("media.control",{action:"previous"});}},iconNode("prev")),
-        el("button", {class:"icon", title:t("Воспроизведение / пауза"), onclick:e=>{e.stopPropagation();core.try("media.control",{action:"play_pause"});}},iconNode(m.playing?"pause":"play")),
-        el("button", {class:"icon", title:t("Далее"), disabled:!m.can_next, onclick:e=>{e.stopPropagation();core.try("media.control",{action:"next"});}},iconNode("next")));
+        el("button", {class:"icon", title:("Назад"), disabled:!m.can_prev, onclick:e=>{e.stopPropagation();core.try("media.control",{action:"previous"});}},iconNode("prev")),
+        el("button", {class:"icon", title:("Воспроизведение / пауза"), onclick:e=>{e.stopPropagation();core.try("media.control",{action:"play_pause"});}},iconNode(m.playing?"pause":"play")),
+        el("button", {class:"icon", title:("Далее"), disabled:!m.can_next, onclick:e=>{e.stopPropagation();core.try("media.control",{action:"next"});}},iconNode("next")));
       return [gridRegion(S.cfg.island,"music",[["music_cover",cov("s")],["music_title",on("music_title")?el("span",{class:"label"},m.title):null],
         ["music_progress",thin()],["music_controls",on("music_controls")?controls:null],["lyrics",lyricOn?el("span",{class:"lyric"},S.lyric):null]])];
     }
@@ -482,20 +480,20 @@ const VIEWS = {
         el("span", { class: "label" }, (run && run.label) || S.agent.label || stateLabel(S.agent.state)),
         S.agent.steps.length ? el("span", { class: "sub" }, `${done}/${S.agent.steps.length}`) : null,
         el("span", { class: "grow" }),
-        on("agent_stop") ? el("button", { class: "icon stop", title: t("Остановить"), onclick: (e) => { e.stopPropagation(); stopAll(); } }, iconNode("stop", 14)) : null),
+        on("agent_stop") ? el("button", { class: "icon stop", title: ("Остановить"), onclick: (e) => { e.stopPropagation(); stopAll(); } }, iconNode("stop", 14)) : null),
       on("agent_steps") ? stepsMini() : null,
     ];
   },
   reply: () => [
-    el("div", { class: "row" }, orb("big"), el("span", { class: "label" }, S.agent.state === "speaking" ? t("Говорю…") : t("Ответ")),
+    el("div", { class: "row" }, orb("big"), el("span", { class: "label" }, S.agent.state === "speaking" ? ("Говорю…") : ("Ответ")),
       el("span", { class: "grow" }),
-      el("button", { class: "icon", title: t("Открыть диалог"), onclick: (e) => { e.stopPropagation(); invoke("show_main", { tab: "chat" }); } }, "↗"),
-      el("button", { class: "icon", title: t("Закрыть"), onclick: (e) => { e.stopPropagation(); S.agent.showReply = false; core.try("voice.stop"); render(); } }, "✕")),
+      el("button", { class: "icon", title: ("Открыть диалог"), onclick: (e) => { e.stopPropagation(); invoke("show_main", { tab: "chat" }); } }, "↗"),
+      el("button", { class: "icon", title: ("Закрыть"), onclick: (e) => { e.stopPropagation(); S.agent.showReply = false; core.try("voice.stop"); render(); } }, "✕")),
     on("reply_text") ? el("div", { class: "reply-text" }, S.agent.text || S.agent.lastReply) : null,
   ],
   mic: () => [
     el("div", { class: "row pill" }, orb("big"),
-      el("span", { class: "label" }, S.mic.state === "transcribing" ? t("Распознаю…") : S.mic.mode === "dictation" ? t("Диктовка…") : t("Слушаю…")),
+      el("span", { class: "label" }, S.mic.state === "transcribing" ? ("Распознаю…") : S.mic.mode === "dictation" ? ("Диктовка…") : ("Слушаю…")),
       el("span", { class: "grow" }), on("mic_meter") ? meter(S.mic.level || 0) : null),
   ],
   rec: () => [
@@ -510,22 +508,22 @@ const VIEWS = {
     return [el("div", { class: "row pill" }, el("span", { class: "ic" }, icon("timer")),
       el("span", { class: "label mono" }, fmtTime(left)), el("span", { class: "sub" }, timer.label || ""),
       el("span", { class: "grow" }),
-      el("button", { class: "icon", title: t("Отменить"), onclick: (e) => { e.stopPropagation(); core.try("island.cancel_timer", { timer_id: timer.id }); } }, "✕"))];
+      el("button", { class: "icon", title: ("Отменить"), onclick: (e) => { e.stopPropagation(); core.try("island.cancel_timer", { timer_id: timer.id }); } }, "✕"))];
   },
   confirm: () => {
     const c = S.agent.confirm;
     return [
-      el("div", { class: "row" }, orb("big"), el("span", { class: "label" }, t("Разрешить действие?"))),
+      el("div", { class: "row" }, orb("big"), el("span", { class: "label" }, ("Разрешить действие?"))),
       el("div", { class: "confirm-text" }, c.label || c.tool || ""),
       c.preview ? el("pre", { class: "preview" }, typeof c.preview === "string" ? c.preview : JSON.stringify(c.preview, null, 1)) : null,
       el("div", { class: "row actions" },
-        el("button", { class: "btn ghost", onclick: () => answerConfirm(false) }, t("Отклонить")),
-        el("button", { class: "btn primary", onclick: () => answerConfirm(true) }, t("Разрешить"))),
+        el("button", { class: "btn ghost", onclick: () => answerConfirm(false) }, ("Отклонить")),
+        el("button", { class: "btn primary", onclick: () => answerConfirm(true) }, ("Разрешить"))),
     ];
   },
   bar: () => {
     const input = el("input", {
-      class: "bar-input", placeholder: t("Спросите Эйдос, найдите приложение, посчитайте…"), value: S.bar.text,
+      class: "bar-input", placeholder: ("Спросите Эйдос, найдите приложение, посчитайте…"), value: S.bar.text,
       spellcheck: "false", autocomplete: "off",
     });
     input.addEventListener("input", () => { S.bar.text = input.value; S.bar.sel = 0; queryBar(); });
@@ -567,8 +565,8 @@ function dots() {
 }
 
 function stateLabel(s) {
-  return ({ thinking: t("Думаю…"), working: t("Работаю…"), acting: t("Действую…"), searching: t("Ищу…"), speaking: t("Говорю…"),
-    waiting: t("Жду подтверждения"), stopping: t("Останавливаюсь…") })[s] || t("Готов");
+  return ({ thinking: ("Думаю…"), working: ("Работаю…"), acting: ("Действую…"), searching: ("Ищу…"), speaking: ("Говорю…"),
+    waiting: ("Жду подтверждения"), stopping: ("Останавливаюсь…") })[s] || ("Готов");
 }
 
 function meter(level) {
@@ -584,7 +582,7 @@ function meter(level) {
 // подпись, живые миллисекунды (тик agentms); результат — текстом прямо в карточке
 // (в панели — раскрывается по клику), ошибка видна сразу красным.
 function msLabel(ms) {
-  return ms < 1000 ? Math.round(ms) + " " + t("мс") : (ms / 1000).toFixed(1) + " " + t("с");
+  return ms < 1000 ? Math.round(ms) + " " + ("мс") : (ms / 1000).toFixed(1) + " " + ("с");
 }
 
 function agentStepRow(s, mode = "capsule") {
@@ -600,7 +598,7 @@ function agentStepRow(s, mode = "capsule") {
       el("span", { class: "t" }, s.label || ""),
       ms));
   if (s.preview) {
-    if (mode === "panel" && !err) row.append(el("details", {}, el("summary", {}, t("результат")), el("pre", {}, s.preview)));
+    if (mode === "panel" && !err) row.append(el("details", {}, el("summary", {}, ("результат")), el("pre", {}, s.preview)));
     else row.append(el("div", { class: "prev" + (err ? " err" : "") }, s.preview));
   }
   return row;
@@ -630,17 +628,17 @@ function panel() {
   if (S.tab !== "edit" && !tabs.some(([id]) => id === S.tab)) S.tab = tabs[0][0];
   const editing = S.tab === "edit";
   let head = el("div", { class: "row tabs" }, on("h_orb") ? orb() : null,
-    editing ? el("span", { class: "label" }, t("Настройка островка"))
-      : tabs.length > 1 ? tabs.map(([id, name]) => el("button", { class: "tab" + (S.tab === id ? " on" : ""), title: t(name), onclick: (e) => { e.stopPropagation(); S.tab = id; if (id === "clip") loadClip(); render(); } }, t(name)))
-      : el("span", { class: "label" }, t(tabs[0][1])),
+    editing ? el("span", { class: "label" }, ("Настройка островка"))
+      : tabs.length > 1 ? tabs.map(([id, name]) => el("button", { class: "tab" + (S.tab === id ? " on" : ""), title: (name), onclick: (e) => { e.stopPropagation(); S.tab = id; if (id === "clip") loadClip(); render(); } }, (name)))
+      : el("span", { class: "label" }, (tabs[0][1])),
     el("span", { class: "grow" }),
-    on("h_edit") || editing ? el("button", { class: "icon" + (editing ? " on" : ""), title: t("Настройка островка"), onclick: (e) => { e.stopPropagation(); S.forceTuck = true; S.hideRequested = true; render(); invoke("show_main", { tab: "island-settings" }); } }, editing ? iconNode("check", 13) : iconNode("edit", 20)) : null,
-    on("h_pin") && !editing ? el("button", { class: "icon" + (S.pinned ? " on" : ""), title: t("Закрепить"), onclick: (e) => { e.stopPropagation(); S.pinned = !S.pinned; render(); } }, iconNode("pin", 20)) : null,
-    on("h_open") && !editing ? el("button", { class: "icon", title: t("Окно Эйдоса"), onclick: (e) => { e.stopPropagation(); invoke("show_main", { tab: "chat" }); } }, iconNode("open", 20)) : null);
+    on("h_edit") || editing ? el("button", { class: "icon" + (editing ? " on" : ""), title: ("Настройка островка"), onclick: (e) => { e.stopPropagation(); S.forceTuck = true; S.hideRequested = true; render(); invoke("show_main", { tab: "island-settings" }); } }, editing ? iconNode("check", 13) : iconNode("edit", 20)) : null,
+    on("h_pin") && !editing ? el("button", { class: "icon" + (S.pinned ? " on" : ""), title: ("Закрепить"), onclick: (e) => { e.stopPropagation(); S.pinned = !S.pinned; render(); } }, iconNode("pin", 20)) : null,
+    on("h_open") && !editing ? el("button", { class: "icon", title: ("Окно Эйдоса"), onclick: (e) => { e.stopPropagation(); invoke("show_main", { tab: "chat" }); } }, iconNode("open", 20)) : null);
   if (S.cfg.island.visual_layout?.header && !editing) {
     const tabNodes = [...head.querySelectorAll("button.tab")];
     const buttons = [...head.querySelectorAll("button.icon")];
-    const headerNodes = [["h_orb",on("h_orb")?orb():null], ...tabs.map(([id,name],i)=>["tab_"+id,tabNodes[i] || el("span",{},t(name))])];
+    const headerNodes = [["h_orb",on("h_orb")?orb():null], ...tabs.map(([id,name],i)=>["tab_"+id,tabNodes[i] || el("span",{},(name))])];
     let i=0;for(const key of ["h_edit","h_pin","h_open"]) if(on(key))headerNodes.push([key,buttons[i++]]);
     head=gridRegion(S.cfg.island,"header",headerNodes);
   }
@@ -652,7 +650,7 @@ async function saveValues(values) {
   applyValues(S.cfg, values);
   render();
   const r = await core.try("settings.update", { values });
-  if (r && r.error) toastCard(t("Не удалось сохранить"), r.error);
+  if (r && r.error) toastCard(("Не удалось сохранить"), r.error);
 }
 
 function toastCard(title, text) {
@@ -679,8 +677,8 @@ function editGroup(title, chips) {
 function panelEdit() {
   if (!S.editMode) S.editMode = "parts";
   const out = [el("div", { class: "row edit-mode" },
-    el("button", { class: "tab" + (S.editMode === "parts" ? " on" : ""), onclick: (e) => { e.stopPropagation(); S.editMode = "parts"; render(); } }, t("Элементы")),
-    el("button", { class: "tab" + (S.editMode === "layout" ? " on" : ""), onclick: (e) => { e.stopPropagation(); S.editMode = "layout"; render(); } }, t("Раскладка")))];
+    el("button", { class: "tab" + (S.editMode === "parts" ? " on" : ""), onclick: (e) => { e.stopPropagation(); S.editMode = "parts"; render(); } }, ("Элементы")),
+    el("button", { class: "tab" + (S.editMode === "layout" ? " on" : ""), onclick: (e) => { e.stopPropagation(); S.editMode = "layout"; render(); } }, ("Раскладка")))];
   out.push(S.editMode === "layout" ? layoutEditor() : partsEditor());
   return out;
 }
@@ -689,25 +687,25 @@ function partsEditor() {
   const I = S.cfg.island;
   const groups = new Map();
   for (const [key, label, group] of PARTS) {
-    const g = t(group);
+    const g = (group);
     if (!groups.has(g)) groups.set(g, []);
     const shown = partOn(I, key);
-    groups.get(g).push(chipT(t(label), shown, () => saveValues(partValues(key, !shown))));
+    groups.get(g).push(chipT((label), shown, () => saveValues(partValues(key, !shown))));
   }
-  const out = [el("div", { class: "sub edit-hint" }, t("Нажмите на элемент, чтобы скрыть или показать его. Капсула меняется сразу."))];
-  out.push(editGroup(t("Вкладки панели"), TAB_LIST.map(([id, name]) => {
+  const out = [el("div", { class: "sub edit-hint" }, ("Нажмите на элемент, чтобы скрыть или показать его. Капсула меняется сразу."))];
+  out.push(editGroup(("Вкладки панели"), TAB_LIST.map(([id, name]) => {
     const shown = listOn(I, "tabs", id);
-    return chipT(t(name), shown, () => saveValues(hiddenList("tabs", id, !shown)));
+    return chipT((name), shown, () => saveValues(hiddenList("tabs", id, !shown)));
   })));
   for (const [group, chips] of groups) out.push(editGroup(group, chips));
-  out.push(editGroup(t("Кнопки на вкладке «Инструменты»"), TOOL_LIST.map(([id, name]) => {
+  out.push(editGroup(("Кнопки на вкладке «Инструменты»"), TOOL_LIST.map(([id, name]) => {
     const shown = listOn(I, "tools", id);
-    return chipT(t(name), shown, () => saveValues(hiddenList("tools", id, !shown)));
+    return chipT((name), shown, () => saveValues(hiddenList("tools", id, !shown)));
   })));
   out.push(el("div", { class: "row actions" },
-    el("button", { class: "btn ghost", onclick: (e) => { e.stopPropagation(); saveValues(RESET_VALUES); } }, t("Показать всё")),
+    el("button", { class: "btn ghost", onclick: (e) => { e.stopPropagation(); saveValues(RESET_VALUES); } }, ("Показать всё")),
     el("span", { class: "grow" }),
-    el("button", { class: "btn primary", onclick: (e) => { e.stopPropagation(); toggleEdit(); } }, t("Готово"))));
+    el("button", { class: "btn primary", onclick: (e) => { e.stopPropagation(); toggleEdit(); } }, ("Готово"))));
   return out;
 }
 
@@ -722,10 +720,10 @@ function savePanelLayout(patch) {
 }
 
 const LAYOUT_LABELS = () => ({
-  dots: t("Микрофон · камера · VPN"), battery: t("Значок батареи"),
-  weather: t("Погода"), core_status: t("Статус ядра"), load: t("Загрузка ЦП и ОЗУ"), focus: t("Фокус-сессия"),
-  event: t("Ближайшее событие"), downloads: t("Скачивания"), ticker: t("Курс валют"), sleep: t("Таймер сна"),
-  coreinfo: t("Статус модели"),
+  dots: ("Микрофон · камера · VPN"), battery: ("Значок батареи"),
+  weather: ("Погода"), core_status: ("Статус ядра"), load: ("Загрузка ЦП и ОЗУ"), focus: ("Фокус-сессия"),
+  event: ("Ближайшее событие"), downloads: ("Скачивания"), ticker: ("Курс валют"), sleep: ("Таймер сна"),
+  coreinfo: ("Статус модели"),
 });
 
 // Капсула: левое плечо — лого (несъёмное), центр — часы (несъёмные), блоки перетаскиваются
@@ -736,10 +734,10 @@ function layoutEditor() {
   const drag = { key: null, from: null };
 
   const chip = (key) => el("div", { class: "lay-chip", draggable: "true" }, labels[key] || key,
-    el("button", { class: "lay-x", title: t("Убрать"), onclick: (e) => { e.stopPropagation(); saveValues(partValues(key, false)); } }, "✕"));
+    el("button", { class: "lay-x", title: ("Убрать"), onclick: (e) => { e.stopPropagation(); saveValues(partValues(key, false)); } }, "✕"));
 
   const zone = (side) => {
-    const z = el("div", { class: "lay-zone" }, el("span", { class: "lz-t" }, side === "left" ? t("Слева от часов") : t("Справа от часов")));
+    const z = el("div", { class: "lay-zone" }, el("span", { class: "lz-t" }, side === "left" ? ("Слева от часов") : ("Справа от часов")));
     const keyAt = (x) => {
       let idx = 0;
       for (const c of z.querySelectorAll(".lay-chip")) {
@@ -790,12 +788,12 @@ function layoutEditor() {
     dragStart(c, Object.keys(labels).find((k) => labels[k] === label));
   }
 
-  const mid = el("div", { class: "lay-mid" }, iconNode("clock", 13), t("Часы"));
+  const mid = el("div", { class: "lay-mid" }, iconNode("clock", 13), ("Часы"));
   const capsule = el("div", { class: "lay-capsule" }, leftZ, mid, rightZ);
 
   // выключенные блоки: клик включает их в правом плече
   const disabled = CAPS_ALL.filter((k) => !on(k) && k !== "core_status");
-  const addRow = disabled.length ? editGroup(t("Добавить блок"), disabled.map((k) =>
+  const addRow = disabled.length ? editGroup(("Добавить блок"), disabled.map((k) =>
     chipT("＋ " + (labels[k] || k), false, () => saveValues(partValues(k, true))))) : null;
 
   // ширина островка: «авто» или фикс в диапазоне 150–520
@@ -804,10 +802,10 @@ function layoutEditor() {
   range.addEventListener("input", () => saveLayout({ width: Number(range.value) }));
   range.addEventListener("pointerdown", (e) => e.stopPropagation());
   const widthRow = el("div", { class: "edit-group width-row" },
-    el("div", { class: "eg-t" }, t("Длина островка")),
+    el("div", { class: "eg-t" }, ("Длина островка")),
     el("div", { class: "row" },
-      chipT(t("Авто"), W < 150, () => saveLayout({ width: 0 })),
-      range, el("span", { class: "mono w-val" }, W >= 150 ? W + "px" : t("авто"))));
+      chipT(("Авто"), W < 150, () => saveLayout({ width: 0 })),
+      range, el("span", { class: "mono w-val" }, W >= 150 ? W + "px" : ("авто"))));
 
   // панель: карточки в сетке — перетаскивание меняет порядок, кнопка — ширину (½ или вся)
   const defs = panelOrdered(widgetDescriptors().filter((d) => on(d.key)));
@@ -817,8 +815,8 @@ function layoutEditor() {
   for (const d of defs) {
     const wide = panelSpan(d.key, d.span) === 2;
     const card = el("div", { class: "pl-card" + (wide ? " wide" : ""), draggable: "true" },
-      el("span", { class: "t" }, t(partLabel.get(d.key) || d.key)),
-      el("button", { class: "lay-x", title: wide ? t("Половина ширины") : t("Во всю ширину"),
+      el("span", { class: "t" }, (partLabel.get(d.key) || d.key)),
+      el("button", { class: "lay-x", title: wide ? ("Половина ширины") : ("Во всю ширину"),
         onclick: () => savePanelLayout({ span: Object.assign({}, (S.cfg.island.panel_layout || {}).span || {},
           { [d.key]: wide ? 1 : 2 }) }) }, wide ? "⇤⇥" : "↔"));
     card.addEventListener("dragstart", () => { pdrag.key = d.key; card.classList.add("drag"); });
@@ -844,9 +842,9 @@ function layoutEditor() {
     grid.insertBefore(dragged, before);
   });
 
-  return [el("div", { class: "sub edit-hint" }, t("Перетащи блоки капсулы между плечами. Лого всегда слева, часы — по центру.")),
+  return [el("div", { class: "sub edit-hint" }, ("Перетащи блоки капсулы между плечами. Лого всегда слева, часы — по центру.")),
     capsule, addRow, widthRow,
-    editGroup(t("Виджеты панели — порядок и ширина"), [grid])];
+    editGroup(("Виджеты панели — порядок и ширина"), [grid])];
 }
 
 // ---------- виджеты панели «Сейчас»: сетка с раскладкой (порядок и ширина — в редакторе) ----------
@@ -854,7 +852,7 @@ function layoutEditor() {
 const KIND_ICON = { clear: "☀️", partly: "⛅", cloudy: "☁️", fog: "🌫️", rain: "🌧️", sleet: "🌨️", snow: "❄️", thunder: "⛈️" };
 
 function wHead(ic, label) {
-  return el("div", { class: "w-t" }, iconNode(ic, 13), t(label));
+  return el("div", { class: "w-t" }, iconNode(ic, 13), (label));
 }
 
 function daysWidget() {
@@ -862,12 +860,12 @@ function daysWidget() {
   if (!days.length) {
     return el("button", { class: "widget hint span2", onclick: () => invoke("show_main", { tab: "settings" }) },
       wHead("gauge", "Прогноз на 5 дней"),
-      el("div", { class: "sub" }, (S.weather && (S.weather.reason || S.weather.error)) || t("Укажите город в настройках погоды")));
+      el("div", { class: "sub" }, (S.weather && (S.weather.reason || S.weather.error)) || ("Укажите город в настройках погоды")));
   }
   return el("div", { class: "widget days span2" }, days.slice(0, 5).map((d, i) => {
     const date = new Date(d.date + "T12:00:00");
     return el("div", { class: "day" + (i === 0 ? " today" : "") },
-      el("span", { class: "d" }, i === 0 ? t("Сегодня") : date.toLocaleDateString(locale(), { weekday: "short" })),
+      el("span", { class: "d" }, i === 0 ? ("Сегодня") : date.toLocaleDateString("ru-RU", { weekday: "short" })),
       el("span", { class: "ic" }, KIND_ICON[d.kind] || "☁️"),
       el("span", { class: "t mono" }, d.min + "° " + d.max + "°"));
   }));
@@ -880,41 +878,41 @@ function agendaWidget() {
   if (!evs.length) {
     return el("button", { class: "widget hint span2", onclick: () => invoke("show_main", { tab: "settings" }) },
       wHead("calendar", "Повестка дня"),
-      el("div", { class: "sub" }, cal.configured === false ? t("Подключите Google Календарь: адрес iCal — Настройки · Интеграции")
-        : (cal.error ? cal.error : t("Ближайших событий нет"))));
+      el("div", { class: "sub" }, cal.configured === false ? ("Подключите Google Календарь: адрес iCal — Настройки · Интеграции")
+        : (cal.error ? cal.error : ("Ближайших событий нет"))));
   }
   return el("div", { class: "widget agenda span2" }, wHead("calendar", "Повестка дня"),
     evs.map((ev) => {
       const inMin = Math.round((ev.start - now) / 60);
-      const time = new Date(ev.start * 1000).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
+      const time = new Date(ev.start * 1000).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
       return el("div", { class: "ag-row" }, el("b", { class: "mono" }, time),
         el("span", { class: "t" }, ev.title),
-        inMin > 0 ? el("span", { class: "chip" }, t("через {n} мин", { n: inMin })) : null);
+        inMin > 0 ? el("span", { class: "chip" }, `через ${inMin} мин`) : null);
     }));
 }
 
 function sysmonWidget() {
   const st = S.sysmon || {};
-  if (st.cpu === undefined || st.cpu === null) return el("div",{class:"widget"},wHead("gauge","Система"),el("div",{class:"sub"},t("Данные системы пока недоступны")));
+  if (st.cpu === undefined || st.cpu === null) return el("div",{class:"widget"},wHead("gauge","Система"),el("div",{class:"sub"},("Данные системы пока недоступны")));
   const row = (label, val) => el("div", { class: "mon-row" }, el("span", { class: "lbl" }, label),
     el("span", { class: "bar" }, el("i", { style: { width: Math.min(100, val || 0) + "%" } })),
     el("span", { class: "mono" }, (val ?? "—") + "%"));
   return el("div", { class: "widget span2" }, wHead("gauge", "Система"),
-    row(t("ЦП"), st.cpu), row(t("ОЗУ"), st.ram), row(t("Диск"), st.disk));
+    row(("ЦП"), st.cpu), row(("ОЗУ"), st.ram), row(("Диск"), st.disk));
 }
 
 function dlWidget() {
   const act = (S.downloads && S.downloads.active) || [];
   if (!act.length) {
     return el("div", { class: "widget span2" }, wHead("download", "Загрузки"),
-      el("div", { class: "sub" }, t("Активных загрузок нет")));
+      el("div", { class: "sub" }, ("Активных загрузок нет")));
   }
   return el("div", { class: "widget span2 dl" }, wHead("download", "Загрузки"),
     act.slice(0, 3).map((d) => el("div", { class: "dl-row" },
       el("span", { class: "t", title:d.name }, d.name),
       el("span", { class: "bar" }, el("i", { style: { width: Math.round((d.progress || 0) * 100) + "%" } })),
       d.progress != null ? el("span", { class: "mono" }, Math.round(d.progress * 100) + "%") : null,
-      el("span", { class: "mono s" }, speedText(d.speed) + (d.eta ? " · " + t("осталось {t}", { t: fmtTime(d.eta) }) : "")))));
+      el("span", { class: "mono s" }, speedText(d.speed) + (d.eta ? " · " + `осталось ${fmtTime(d.eta)}` : "")))));
 }
 
 function mixerWidget() {
@@ -929,7 +927,7 @@ function mixerWidget() {
     return i;
   };
   const rows = [el("div", { class: "mx-row master" }, iconNode("volume", 14),
-    el("b", { class: "t" }, t("Общая громкость")), slider(st.master ?? 0, (v) => core.try("mixer.set", { pid: 0, volume: v })))];
+    el("b", { class: "t" }, ("Общая громкость")), slider(st.master ?? 0, (v) => core.try("mixer.set", { pid: 0, volume: v })))];
   for (const a of (st.apps || []).slice(0, 6)) {
     rows.push(el("div", { class: "mx-row" }, el("span", { class: "t" }, String(a.name || "").replace(/\.exe$/i, "")),
       slider(a.volume, (v) => core.try("mixer.set", { pid: a.pid, volume: v }))));
@@ -939,7 +937,7 @@ function mixerWidget() {
 
 function noteWidget() {
   const last = (S.notes || [])[0];
-  const input = el("input", { class: "bar-input small", 'data-focus-key': 'quick-note', value:S.noteDraft||'', placeholder: t("Быстрая заметка — Enter сохранит…") });
+  const input = el("input", { class: "bar-input small", 'data-focus-key': 'quick-note', value:S.noteDraft||'', placeholder: ("Быстрая заметка — Enter сохранит…") });
   input.addEventListener("input",()=>{S.noteDraft=input.value;});
   input.addEventListener("focus",()=>invoke("island_focus",{focus:true}));
   input.addEventListener("blur",()=>invoke("island_focus",{focus:false}));
@@ -949,9 +947,9 @@ function noteWidget() {
       const draft=input.value;S.noteSaving=true;
       const result=await core.try("notes.add", { text: draft.trim() });
       S.noteSaving=false;
-      if(!result||result.error){pushCard({title:t("Не удалось сохранить"),text:result?.error||'',kind:'error'});return;}
+      if(!result||result.error){pushCard({title:("Не удалось сохранить"),text:result?.error||'',kind:'error'});return;}
       if(S.noteDraft===draft){S.noteDraft='';input.value='';}
-      pushCard({ title: t("Заметка сохранена"), kind: "ok", icon: "note", timeout: 2 });
+      pushCard({ title: ("Заметка сохранена"), kind: "ok", icon: "note", timeout: 2 });
     }
     if (e.key === "Escape") input.blur();
   });
@@ -969,11 +967,11 @@ function healthWidget() {
   return el("div", { class: "widget health" }, wHead("eye", "Перерывы"),
     el("div", { class: "row" },
       el("button", { class: "btn" + (enabled ? " primary" : " ghost"), onclick: () => setHealth({ enabled: !enabled }) },
-        enabled ? t("Включены") : t("Выключены")),
-      el('select',{class:'field health-interval','aria-label':t('Интервал перерывов'),onchange:e=>setHealth({interval:Number(e.target.value)})},[20,30,45,60].map(m=>el('option',{value:m,selected:(H.interval||45)===m},m+' '+t('мин'))))),
+        enabled ? ("Включены") : ("Выключены")),
+      el('select',{class:'field health-interval','aria-label':('Интервал перерывов'),onchange:e=>setHealth({interval:Number(e.target.value)})},[20,30,45,60].map(m=>el('option',{value:m,selected:(H.interval||45)===m},m+' '+('мин'))))),
     el("div", { class: "sub" }, enabled
-      ? (left > 0 ? t("Перерыв через {t}", { t: fmtTime(left) }) : t("Перерыв идёт…"))
-      : t("Островок напомнит встать и размяться")));
+      ? (left > 0 ? `Перерыв через ${fmtTime(left)}` : ("Перерыв идёт…"))
+      : ("Островок напомнит встать и размяться")));
 }
 
 // Дескрипторы виджетов панели: ключ, ширина по умолчанию (колонки сетки), построитель.
@@ -988,18 +986,18 @@ function widgetDescriptors() {
     { key: "w_note", span: 2, make: noteWidget },
     { key: "w_health", span: 1, make: healthWidget },
     { key: "w_clock", span: 1, make: () => el("div", { class: "widget" }, el("div", { class: "big mono" }, clockNode()),
-      el("div", { class: "sub", "data-tick": "date" }, new Date().toLocaleDateString(locale(), { weekday: "long", day: "numeric", month: "long" }))) },
+      el("div", { class: "sub", "data-tick": "date" }, new Date().toLocaleDateString("ru-RU", { weekday: "long", day: "numeric", month: "long" }))) },
     { key: "w_battery", span: 1, make: () => batInfo() ? el("div", { class: "widget" },
       el("div", { class: "big" }, (batInfo().charging ? "⚡ " : "") + Math.round(batInfo().percent) + "%"),
-      el("div", { class: "sub" }, batInfo().charging ? t("Заряжается") : t("Батарея"))) : el("div",{class:"widget"},wHead("battery","Питание"),el("div",{class:"sub"},t(S.status.battery?.no_battery?"Питание от сети · батарея не обнаружена":"Данные питания пока недоступны"))) },
+      el("div", { class: "sub" }, batInfo().charging ? ("Заряжается") : ("Батарея"))) : el("div",{class:"widget"},wHead("battery","Питание"),el("div",{class:"sub"},(S.status.battery?.no_battery?"Питание от сети · батарея не обнаружена":"Данные питания пока недоступны"))) },
     { key: "w_timers", span: 1, make: () => {
       const list = [...S.timers.values()].slice(0, 3);
-      if (!list.length) return el("button",{class:"widget hint",onclick:()=>openBar("таймер ")},wHead("timer","Таймеры"),el("div",{class:"sub"},t("Создать таймер")));
+      if (!list.length) return el("button",{class:"widget hint",onclick:()=>openBar("таймер ")},wHead("timer","Таймеры"),el("div",{class:"sub"},("Создать таймер")));
       return el("div", { class: "widget" }, list.map((tm) => {
         const left = tm.state === "running" ? timerLeft(tm) : 0;
         return el("div", { class: "trow " + tm.state, "data-timer-id": tm.id },
-          el("div", { class: "big mono", "data-tick": "timer" }, tm.state === "done" ? t("Готово") : fmtTime(left)),
-          el("div", { class: "sub" }, tm.label || t("Таймер")),
+          el("div", { class: "big mono", "data-tick": "timer" }, tm.state === "done" ? ("Готово") : fmtTime(left)),
+          el("div", { class: "sub" }, tm.label || ("Таймер")),
           el("button", { class: "x", onclick: () => { core.try("island.cancel_timer", { timer_id: tm.id }); S.timers.delete(tm.id); render(); } }, "✕"));
       }));
     } },
@@ -1043,7 +1041,7 @@ function alarmNearest() {
 function alarmPlaque() {
   const a = alarmNearest();
   if (!a) return el("div", { class: "widget" }, el("div", { class: "sub" },
-    t("Будильников нет. Например: будильник на 7 утра")));
+    ("Будильников нет. Например: будильник на 7 утра")));
   return el("div", { class: "widget alarm-plaque" },
     el("div", { class: "big mono" }, a.time),
     el("div", { class: "sub", "data-tick": "alarmcd", "data-next": a.next }, "через …"),
@@ -1053,9 +1051,9 @@ function alarmPlaque() {
 function alarmDaysPlaque() {
   const rows = S.alarms.map((a) => {
     const weekly = a.kind === "weekly";
-    const toggle = el("button", { class: "btn ghost", title: a.enabled ? t("Выключить") : t("Включить"),
+    const toggle = el("button", { class: "btn ghost", title: a.enabled ? ("Выключить") : ("Включить"),
       onclick: (e) => { e.stopPropagation(); core.try("alarm.toggle", { id: a.id }); } },
-      a.enabled ? t("Выключить") : t("Включить"));
+      a.enabled ? ("Выключить") : ("Включить"));
     const chips = weekly ? el("div", { class: "day-chips" },
       [0, 1, 2, 3, 4, 5, 6].map((d) => el("button", {
         class: "day-chip" + ((a.days || []).includes(d) ? " on" : ""),
@@ -1067,17 +1065,17 @@ function alarmDaysPlaque() {
     return el("div", { class: "trow" + (a.enabled ? "" : " dim") },
       el("div", { class: "tmain" },
         el("div", { class: "big mono" }, a.time),
-        el("div", { class: "sub" }, a.label || t("Будильник")),
+        el("div", { class: "sub" }, a.label || ("Будильник")),
         chips),
       el("div", { class: "tside" },
         toggle,
-        el("button", { class: "btn ghost", title: t("Удалить"),
-          onclick: (e) => { e.stopPropagation(); core.try("alarm.cancel", { id: a.id }); } }, t("Удалить"))));
+        el("button", { class: "btn ghost", title: ("Удалить"),
+          onclick: (e) => { e.stopPropagation(); core.try("alarm.cancel", { id: a.id }); } }, ("Удалить"))));
   });
   return el("div", { class: "widget alarm-days" }, wHead("timer", "Будильники"),
-    ...(rows.length ? rows : [el("div", { class: "sub" }, t("Нет будильников"))]),
+    ...(rows.length ? rows : [el("div", { class: "sub" }, ("Нет будильников"))]),
     el("button", { class: "btn ghost add-alarm", onclick: (e) => { e.stopPropagation(); openBar("будильник "); } },
-      t("Добавить")));
+      ("Добавить")));
 }
 
 function panelNow() {
@@ -1090,7 +1088,7 @@ function panelNow() {
       cover("l"),
       el("div", { class: "meta" },
         el("div", { class: "head" },
-          el("div", { class: "title" }, m.title || t("Без названия")),
+          el("div", { class: "title" }, m.title || ("Без названия")),
           el("div", { class: "artist" }, [m.artist, m.app].filter(Boolean).join(" · "))),
         on("p_lyrics") && S.lyric ? el("div", { class: "lyric", "data-tick": "lyric" }, S.lyric) : null,
         dur ? el("div", { class: "progress", onclick: (e) => { if (!m.can_seek) return; const r = e.currentTarget.getBoundingClientRect(); core.try("media.control", { action: "seek", position: ((e.clientX - r.left) / r.width) * dur }); } },
@@ -1117,15 +1115,15 @@ function panelNow() {
       const player=blocks[0];
       if(on('p_lyrics')){
         const data=S.lyricsData;
-        const text=data?.plain||(data?.lines||[]).map(l=>l.text).join('\n')||t('Текст песни пока недоступен');
-        nodes.push(['p_lyrics',el('div',{class:'lyrics-panel'},el('div',{class:'row'},el('span',{class:'sub grow'},data?.source||'LRCLIB'),el('button',{class:'icon',title:t('Обновить текст песни'),onclick:()=>loadTrackLyrics(true)},iconNode('refresh',14))),el('div',{class:'lyrics-full'+(S.lyricsScroll?' scroll-enabled':''),tabindex:'0',role:'region','aria-label':t('Текст песни'),onclick:e=>{e.stopPropagation();S.lyricsScroll=true;e.currentTarget.classList.add('scroll-enabled');},onkeydown:e=>{if(e.key==='Enter'){S.lyricsScroll=true;e.currentTarget.classList.add('scroll-enabled');}}},text))]);
+        const text=data?.plain||(data?.lines||[]).map(l=>l.text).join('\n')||('Текст песни пока недоступен');
+        nodes.push(['p_lyrics',el('div',{class:'lyrics-panel'},el('div',{class:'row'},el('span',{class:'sub grow'},data?.source||'LRCLIB'),el('button',{class:'icon',title:('Обновить текст песни'),onclick:()=>loadTrackLyrics(true)},iconNode('refresh',14))),el('div',{class:'lyrics-full'+(S.lyricsScroll?' scroll-enabled':''),tabindex:'0',role:'region','aria-label':('Текст песни'),onclick:e=>{e.stopPropagation();S.lyricsScroll=true;e.currentTarget.classList.add('scroll-enabled');},onkeydown:e=>{if(e.key==='Enter'){S.lyricsScroll=true;e.currentTarget.classList.add('scroll-enabled');}}},text))]);
       }
       if(on("p_player"))nodes.unshift(["p_player",player]);
     }
     for(const d of defs) {const node=widgets.querySelector(".lay-"+d.key);if(node)nodes.push([d.key,node]);}
     if(on('p_alarm'))nodes.push(['p_alarm',alarmPlaque()]);
     if(on('p_alarm_days'))nodes.push(['p_alarm_days',alarmDaysPlaque()]);
-    const empty={p_player:()=>el("div",{class:"widget"},wHead("music","Плеер"),el("div",{class:"sub"},t("Запустите музыку в любом плеере"))),p_lyrics:()=>el("div",{class:"widget"},wHead("note","Текст песни"),el("div",{class:"sub"},t("Текст песни пока недоступен")))};
+    const empty={p_player:()=>el("div",{class:"widget"},wHead("music","Плеер"),el("div",{class:"sub"},("Запустите музыку в любом плеере"))),p_lyrics:()=>el("div",{class:"widget"},wHead("note","Текст песни"),el("div",{class:"sub"},("Текст песни пока недоступен")))};
     // Эквалайзер панели (p_eq) удалён — будет переделан заново.
     for(const [key,make]of Object.entries(empty))if(on(key)&&!nodes.some(([k])=>k===key))nodes.push([key,make()]);
     return [gridRegion(S.cfg.island,"now",nodes)];
@@ -1133,7 +1131,7 @@ function panelNow() {
   if (widgets.children.length) blocks.push(widgets);
   if (on("p_alarm")) blocks.push(alarmPlaque());
   if (on("p_alarm_days")) blocks.push(alarmDaysPlaque());
-  if (!blocks.length) blocks.push(el("div", { class: "empty" }, t("Здесь всё скрыто — нажмите ✎, чтобы вернуть элементы")));
+  if (!blocks.length) blocks.push(el("div", { class: "empty" }, ("Здесь всё скрыто — нажмите ✎, чтобы вернуть элементы")));
   return blocks;
 }
 
@@ -1153,15 +1151,15 @@ const TOOL_BUTTONS = [
 function panelTools() {
   const visibleTools = TOOL_BUTTONS.filter(([id]) => listOn(S.cfg.island, "tools", id));
   const grid = el("div", { class: "grid" }, TOOL_BUTTONS.filter(([id]) => listOn(S.cfg.island, "tools", id)).map(([, ic, name, fn]) =>
-    el("button", { class: "tile", onclick: (e) => { e.stopPropagation(); S.expanded = false; S.pinned = false; render(); fn(); } }, el("span", { class: "ic" }, iconNode(ic, 18)), el("span", {}, t(name)))));
+    el("button", { class: "tile", onclick: (e) => { e.stopPropagation(); S.expanded = false; S.pinned = false; render(); fn(); } }, el("span", { class: "ic" }, iconNode(ic, 18)), el("span", {}, (name)))));
   const out = [grid];
   if (on("obs") && S.obs && S.obs.connected) {
     out.push(el("div", { class: "row obs" }, el("span", { class: "sub" }, "OBS"),
-      el("button", { class: "btn" + (S.obs.recording ? " danger" : ""), onclick: () => core.try("obs.record", { command: "toggle" }) }, S.obs.recording ? t("Остановить запись") : t("Запись экрана")),
-      el("button", { class: "btn" + (S.obs.streaming ? " danger" : ""), onclick: () => core.try("obs.stream", { command: "toggle" }) }, t("Эфир")),
+      el("button", { class: "btn" + (S.obs.recording ? " danger" : ""), onclick: () => core.try("obs.record", { command: "toggle" }) }, S.obs.recording ? ("Остановить запись") : ("Запись экрана")),
+      el("button", { class: "btn" + (S.obs.streaming ? " danger" : ""), onclick: () => core.try("obs.stream", { command: "toggle" }) }, ("Эфир")),
       (S.obs.scenes || []).slice(0, 4).map((sc) => el("button", { class: "btn ghost" + (sc === S.obs.scene ? " on" : ""), onclick: () => core.try("obs.set_scene", { name: sc }) }, sc))));
   }
-  if(on("obs")&&!out[1])out.push(el("button",{class:"widget hint",onclick:()=>invoke("show_main",{tab:"settings"})},wHead("rec","Управление OBS"),el("span",{class:"sub"},t("Подключите OBS в настройках интеграций"))));
+  if(on("obs")&&!out[1])out.push(el("button",{class:"widget hint",onclick:()=>invoke("show_main",{tab:"settings"})},wHead("rec","Управление OBS"),el("span",{class:"sub"},("Подключите OBS в настройках интеграций"))));
   if(S.cfg.island.visual_layout?.tools) return [gridRegion(S.cfg.island,"tools",[
     ...[...grid.children].map((node,i)=>[visibleTools[i][0],node]),["obs",out[1]]])];
   return out;
@@ -1173,7 +1171,7 @@ async function loadClip() {
   if (request !== clipLoadRequest) return;
   const items = Array.isArray(res) ? res : res && Array.isArray(res.items) ? res.items : null;
   if (!items) {
-    if (res && res.error) toastCard(t("Буфер обмена"), res.error);
+    if (res && res.error) toastCard(("Буфер обмена"), res.error);
     return;
   }
   S.clip = items;
@@ -1198,7 +1196,7 @@ async function toggleClip(itemId) {
   if (request !== clipOpenRequest || !S.clipExpanded || S.clipExpanded.id !== itemId) return;
   if (!item || item.error || typeof item.text !== "string") {
     S.clipExpanded = null;
-    toastCard(t("Буфер обмена"), item && item.error || t("Не удалось загрузить полный текст записи"));
+    toastCard(("Буфер обмена"), item && item.error || ("Не удалось загрузить полный текст записи"));
   } else {
     S.clipExpanded = { id: itemId, loading: false, text: item.text };
   }
@@ -1209,21 +1207,21 @@ async function toggleClip(itemId) {
 async function copyClip(item) {
   let text;
   try { text = await clipboardText(core,item.id); }
-  catch(error){toastCard(t('Буфер обмена'),error.message);return;}
+  catch(error){toastCard(('Буфер обмена'),error.message);return;}
 
   try {
     await navigator.clipboard.writeText(text);
   } catch (e) {
-    toastCard(t("Буфер обмена"), (e && e.message) || t("Не удалось скопировать запись"));
+    toastCard(("Буфер обмена"), (e && e.message) || ("Не удалось скопировать запись"));
     return;
   }
-  pushCard({ title: t("Скопировано"), text: text.slice(0, 90), kind: "ok", icon: "clip", timeout: 2 });
+  pushCard({ title: ("Скопировано"), text: text.slice(0, 90), kind: "ok", icon: "clip", timeout: 2 });
 }
 
 async function setClipPinned(itemId, pinned) {
   const result = await core.try("clipboard.pin", { item_id: itemId, pinned });
   if (!result || result.error || !result.ok) {
-    toastCard(t("Буфер обмена"), result && result.error || t("Не удалось изменить закрепление записи"));
+    toastCard(("Буфер обмена"), result && result.error || ("Не удалось изменить закрепление записи"));
     return;
   }
   await loadClip();
@@ -1232,31 +1230,31 @@ async function setClipPinned(itemId, pinned) {
 async function deleteClip(itemId) {
   const result = await core.try("clipboard.delete", { item_id: itemId });
   if (!result || result.error || !result.ok) {
-    toastCard(t("Буфер обмена"), result && result.error || t("Не удалось удалить запись"));
+    toastCard(("Буфер обмена"), result && result.error || ("Не удалось удалить запись"));
     return;
   }
   await loadClip();
 }
 
 function panelClip() {
-  if (!S.clip.length) return [el("div", { class: "empty" }, t("История буфера пуста"))];
+  if (!S.clip.length) return [el("div", { class: "empty" }, ("История буфера пуста"))];
   return [el("div", { class: "clip-list" }, S.clip.map((c) => {
     const expanded = S.clipExpanded && S.clipExpanded.id === c.id;
     const preview = String(c.preview || c.text || "");
-    const text = expanded ? S.clipExpanded.loading ? t("Загрузка полного текста…") : S.clipExpanded.text : preview.slice(0, 160);
+    const text = expanded ? S.clipExpanded.loading ? ("Загрузка полного текста…") : S.clipExpanded.text : preview.slice(0, 160);
     return el("div", { class: "clip" + (c.pinned ? " pinned" : "") + (expanded ? " expanded" : "") },
       el("button", { class: "clip-content", type: "button", "aria-expanded": !!expanded,
-        "aria-label": expanded ? t("Свернуть запись буфера обмена") : t("Раскрыть запись буфера обмена") + ", " + (c.length || preview.length) + " " + t("симв."),
-        title: expanded ? t("Свернуть запись буфера обмена") : t("Показать полностью"), onclick: () => toggleClip(c.id) },
+        "aria-label": expanded ? ("Свернуть запись буфера обмена") : ("Раскрыть запись буфера обмена") + ", " + (c.length || preview.length) + " " + ("симв."),
+        title: expanded ? ("Свернуть запись буфера обмена") : ("Показать полностью"), onclick: () => toggleClip(c.id) },
         c.kind === "image" && c.preview && !expanded ? el("img", { src: c.preview, alt: "Предпросмотр изображения" }) : el("span", { class: "t" }, text)),
-      el("button", { class: "btn ghost clip-copy", type: "button", title: t("Скопировать в буфер обмена"), onclick: () => copyClip(c) }, t("Копировать")),
-      el("button", { class: "icon", type: "button", title: c.pinned ? t("Открепить") : t("Закрепить"), "aria-label": c.pinned ? t("Открепить запись") : t("Закрепить запись"), onclick: () => setClipPinned(c.id, !c.pinned) }, c.pinned ? "★" : "☆"),
-      el("button", { class: "icon", type: "button", title: t("Удалить"), "aria-label": t("Удалить запись"), onclick: () => deleteClip(c.id) }, "✕"));
+      el("button", { class: "btn ghost clip-copy", type: "button", title: ("Скопировать в буфер обмена"), onclick: () => copyClip(c) }, ("Копировать")),
+      el("button", { class: "icon", type: "button", title: c.pinned ? ("Открепить") : ("Закрепить"), "aria-label": c.pinned ? ("Открепить запись") : ("Закрепить запись"), onclick: () => setClipPinned(c.id, !c.pinned) }, c.pinned ? "★" : "☆"),
+      el("button", { class: "icon", type: "button", title: ("Удалить"), "aria-label": ("Удалить запись"), onclick: () => deleteClip(c.id) }, "✕"));
   }))];
 }
 
 function panelAgent() {
-  const input=el('textarea',{class:'agent-input',rows:3,placeholder:t('Задача для Эйдоса…'),'data-focus-key':'agent-input'},S.agentDraft||'');
+  const input=el('textarea',{class:'agent-input',rows:3,placeholder:('Задача для Эйдоса…'),'data-focus-key':'agent-input'},S.agentDraft||'');
   input.addEventListener('input',()=>{S.agentDraft=input.value;});
   input.addEventListener('focus',()=>invoke('island_focus',{focus:true}));
   input.addEventListener('blur',()=>invoke('island_focus',{focus:false}));
@@ -1265,17 +1263,17 @@ function panelAgent() {
     S.agentSending=true;S.agentDraft=text;render();
     const r=await core.try('agent.ask',{text,source:'island'});
     S.agentSending=false;
-    if(r?.error||!r)toastCard(t('Не получилось'),r?.error||t('Ядро не подключено'));else S.agentDraft='';
+    if(r?.error||!r)toastCard(('Не получилось'),r?.error||('Ядро не подключено'));else S.agentDraft='';
     render();
   };
   input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();}if(e.key==='Escape')input.blur();});
   const busy=BUSY.has(S.agent.state);
   return [el('section',{class:'agent-panel'},
-    el('div',{class:'agent-status'},el('div',{},el('b',{},stateLabel(S.agent.state)),on('pa_model')?el('div',{class:'sub'},S.router||t('Модель пока не выбрана')):null),
-      busy?el('button',{class:'btn danger',onclick:stopAll},iconNode('stop',14),t('Стоп')):iconNode('chat',24)),
+    el('div',{class:'agent-status'},el('div',{},el('b',{},stateLabel(S.agent.state)),on('pa_model')?el('div',{class:'sub'},S.router||('Модель пока не выбрана')):null),
+      busy?el('button',{class:'btn danger',onclick:stopAll},iconNode('stop',14),('Стоп')):iconNode('chat',24)),
     on('pa_steps')&&S.agent.steps.length?el('div',{class:'agent-steps'},S.agent.steps.slice(-6).map((s)=>agentStepRow(s,'panel'))):null,
-    on('pa_reply')?el('div',{class:'agent-reply'},S.agent.lastReply||t('Задайте вопрос или поручите задачу')):null,
-    on('pa_input')?el('div',{class:'agent-compose'},input,el('div',{class:'row'},el('span',{class:'sub grow'},'Enter · '+t('Отправить')+' / Shift+Enter · '+t('Новая строка')),micButton(()=>mic.start('ask',micOpts())),el('button',{class:'btn primary',disabled:busy||S.agentSending,onclick:send},t('Отправить')))):null)];
+    on('pa_reply')?el('div',{class:'agent-reply'},S.agent.lastReply||('Задайте вопрос или поручите задачу')):null,
+    on('pa_input')?el('div',{class:'agent-compose'},input,el('div',{class:'row'},el('span',{class:'sub grow'},'Enter · '+('Отправить')+' / Shift+Enter · '+('Новая строка')),micButton(()=>mic.start('ask',micOpts())),el('button',{class:'btn primary',disabled:busy||S.agentSending,onclick:send},('Отправить')))):null)];
 }
 
 function renderCards() {
@@ -1553,7 +1551,7 @@ function scheduleHit() {
 // ------------------------------------------------------------------ actions
 
 function micButton(onclick) {
-  const b = el("button", { class: "icon mic", title: t("Голосом"), onclick: () => (mic.active ? mic.stop() : onclick()) }, micIcon());
+  const b = el("button", { class: "icon mic", title: ("Голосом"), onclick: () => (mic.active ? mic.stop() : onclick()) }, micIcon());
   setMicState(b, S.mic);
   return b;
 }
@@ -1567,7 +1565,7 @@ function stopAll() {
   mic.cancel();
   core.try("agent.stop");
   core.try("voice.stop");
-  pushCard({ title: t("Остановлено"), text: t("Агент прервал текущую задачу"), kind: "warn", timeout: 3 });
+  pushCard({ title: ("Остановлено"), text: ("Агент прервал текущую задачу"), kind: "warn", timeout: 3 });
 }
 
 function answerConfirm(approve) {
@@ -1631,7 +1629,7 @@ async function runBar(i) {
   }
   closeBar();
   const res = await core.try("commandbar.run", { action: it.action, key: it.key });
-  if (res && res.error) pushCard({ title: t("Не получилось"), text: res.error, kind: "error" });
+  if (res && res.error) pushCard({ title: ("Не получилось"), text: res.error, kind: "error" });
 }
 
 function barKey(e) {
@@ -1657,7 +1655,7 @@ async function hotkey(name) {
     case "color": S.pinned = false; S.expanded = false; render(); await reportResult("Пипетка", core.call("capture.color", { wait: true, timeout: 30 }, 40000), true); break;
     case "record": await reportResult("Запись экрана", core.call("recorder.toggle", {}), true); break;
     case "paste_plain": core.try("clipboard.paste_plain"); break;
-    case "mic_mute": core.try("voice.stop"); mic.cancel(); await reportResult(t('Микрофон'), core.call('status.mic_mute')); break;
+    case "mic_mute": core.try("voice.stop"); mic.cancel(); await reportResult(('Микрофон'), core.call('status.mic_mute')); break;
     case "stop_agent": stopAll(); break;
     case "chat": invoke("show_main", { tab: "chat" }); break;
     default: break;
@@ -1688,7 +1686,7 @@ function toggleFocus() {
   const f = S.focus;
   if (!f) {
     focusStart("focus");
-    pushCard({ title: t("Фокус-сессия"), text: t("25 минут работы — затем перерыв"), kind: "info", icon: "ring", timeout: 4 });
+    pushCard({ title: ("Фокус-сессия"), text: ("25 минут работы — затем перерыв"), kind: "info", icon: "ring", timeout: 4 });
     render();
     return;
   }
@@ -1708,13 +1706,13 @@ function focusTick() {
     f.phase = "break";
     f.endsAt = Date.now() / 1000 + (f.breakMin || 5) * 60;
     if (notify) {
-      pushCard({ title: t("Перерыв"), text: t("Фокус-сессия завершена — {n} минут перерыва", { n: f.breakMin || 5 }), kind: "ok", icon: "ring", timeout: 6 });
+      pushCard({ title: ("Перерыв"), text: `Фокус-сессия завершена — ${f.breakMin || 5} минут перерыва`, kind: "ok", icon: "ring", timeout: 6 });
       if (fluid) fluid.bead();
     }
   } else {
     f.phase = "focus";
     f.endsAt = Date.now() / 1000 + (f.focusMin || 25) * 60;
-    if (notify) pushCard({ title: t("Фокус-сессия"), text: t("Перерыв закончен — за работу"), kind: "info", icon: "ring", timeout: 5 });
+    if (notify) pushCard({ title: ("Фокус-сессия"), text: ("Перерыв закончен — за работу"), kind: "info", icon: "ring", timeout: 5 });
   }
   saveFocus();
 }
@@ -1724,7 +1722,7 @@ function sleepTick() {
   if (!sl || !sl.endsAt || sl.endsAt - Date.now() / 1000 > 0) return;
   S.sleep = null;
   core.try("system.power", { action: "sleep" });
-  pushCard({ title: t("Таймер сна"), text: t("Перевожу компьютер в сон"), kind: "info", icon: "hourglass", timeout: 5 });
+  pushCard({ title: ("Таймер сна"), text: ("Перевожу компьютер в сон"), kind: "info", icon: "hourglass", timeout: 5 });
 }
 
 // Здоровье: раз в заданный интервал карточка «перерыв»; островок сам всплывает, если включено.
@@ -1733,8 +1731,8 @@ function healthTick() {
   if (!H.enabled || S.cards.some((c) => c.id === "health-break")) return;
   if (Date.now() - (S.healthAt || 0) >= (H.interval || 45) * 60000) {
     S.healthAt = Date.now();
-    pushCard({ id: "health-break", title: t("Пора сделать перерыв"), text: t("Встань и пройдись — глаза отдохнут. 20 секунд смотри вдаль."), kind: "info", icon: "eye", timeout: 30,
-      actions: [{ id: "done", label: t("Готово"), primary: true }] });
+    pushCard({ id: "health-break", title: ("Пора сделать перерыв"), text: ("Встань и пройдись — глаза отдохнут. 20 секунд смотри вдаль."), kind: "info", icon: "eye", timeout: 30,
+      actions: [{ id: "done", label: ("Готово"), primary: true }] });
     // Островок НЕ всплывает: карточка живёт под полоской до своего таймаута
     // или действия «Готово», островок скрывается как обычно.
     render();
@@ -1762,14 +1760,14 @@ async function applyConfig(cfg) {
     if (!v) continue;
     const parts = String(v).split("+").map((part) => part.trim().toLowerCase());
     if (parts.includes("*") || parts.includes("numpadmultiply") || (parts.includes("shift") && parts.includes("8"))) {
-      invalid.push(k + ": " + t("сочетание «{v}» не поддерживается (клавиша * недоступна). Выберите другое сочетание.", { v }));
+      invalid.push(k + ": " + `сочетание «${v}» не поддерживается (клавиша * недоступна). Выберите другое сочетание.`);
       continue;
     }
     map[k] = String(v);
   }
   const res = await invoke("register_hotkeys", { map });
   const errors = invalid.concat(res && res.errors ? Object.values(res.errors) : []);
-  if (errors.length) pushCard({ title: t("Горячие клавиши"), text: errors.join("\n"), kind: "warn", timeout: 10 });
+  if (errors.length) pushCard({ title: ("Горячие клавиши"), text: errors.join("\n"), kind: "warn", timeout: 10 });
   render();
 }
 
@@ -1944,7 +1942,7 @@ export function mountIsland() {
     if (inside && root.classList.contains("hidden")) peek();
     if(inside)enter();else leave();
   });
-  listen("core-restarted", () => pushCard({ title: t("Ядро перезапущено"), kind: "ok", timeout: 3 }));
+  listen("core-restarted", () => pushCard({ title: ("Ядро перезапущено"), kind: "ok", timeout: 3 }));
 
   core.on("core.connected", async () => { islandLog("ядро подключено, порт " + (core.info?.port || "?")); logWaiting = false;
     S.online = true;
@@ -1984,7 +1982,7 @@ export function mountIsland() {
     }
   });
   core.on("core.lost", () => { S.online = false; islandLog("связь с ядром потеряна"); render(); });
-  core.on("core.waiting", (info) => { S.online = false; if (!logWaiting) { logWaiting = true; islandLog("жду ядро" + (info && info.error ? ": " + info.error : "")); } if (info && info.error && !S.coreErrShown) { S.coreErrShown = true; pushCard({ title: t("Ядро не запущено"), text: info.error, kind: "error", timeout: 0 }); } render(); });
+  core.on("core.waiting", (info) => { S.online = false; if (!logWaiting) { logWaiting = true; islandLog("жду ядро" + (info && info.error ? ": " + info.error : "")); } if (info && info.error && !S.coreErrShown) { S.coreErrShown = true; pushCard({ title: ("Ядро не запущено"), text: info.error, kind: "error", timeout: 0 }); } render(); });
 
   core.on("settings.changed", async ({ key }) => { if (/^(island|hotkeys|audio)/.test(key || "")) applyConfig(await core.try("settings.get")); });
   core.on("agent.state", (d) => {
@@ -2078,12 +2076,12 @@ export function mountIsland() {
   });
   core.on('media.lyrics',d=>{if(d?.track_id&&d.track_id!==S.media.track_id)return;if(d?.lines||d?.plain){S.lyricsData=d;syncLyric();}else S.lyric=d?.line||d?.text||'';if(mode()==='panel'||mode()==='music')render();});
   core.on("alarm.changed", (list) => { S.alarms = list || []; render(); });
-  const alarmCard = (a) => pushCard({ id: `alarm-${a.id}`, title: t("Будильник"),
+  const alarmCard = (a) => pushCard({ id: `alarm-${a.id}`, title: ("Будильник"),
     text: [a.label, a.time].filter(Boolean).join(" · "), kind: "info", icon: "hourglass", timeout: 0,
-    actions: [{ id: "stop", label: t("Отключить"), primary: true, big: true }] });
+    actions: [{ id: "stop", label: ("Отключить"), primary: true, big: true }] });
   core.on("alarm.fired", (a) => { render(); alarmCard(a); });
   core.on("alarm.stopped", (a) => dropCard(`alarm-${a.id}`));
-  core.on("recorder.state", (r) => { const was = S.rec.recording; S.rec = r || {}; if (was && !S.rec.recording && S.rec.path) pushCard({ title: t("Запись сохранена"), text: S.rec.path, kind: "ok", icon: "rec" }); render(); });
+  core.on("recorder.state", (r) => { const was = S.rec.recording; S.rec = r || {}; if (was && !S.rec.recording && S.rec.path) pushCard({ title: ("Запись сохранена"), text: S.rec.path, kind: "ok", icon: "rec" }); render(); });
   core.on("obs.state", (o) => { S.obs = o || {}; render(); });
   core.on("status.state", (s) => { S.status = s || {}; render(); });
   core.on("status.charging", (s) => {
@@ -2105,16 +2103,16 @@ export function mountIsland() {
   core.on("status.away", (d) => { S.away = !!(d && d.away); render(); });
   core.on("capture.flash", () => { if (fluid) fluid.bead(0.8); S.flash = Date.now(); render(); setTimeout(render, 520); });
   core.on("capture.color_pick", (d) => {
-    if (d.state === "armed") pushCard({ id: "color-pick", title: t("Пипетка"), text: t("Наведите курсор на нужный цвет и нажмите Ctrl · Esc — отмена"), kind: "info", icon: "pip", timeout: 0 });
+    if (d.state === "armed") pushCard({ id: "color-pick", title: ("Пипетка"), text: ("Наведите курсор на нужный цвет и нажмите Ctrl · Esc — отмена"), kind: "info", icon: "pip", timeout: 0 });
     else if (d.state === "preview") {
       const c = S.cards.find((x) => x.id === "color-pick");
-      if (c) { c.title = t("Пипетка") + " · " + d.hex; c.text = t("Нажмите Ctrl, чтобы взять этот цвет · Esc — отмена"); c.swatch = d.hex; renderCards(); }
+      if (c) { c.title = ("Пипетка") + " · " + d.hex; c.text = ("Нажмите Ctrl, чтобы взять этот цвет · Esc — отмена"); c.swatch = d.hex; renderCards(); }
     } else {
       dropCard("color-pick");
-      if (d.state === "cancel") pushCard({ title: t("Пипетка"), text: t("Отменена"), kind: "info", icon: "pip", timeout: 2 });
+      if (d.state === "cancel") pushCard({ title: ("Пипетка"), text: ("Отменена"), kind: "info", icon: "pip", timeout: 2 });
     }
   });
-  core.on("capture.color", (c) => pushCard({ title: t("Цвет ") + (c.hex || ""), text: t("Скопировано в буфер"), kind: "info", icon: "pip", timeout: 4 }));
+  core.on("capture.color", (c) => pushCard({ title: ("Цвет ") + (c.hex || ""), text: ("Скопировано в буфер"), kind: "info", icon: "pip", timeout: 4 }));
   core.on("commandbar.open", (d) => openBar((d && d.text) || ""));
   core.on("clipboard.added", () => { if (S.tab === "clip" && mode() === "panel") loadClip(); });
   core.on("voice.stt", (d) => { if (d && d.partial && S.mic.state === "listening") { S.mic.partial = d.partial; } });
@@ -2146,7 +2144,7 @@ export function mountIsland() {
     }
     healthTick();
   }, 1000);
-  window.addEventListener("idos.lang", render);
+  window.addEventListener("focus", render);
   window.addEventListener("resize",render);
   if (!inTauri) document.body.classList.add("demo");
   islandLog("островок открыт: " + location.href + " · " + cssStamp());

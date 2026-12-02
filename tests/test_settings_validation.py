@@ -46,7 +46,7 @@ class ValidateSettingTest(unittest.TestCase):
     def test_type_mismatch_is_rejected(self):
         self.assert_rejected("agent.max_steps", "five")
         self.assert_rejected("agent.max_steps", True)
-        self.assert_rejected("language", 5)
+        self.assert_rejected("user_name", 5)
         self.assert_rejected("island.scale", "1.5")
         self.assert_rejected("island.waves.color", 5)
         self.assert_rejected("scenarios.fast_path", "yes")
@@ -54,7 +54,7 @@ class ValidateSettingTest(unittest.TestCase):
     def test_matching_types_are_accepted(self):
         self.assert_accepted("agent.max_steps", 5)
         self.assert_accepted("agent.autonomy", "danger")
-        self.assert_accepted("language", "en")
+        self.assert_accepted("user_name", "en")
         self.assert_accepted("island.scale", 1.5)
         self.assert_accepted("weather.lat", 55.75)
         self.assert_accepted("weather.lat", None)
@@ -100,7 +100,7 @@ class RedactTest(unittest.TestCase):
     def test_redact_value_uses_the_key_path(self):
         self.assertEqual(config.redact_value("weather.yandex_key", "sk-real"), "•••")
         self.assertEqual(config.redact_value("integrations.obs.password", "pw"), "•••")
-        self.assertEqual(config.redact_value("language", "ru"), "ru")
+        self.assertEqual(config.redact_value("user_name", "ru"), "ru")
         self.assertEqual(config.redact_value("weather", {"yandex_key": "yk", "city": "Казань"}),
                          {"yandex_key": "•••", "city": "Казань"})
 
@@ -143,15 +143,15 @@ class SettingsSetTest(unittest.TestCase):
     def test_update_rejects_the_whole_batch_atomically(self):
         store = self.make_store()
         with self.assertRaises(ValueError):
-            store.update({"language": "en", "agent.max_steps": "many"})
+            store.update({"user_name": "en", "agent.max_steps": "many"})
         # The first key must not have been applied before the second one failed.
-        self.assertNotEqual(store.get("language"), "en")
+        self.assertNotEqual(store.get("user_name"), "en")
 
     def test_reset_restores_the_default(self):
         store = self.make_store()
-        store.set("language", "en")
-        store.reset("language")
-        self.assertEqual(store.get("language"), config.DEFAULTS["language"])
+        store.set("user_name", "en")
+        store.reset("user_name")
+        self.assertEqual(store.get("user_name"), config.DEFAULTS["user_name"])
 
 
 if __name__ == "__main__":

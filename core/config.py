@@ -42,7 +42,6 @@ def ensure_dirs() -> None:
 
 
 DEFAULTS: dict[str, Any] = {
-    "language": "ru",
     "user_name": "",
     "scenarios": {"fast_path": True},
     "alarm": {

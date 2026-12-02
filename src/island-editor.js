@@ -4,7 +4,6 @@ import { renderEditorRegion } from './island.js';
 import { resizePanel } from './island-panel.js';
 import { core } from './rpc.js';
 import { el, toast } from './shell.js';
-import { t } from './i18n.js';
 import { iconNode } from './icons.js';
 import { PARTS, TAB_LIST, partValues, RESET_VALUES, applyValues } from './parts.js';
 import { COLS, REGIONS, GLYPHS, entries, shown, placements, position, arrangeCapsule, minimumSize } from './island-layout.js';
@@ -31,7 +30,7 @@ export function islandEditor(cfg) {
     });
   };
   const body=el('div'), inspector=el('div',{class:'island-inspector'}), status=el('span',{'aria-live':'polite',class:'mut small'});
-  const nav=el('div',{class:'settings-modes',role:'group','aria-label':t('Вид островка')});
+  const nav=el('div',{class:'settings-modes',role:'group','aria-label':('Вид островка')});
   let cfgRev=0;
   let lastDrawSig='';
   let lastColw=0; // измеренная ширина колонки макета — новые превью рождаются сразу с шириной
@@ -81,7 +80,7 @@ export function islandEditor(cfg) {
       const cell=grid.querySelector(`[data-grid-key="${item.key}"]`)||grid.firstElementChild;
       if(cell){cell.style.gridColumn='1 / -1';cell.style.gridRow='auto';}
       dom=el('div',{class:'island-grid region-'+region,style:{gridAutoRows:'auto'}},
-        cell||el('div',{class:'island-cell'},t(item.label)));
+        cell||el('div',{class:'island-cell'},(item.label)));
       // Новые узлы рождаются с шириной: иначе до rAF-подгонки обёртка схлопывается
       // и весь список «прыгает» вправо (симптом пользователя).
       if(lastColw){const min=minimumSize(region,item.key);
@@ -92,11 +91,11 @@ export function islandEditor(cfg) {
     return dom;
   };
   const save=serializeSaves(async values=>{
-    busy=true;box.setAttribute('aria-busy','true');status.textContent=t('Сохранение…');
+    busy=true;box.setAttribute('aria-busy','true');status.textContent=('Сохранение…');
     const restoreFocus=box.contains(document.activeElement);
     const r=await core.try('settings.update',{values});
-    if(r&&!r.error){applyValues(cfg,values);cfgRev++;status.textContent=t('Сохранено');}
-    else {status.textContent=t('Не удалось сохранить');toast(r?.error||t('Не удалось сохранить'),'error');}
+    if(r&&!r.error){applyValues(cfg,values);cfgRev++;status.textContent=('Сохранено');}
+    else {status.textContent=('Не удалось сохранить');toast(r?.error||('Не удалось сохранить'),'error');}
     busy=false;box.removeAttribute('aria-busy');draw();
     if(restoreFocus&&selected)[...box.querySelectorAll('[data-editor-key]')].find(n=>n.dataset.editorKey===selected)?.focus({preventScroll:true});
   });
@@ -185,7 +184,7 @@ export function islandEditor(cfg) {
   const headerPointer=(event,key,add)=>{
     if(busy||event.button!==0)return;
     event.preventDefault();selected=key;
-    const stage=body.querySelector('.editor-grid'),ghost=el('div',{class:'editor-drag-ghost'},t(entries('header').find(i=>i.key===key).label));
+    const stage=body.querySelector('.editor-grid'),ghost=el('div',{class:'editor-drag-ghost'},(entries('header').find(i=>i.key===key).label));
     const index=e=>[...stage.querySelectorAll('[data-editor-key]')].filter(n=>n.dataset.editorKey!==key).filter(n=>e.clientX>n.getBoundingClientRect().left+n.getBoundingClientRect().width/2).length;
     let moved=false;
     const update=e=>{if(!moved&&Math.hypot(e.clientX-event.clientX,e.clientY-event.clientY)<5)return;moved=true;if(!ghost.isConnected)document.body.append(ghost);ghost.style.left=e.clientX+12+'px';ghost.style.top=e.clientY+12+'px';};
@@ -209,7 +208,7 @@ export function islandEditor(cfg) {
     const coordinates=e=>({x:Math.floor((e.clientX-stage.getBoundingClientRect().left+stage.scrollLeft)/cell),y:Math.floor((e.clientY-stage.getBoundingClientRect().top+stage.scrollTop)/row)});
     const pos=placements(cfg.island,region,[...current().map(i=>i.key),...(add?[key]:[])])[key];
     const startX=event.clientX,startY=event.clientY;
-    const ghost=el('div',{class:'editor-drag-ghost'},t(entries(region).find(i=>i.key===key).label));document.body.append(ghost);
+    const ghost=el('div',{class:'editor-drag-ghost'},(entries(region).find(i=>i.key===key).label));document.body.append(ghost);
     const marker=el('div',{class:'editor-drop-preview'});stage.append(marker);
     const update=e=>{
       ghost.style.left=e.clientX+12+'px';ghost.style.top=e.clientY+12+'px';
@@ -255,22 +254,22 @@ export function islandEditor(cfg) {
   };
   const inspect=()=>{
     const item=entries(region).find(i=>i.key===selected&&shown(cfg.island,i));
-    inspector.replaceChildren();if(!item){inspector.append(el('span',{class:'mut small'},t('Выберите блок на макете')));return;}
+    inspector.replaceChildren();if(!item){inspector.append(el('span',{class:'mut small'},('Выберите блок на макете')));return;}
     const p=placements(cfg.island,region,current().map(i=>i.key))[item.key];
-    inspector.append(el('b',{},t(item.label)));
+    inspector.append(el('b',{},(item.label)));
     for(const [key,label,max] of (region==='capsule'||region==='header'?[]:[['x','Колонка',COLS-p.w],['y','Строка',40],['w','Ширина',COLS],['h','Высота',8]])){
-      const input=el('input',{class:'field small',type:'number',min:key==='x'||key==='y'?0:minimumSize(region,item.key)[key],max,value:p[key],'aria-label':t(label)});
+      const input=el('input',{class:'field small',type:'number',min:key==='x'||key==='y'?0:minimumSize(region,item.key)[key],max,value:p[key],'aria-label':(label)});
       input.onchange=()=>{const value=Number(input.value);if(Number.isFinite(value))move(item.key,{[key]:Math.round(value)});};
-      inspector.append(el('label',{},el('span',{class:'mut small'},t(label)),input));
+      inspector.append(el('label',{},el('span',{class:'mut small'},(label)),input));
     }
     if(region==='capsule'&&item.key==='battery'){
-      const select=el('select',{class:'field small','aria-label':t('Вид питания')},[['icon','Вертикальный значок'],['horizontal','Горизонтальный значок'],['combined','Значок и процент'],['text','Текст питания']].map(([value,label])=>el('option',{value,selected:(cfg.island?.battery_display||'icon')===value},t(label))));
+      const select=el('select',{class:'field small','aria-label':('Вид питания')},[['icon','Вертикальный значок'],['horizontal','Горизонтальный значок'],['combined','Значок и процент'],['text','Текст питания']].map(([value,label])=>el('option',{value,selected:(cfg.island?.battery_display||'icon')===value},(label))));
       select.onchange=()=>save({'island.battery_display':select.value});
-      inspector.append(el('label',{},t('Вид питания'),select));
+      inspector.append(el('label',{},('Вид питания'),select));
     }
-    if(region==='capsule')inspector.append(el('button',{class:'btn ghost',type:'button','aria-pressed':String(cfg.island?.capsule_center===item.key),onclick:()=>save({'island.capsule_center':cfg.island?.capsule_center===item.key?'':item.key})},t(cfg.island?.capsule_center===item.key?'Открепить от центра':'Зафиксировать по центру')));
+    if(region==='capsule')inspector.append(el('button',{class:'btn ghost',type:'button','aria-pressed':String(cfg.island?.capsule_center===item.key),onclick:()=>save({'island.capsule_center':cfg.island?.capsule_center===item.key?'':item.key})},(cfg.island?.capsule_center===item.key?'Открепить от центра':'Зафиксировать по центру')));
     const last=item.kind==='tab'&&TAB_LIST.filter(([id])=>!cfg.island?.hidden_tabs?.includes(id)).length<=1;
-    inspector.append(el('button',{class:'btn ghost',type:'button',disabled:last,onclick:()=>save(enable(item,false))},t('Убрать с островка')));
+    inspector.append(el('button',{class:'btn ghost',type:'button',disabled:last,onclick:()=>save(enable(item,false))},('Убрать с островка')));
   };
   const draw=()=>{
     const sig=drawSig();
@@ -298,23 +297,23 @@ export function islandEditor(cfg) {
     const grid=el('div',{class:'island-grid editor-grid region-'+region,'data-editor-region':region,style:{minHeight:(height*(region==='tools'?32:region==='capsule'||region==='header'?44:56)-8)+'px'}});
 
     for(const item of list){
-      const node=el('div',{class:'island-cell editor-cell'+(selected===item.key?' selected':''),tabindex:'0',role:'group','aria-label':t(item.label),title:t(item.label),'data-editor-key':item.key,
+      const node=el('div',{class:'island-cell editor-cell'+(selected===item.key?' selected':''),tabindex:'0',role:'group','aria-label':(item.label),title:(item.label),'data-editor-key':item.key,
         onpointerdown:e=>pointer(e,item.key),onkeydown:e=>{
           if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();selected=item.key;const p=pos[item.key];if(['capsule','header'].includes(region)&&(e.shiftKey||e.key==='ArrowUp'||e.key==='ArrowDown'))return;if(region==='header'){const keys=[...grid.querySelectorAll('[data-editor-key]')].map(n=>n.dataset.editorKey);reorderHeader(item.key,keys.indexOf(item.key)+(e.key==='ArrowLeft'?-1:1));return;}const dx=e.key==='ArrowLeft'?-1:e.key==='ArrowRight'?1:0,dy=e.key==='ArrowUp'?-1:e.key==='ArrowDown'?1:0;move(item.key,e.shiftKey?{w:p.w+dx,h:p.h+dy}:{x:p.x+dx,y:p.y+dy});}
           if(e.key==='Enter'||e.key===' '){e.preventDefault();selected=item.key;draw();}
         }}, ...[...liveNodes.get(item.key).childNodes].map(n=>{if(n instanceof HTMLElement)n.inert=true;return n;}));
-      const handle=el('button',{class:'editor-resize',type:'button',title:t('Потяните для изменения размера'),'aria-label':t('Изменить размер')+' · '+t(item.label),onpointerdown:e=>{e.stopPropagation();pointer(e,item.key,true);}},'◢');
+      const handle=el('button',{class:'editor-resize',type:'button',title:('Потяните для изменения размера'),'aria-label':('Изменить размер')+' · '+(item.label),onpointerdown:e=>{e.stopPropagation();pointer(e,item.key,true);}},'◢');
       if(region!=='capsule'){if(region!=='header')node.append(handle);position(node,pos[item.key]);}
       if(region==='tools'){node.classList.toggle('icon-only',pos[item.key].w<3);node.classList.toggle('horizontal',pos[item.key].w>=3&&pos[item.key].h<3);}
       grid.append(node);
     }
     const tray=el('div',{class:'editor-palette ep-strip'});
     for(const item of entries(region).filter(i=>!liveNodes.has(i.key))){
-      tray.append(el('button',{class:'ep-card',type:'button','data-palette-key':item.key,title:t(item.label),
+      tray.append(el('button',{class:'ep-card',type:'button','data-palette-key':item.key,title:(item.label),
         onpointerdown:e=>pointer(e,item.key,false,true),
         onclick:e=>{if(e.detail===0)move(item.key,{},true);}},
         el('div',{class:'ep-wrap'},palettePreview(region,item)),
-        el('span',{class:'rc-label'},t(item.label))));
+        el('span',{class:'rc-label'},(item.label))));
     }
     const shell=el('div',{class:'editor-island '+(['capsule','music','activity'].includes(region)?'compact':'expanded')});
     if(['now','tools','agent'].includes(region)) {
@@ -326,7 +325,7 @@ export function islandEditor(cfg) {
     shell.append(grid);
     if(!['capsule','header'].includes(region))resizePanel(shell,cfg.island?.panel_size?.[region],{start:()=>{drag={};},finish:size=>{drag=null;save({['island.panel_size.'+region]:size});},cancel:()=>{drag=null;draw();}});
     body.replaceChildren(el('div',{class:'editor-scroll'},shell),
-      el('h4',{},t('Доступные элементы')),el('p',{class:'mut small'},t('Нажмите на элемент в списке, чтобы добавить его, или перетащите на макет. Блок с макета убирается перетаскиванием за его пределы. Потяните за угол — размер. Escape — отмена.')),tray.childNodes.length?tray:el('p',{class:'mut small'},t('Все элементы уже на островке')));
+      el('h4',{},('Доступные элементы')),el('p',{class:'mut small'},('Нажмите на элемент в списке, чтобы добавить его, или перетащите на макет. Блок с макета убирается перетаскиванием за его пределы. Потяните за угол — размер. Escape — отмена.')),tray.childNodes.length?tray:el('p',{class:'mut small'},('Все элементы уже на островке')));
     fitPalette();
     if(region==='now') {
       const updateRows=()=>{const style=getComputedStyle(grid),row=parseFloat(style.gridTemplateRows);if(row)grid.style.setProperty('--editor-row-step',`${row+(parseFloat(style.rowGap)||0)}px`);};
@@ -341,20 +340,20 @@ export function islandEditor(cfg) {
       next?.focus({preventScroll:true});
     }
   };
-  for(const [id,label] of REGIONS)nav.append(el('button',{class:'settings-mode',type:'button','data-region':id,onclick:()=>{if(!busy){region=id;visibleKeys=null;selected=null;draw();}}},t(label)));
+  for(const [id,label] of REGIONS)nav.append(el('button',{class:'settings-mode',type:'button','data-region':id,onclick:()=>{if(!busy){region=id;visibleKeys=null;selected=null;draw();}}},(label)));
   const file=el('input',{type:'file',accept:'.json,application/json',hidden:true});
   file.onchange=async()=>{
-    try{if(file.files[0]){if(file.files[0].size>262144)throw Error(t('Файл дизайна слишком большой'));await save(importDesign(await file.files[0].text()));}}
+    try{if(file.files[0]){if(file.files[0].size>262144)throw Error(('Файл дизайна слишком большой'));await save(importDesign(await file.files[0].text()));}}
     catch(error){toast(error.message,'error');}finally{file.value='';}
   };
   const sharing=el('div',{class:'row'},file,
     el('button',{class:'btn ghost',type:'button',onclick:()=>{
       const url=URL.createObjectURL(new Blob([exportDesign(cfg.island)],{type:'application/json'}));
       const link=el('a',{href:url,download:'idos-island-design.json'});document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-    }},t('Экспорт JSON')),
-    el('button',{class:'btn ghost',type:'button',onclick:()=>{if(!busy)file.click();}},t('Импорт JSON')));
-  box.append(el('h3',{},t('Настройка островка')),el('p',{class:'mut small'},t('Перетащите блок на макете или из списка. Потяните за угол, чтобы изменить размер. Стрелки — перемещение, Shift + стрелки — размер.')),nav,body,inspector,
-    el('div',{class:'island-settings-footer'},status,sharing,el('button',{class:'btn ghost',type:'button',onclick:()=>save({...RESET_VALUES,'island.visual_layout':{},'island.layout':{},'island.panel_layout':{},'island.capsule_center':'','island.battery_display':'icon'})},t('Вернуть стандартный набор'))));
+    }},('Экспорт JSON')),
+    el('button',{class:'btn ghost',type:'button',onclick:()=>{if(!busy)file.click();}},('Импорт JSON')));
+  box.append(el('h3',{},('Настройка островка')),el('p',{class:'mut small'},('Перетащите блок на макете или из списка. Потяните за угол, чтобы изменить размер. Стрелки — перемещение, Shift + стрелки — размер.')),nav,body,inspector,
+    el('div',{class:'island-settings-footer'},status,sharing,el('button',{class:'btn ghost',type:'button',onclick:()=>save({...RESET_VALUES,'island.visual_layout':{},'island.layout':{},'island.panel_layout':{},'island.capsule_center':'','island.battery_display':'icon'})},('Вернуть стандартный набор'))));
   draw();refresh();
   const refreshEvents=['status.state','weather.state','sysmon.state','calendar.changed','downloads.changed','ticker.changed','mixer.changed','notes.changed','media.state','router.status','status.keyboard','status.privacy','media.lyrics'];
   const fields={ 'status.state':'status','weather.state':'weather','sysmon.state':'sysmon','calendar.changed':'calendar','downloads.changed':'downloads','ticker.changed':'ticker','mixer.changed':'mixer','notes.changed':'notes','media.state':'media','status.keyboard':'kbd','status.privacy':'privacy','media.lyrics':'lyricsData' };

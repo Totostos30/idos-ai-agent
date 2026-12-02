@@ -1,4 +1,3 @@
-import { t } from './i18n.js';
 import { el } from './shell.js';
 
 export function panelSize(size={}, viewport={width:innerWidth,height:innerHeight}) {
@@ -10,7 +9,7 @@ export function panelSize(size={}, viewport={width:innerWidth,height:innerHeight
 export function resizePanel(node, saved, {start=()=>{},finish=()=>{},cancel=()=>{},change=()=>{}}={}) {
   const size=panelSize(saved);
   node.style.width=size.w+'px';node.style.height=size.h+'px';
-  const handle=el('button',{class:'island-panel-resize',type:'button',title:t('Изменить размер островка'),'aria-label':t('Изменить размер островка')});
+  const handle=el('button',{class:'island-panel-resize',type:'button',title:('Изменить размер островка'),'aria-label':('Изменить размер островка')});
   handle.addEventListener('pointerdown',event=>{
     if(event.button!==0)return;
     event.preventDefault();event.stopPropagation();
