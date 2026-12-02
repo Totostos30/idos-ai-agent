@@ -350,6 +350,27 @@ class ConsumeDoneTests(unittest.TestCase):
         self.assertFalse(a._sys_live)
         self.assertIn(("alarm.stopped", {"id": "x", "label": "lbl"}), emitted)
 
+    def test_live_without_firing_still_marks_system_ringing(self):
+        """После гибернации плеер успевает прислать live раньше, чем ядро выставит _firing."""
+        a, d = self._with_flag("alarm_done_x.flag", "live", None)
+        with mock.patch("core.features.alarm.config.DATA", d), \
+                mock.patch("core.features.alarm.bus.emit"):
+            a._consume_done()
+        self.assertTrue(a._sys_live)
+        self.assertEqual(a._sys_ring_id, "x")
+
+    def test_ok_after_early_live_clears_sys_live(self):
+        a, d = self._with_flag("alarm_done_x.flag", "live", None)
+        with mock.patch("core.features.alarm.config.DATA", d), \
+                mock.patch("core.features.alarm.bus.emit"):
+            a._consume_done()
+        (d / "alarm_done_x.flag").write_text("ok", encoding="ascii")
+        with mock.patch("core.features.alarm.config.DATA", d), \
+                mock.patch("core.features.alarm.bus.emit"):
+            a._consume_done()
+        self.assertFalse(a._sys_live)
+        self.assertIsNone(a._sys_ring_id)
+
     def test_fail_starts_core_sound(self):
         a, d = self._with_flag("alarm_done_x.flag", "fail", {"id": "x", "label": ""})
         a.alarms = [{"id": "x"}]
@@ -403,9 +424,22 @@ class TriggerPsTests(unittest.TestCase):
         self.assertIn("Monday", trig2)  # нет валидных дней -> понедельник
 
     def test_once_trigger_from_next(self):
+        """Once-триггер берётся из next; тест не зависит от текущего времени суток."""
         a = _alarm()
-        trig = a._trigger_ps({"time": "09:00", "kind": "once", "next": "2026-12-01T09:00:00"})
-        self.assertIn("Once", trig); self.assertIn("2026-12-01", trig)
+        future = datetime.now() + timedelta(hours=3)
+        trig = a._trigger_ps({"time": future.strftime("%H:%M"), "kind": "once",
+                              "next": future.isoformat()})
+        self.assertIn("Once", trig)
+        self.assertIn(future.strftime("%Y-%m-%d"), trig)
+
+    def test_once_trigger_past_is_moved_forward(self):
+        """next в прошлом не должен давать просроченную задачу (машина не разбудится)."""
+        a = _alarm()
+        past = datetime.now() - timedelta(hours=5)
+        trig = a._trigger_ps({"time": past.strftime("%H:%M"), "kind": "once",
+                              "next": past.isoformat()})
+        self.assertIn("Once", trig)
+        self.assertNotIn(past.strftime("%Y-%m-%dT%H:%M:%S"), trig)
 
 
 # ---------------------------------------------------------------- мелодия
@@ -449,6 +483,169 @@ class NoLockScreenNotificationTests(unittest.TestCase):
         from core import config
         self.assertNotIn("lock_toast", config.DEFAULTS.get("alarm", {}))
         from core.features.alarm import _LAUNCHER_SRC  # noqa: F401
+
+
+class ExclusivePlayerContractTests(unittest.TestCase):
+    """Контракт `_PLAYER_SRC_EXCL` с ядром: то, что терялось при переносе probe."""
+
+    def setUp(self):
+        from core.features.alarm import _PLAYER_SRC_EXCL
+        self.src = _PLAYER_SRC_EXCL
+
+    def test_source_compiles(self):
+        compile(self.src, "alarm_sound_exclusive.py", "exec")
+
+    def test_live_signal_is_sent(self):
+        # без "live" ядро через 45 с включает второй звук (Alarm._locked_fallback)
+        self.assertIn('write_done("live")', self.src)
+
+    def test_single_ring_guard(self):
+        self.assertIn("_claim_ring_lock", self.src)
+        self.assertIn("_release_ring_lock", self.src)
+
+    def test_stray_players_are_killed(self):
+        from core.features.alarm import _AUDIO_SRC, _PLAYER_SRC_EXCL
+        self.assertIn("_kill_stray", _PLAYER_SRC_EXCL)
+        self.assertIn("AUDCLNT_E_DEVICE_IN_USE", _AUDIO_SRC)
+
+    def test_buffer_alignment_is_handled(self):
+        from core.features.alarm import _AUDIO_SRC
+        self.assertIn("AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED", _AUDIO_SRC)
+        self.assertIn("GetBufferSize", _AUDIO_SRC)
+
+    def test_display_request_and_mmcss(self):
+        from core.features.alarm import _AUDIO_SRC, _PLAYER_SRC_EXCL
+        self.assertIn("PowerCreateRequest", _PLAYER_SRC_EXCL)
+        self.assertIn("AvSetMmThreadCharacteristicsW", _AUDIO_SRC)
+
+
+class SharedAudioRendererTests(unittest.TestCase):
+    """Один exclusive-рендер на оба плеера: data/alarm_audio.py."""
+
+    def test_audio_source_compiles(self):
+        from core.features.alarm import _AUDIO_SRC
+        compile(_AUDIO_SRC, "alarm_audio.py", "exec")
+
+    def test_both_players_delegate_to_shared_renderer(self):
+        from core.features.alarm import _PLAYER_SRC, _PLAYER_SRC_EXCL
+        self.assertIn("import alarm_audio", _PLAYER_SRC)
+        self.assertIn("import alarm_audio", _PLAYER_SRC_EXCL)
+        # старый контракт сохраняется: вызывающий код ждёт done/stop/fail
+        self.assertIn("def play_exclusive(", _PLAYER_SRC)
+
+    def test_shared_renderer_handles_documented_errors(self):
+        from core.features.alarm import _AUDIO_SRC
+        self.assertIn("AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED", _AUDIO_SRC)
+        self.assertIn("AUDCLNT_E_DEVICE_IN_USE", _AUDIO_SRC)
+        self.assertIn("AvSetMmThreadCharacteristicsW", _AUDIO_SRC)
+
+    def test_renderer_is_materialized_next_to_players(self):
+        from core.features.alarm import Alarm
+        self.assertTrue(hasattr(Alarm, "_ensure_audio"))
+
+
+class DeadPlayerWatchdogTests(unittest.TestCase):
+    """Плеер умер без ok/stop — блокировка «уже звонит» не должна оставаться навсегда."""
+
+    def _with_lock(self, pid):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
+        (d / "alarm_ring.lock").write_text(str(pid), encoding="ascii")
+        a = _alarm()
+        a._sys_live = True
+        a._sys_ring_id = "x"
+        return a, d
+
+    def test_alive_player_keeps_block(self):
+        import os
+        a, d = self._with_lock(os.getpid())
+        with mock.patch("core.features.alarm.config.DATA", d):
+            a._drop_dead_system_player()
+        self.assertTrue(a._sys_live)
+        self.assertEqual(a._sys_ring_id, "x")
+
+    def test_dead_player_releases_block(self):
+        a, d = self._with_lock(999999)          # заведомо несуществующий pid
+        with mock.patch("core.features.alarm.config.DATA", d):
+            a._drop_dead_system_player()
+        self.assertFalse(a._sys_live)
+        self.assertIsNone(a._sys_ring_id)
+
+    def test_missing_lock_releases_block(self):
+        a = _alarm()
+        a._sys_live = True
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch("core.features.alarm.config.DATA", Path(tmp)):
+                a._drop_dead_system_player()
+        self.assertFalse(a._sys_live)
+
+    def test_not_live_is_noop(self):
+        a = _alarm()
+        a._sys_live = False
+        a._drop_dead_system_player()             # без блокировки ничего не делает
+        self.assertFalse(a._sys_live)
+
+
+class VolumeRestoreTests(unittest.TestCase):
+    """Схема громкости: запомнить → выставить из настроек → играть → восстановить."""
+
+    def _wav(self, d):
+        import wave
+        path = d / "tone.wav"
+        with wave.open(str(path), "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
+            w.writeframes(b"\x00\x00" * 4410)   # 0.1 c тишины
+        return str(path)
+
+    def test_play_sets_target_volume_and_restores_previous(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
+        wav = self._wav(d)
+
+        a = _alarm()
+        a._cfg = lambda: {"volume": 80, "repeats": 1, "melody": "tone.wav"}
+        a._melody_path = lambda name: wav
+        a._convert_to_wav = lambda src: src
+        a._get_master = mock.Mock(return_value=55)     # было 55
+        a._set_master = mock.Mock()
+        a._mci = mock.Mock(return_value=0)
+        a._mci_mode = mock.Mock(return_value="stopped")
+        a._meter_peak = mock.Mock(return_value=1.0)
+        a._wake_display = mock.Mock()
+
+        class FakeStop:
+            def __init__(self):
+                self.n = 0
+                self.flag = False
+
+            def wait(self, timeout=None):
+                import time as _time
+                self.n += 1
+                if self.n >= 6:           # даём стартовать и остановиться
+                    self.flag = True
+                else:
+                    _time.sleep(0.2)      # как настоящий Event.wait
+                return self.flag
+
+            def is_set(self):
+                return self.flag
+
+            def set(self):
+                self.flag = True
+
+            def clear(self):
+                self.flag = False
+
+        a._stop_sound = FakeStop()
+        with mock.patch("core.features.alarm.bus.emit", lambda *a_, **k: None), \
+                mock.patch("core.features.alarm.bus.card", lambda *a_, **k: None):
+            a._play({"id": "x", "label": ""})
+
+        values = [call.args[0] for call in a._set_master.call_args_list]
+        self.assertEqual(max(values), 80, f"целевая громкость не выставлялась: {values}")
+        self.assertEqual(values[-1], 55, f"громкость не восстановлена: {values}")
 
 
 if __name__ == "__main__":

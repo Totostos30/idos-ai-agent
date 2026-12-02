@@ -43,7 +43,7 @@ MEDIA_DIR = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Media")
 DAYS_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 # версия движка будильника: пишется в лог на старте, чтобы по логу видеть,
 # на какой редакции кода шёл тест (ядро грузит модуль один раз при старте)
-ENGINE_REV = "13g"
+ENGINE_REV = "13h"
 
 
 def _now() -> datetime:
@@ -189,214 +189,26 @@ def meter_peak():
     unknown = raw.Activate(IAudioMeterInformation._iid_, CLSCTX_ALL, None)
     return unknown.QueryInterface(IAudioMeterInformation).GetPeakValue()
 
-def _scale_pcm(chunk, factor, kind):
-    """Программный масштаб сэмплов: exclusive-поток игнорирует системную громкость
-    и микшер, фейд делаем сами."""
-    from array import array
-    if kind == "s16":
-        a = array("h", chunk)
-        for i, v in enumerate(a):
-            a[i] = int(v * factor)
-        return a.tobytes()
-    a = array("f", chunk)
-    for i, v in enumerate(a):
-        a[i] = v * factor
-    return a.tobytes()
-
 def play_exclusive(wav_path, volume, repeats):
-    """WASAPI exclusive: поток напрямую в драйвер, минуя сессионный микшер -
-    именно микшер платформа глушит на экране входа (пик-метр показал нулевой
-    поток и у пользовательской сессии, и у SYSTEM при играющем MCI).
-    Exclusive-поток сессиям не подчиняется. Формат подбираем перебором
-    (PCM16 на частоте микса / сам микс-формат / 48 и 44.1 кГц), звук декодируем
-    miniaudio прямо в формат устройства. Возвращает 'stop' | 'done' | 'fail'."""
-    import comtypes
-    from comtypes import GUID, IUnknown, COMMETHOD, HRESULT, CoCreateInstance, CLSCTX_ALL
-    from ctypes import POINTER, c_void_p, c_ushort, c_ulong
-    from pycaw.pycaw import IAudioClient, IMMDevice, IMMDeviceEnumerator
-    from pycaw.api.audioclient import WAVEFORMATEX
-    from pycaw.constants import AUDCLNT_SHAREMODE
-    import miniaudio
-
-    class IAudioRenderClient(IUnknown):
-        _iid_ = GUID("{F294ACFC-3146-4483-A7BF-ADDCA7C260E2}")  # IAudioRenderClient, сверено с SDK
-        _methods_ = [
-            COMMETHOD([], HRESULT, "GetBuffer",
-                      (["in"], c_ulong, "frames"),
-                      (["out"], POINTER(c_void_p), "data")),
-            COMMETHOD([], HRESULT, "ReleaseBuffer",
-                      (["in"], c_ulong, "frames"),
-                      (["in"], c_ulong, "flags")),
-        ]
-
-    enum = CoCreateInstance(GUID("{BCDE0395-E52F-467C-8E3D-C4579291692E}"),
-                            interface=IMMDeviceEnumerator, clsctx=CLSCTX_ALL)
-    device = enum.GetDefaultAudioEndpoint(0, 0).QueryInterface(IMMDevice)  # eRender, eConsole
-    client = device.Activate(IAudioClient._iid_, CLSCTX_ALL, None).QueryInterface(IAudioClient)
-    mix = client.GetMixFormat().contents
-    hlog("exclusive: mix rate=%s ch=%s bits=%s tag=0x%x" % (
-        mix.nSamplesPerSec, mix.nChannels, mix.wBitsPerSample, mix.wFormatTag))
-
-    def pcm16(rate, ch):
-        f = WAVEFORMATEX()
-        f.wFormatTag = 1
-        f.nChannels = ch
-        f.nSamplesPerSec = rate
-        f.wBitsPerSample = 16
-        f.nBlockAlign = ch * 2
-        f.nAvgBytesPerSec = rate * ch * 2
-        f.cbSize = 0
-        return f
-
-    candidates = [("pcm16@mix", pcm16(mix.nSamplesPerSec, mix.nChannels), "s16"),
-                  ("mix-as-is", mix, "s16" if mix.wBitsPerSample != 32 else "float"),
-                  ("pcm16@48000", pcm16(48000, mix.nChannels), "s16"),
-                  ("pcm16@44100", pcm16(44100, mix.nChannels), "s16")]
-    fmt = fmt_kind = None
-    for name, f, kind in candidates:
-        try:
-            client.IsFormatSupported(1, f)  # 1 = AUDCLNT_SHAREMODE_EXCLUSIVE
-            fmt, fmt_kind = f, kind
-            hlog("exclusive: format %s accepted" % name)
-            break
-        except comtypes.COMError as e:
-            hlog("exclusive: format %s rejected (0x%08x)" % (name, e.hresult & 0xFFFFFFFF))
-    if fmt is None:
-        return "fail"
-
-    rate, ch = fmt.nSamplesPerSec, fmt.nChannels
-    sfmt = miniaudio.SampleFormat.FLOAT32 if fmt_kind == "float" else miniaudio.SampleFormat.SIGNED16
-    hlog("exclusive: decoding %s at %s Hz / %s ch" % (fmt_kind, rate, ch))
-    decoded = miniaudio.decode_file(wav_path, output_format=sfmt, nchannels=ch, sample_rate=rate)
-    pcm = bytes(decoded.samples)
-    block = ch * (2 if fmt_kind == "s16" else 4)
-    total = len(pcm) // block
-    hlog("exclusive: %d frames decoded" % total)
-
-    # exclusive-поток обязан быть событийным: без AUDCLNT_STREAMFLAGS_EVENTCALLBACK
-    # движок не потребляет буфер (проверено живым тестом - padding замирал)
-    ev = ctypes.windll.kernel32.CreateEventW(None, False, False, None)
-    def_period, _min_period = client.GetDevicePeriod()
-    hlog("exclusive: device period %.1f ms" % (def_period / 10000.0))
-    initialized = False
-    event_mode = False
-    # AUDCLNT_STREAMFLAGS_EVENTCALLBACK = 0x00040000 (сверено с AudioSessionTypes.h).
-    # Буфер берём 20 периодов (200 мс): питон+COM не успевают за 10-мс событиями,
-    # устройство голодало и мелодия растягивалась с понижением тона в ~1.6 раза
-    for buf_dur, per, flags in ((def_period * 20, def_period * 20, 0x00040000),
-                                (def_period * 10, def_period * 10, 0x00040000),
-                                (def_period, def_period, 0x00040000),
-                                (10000000, 0, 0)):
-        try:
-            client.Initialize(1, flags, buf_dur, per, fmt, None)  # 1 = AUDCLNT_SHAREMODE_EXCLUSIVE
-            initialized = True
-            event_mode = bool(flags & 0x00040000)
-            break
-        except comtypes.COMError as e:
-            hlog("exclusive: Initialize(%d,%d,fl=0x%x) failed 0x%08x" % (buf_dur, per, flags, e.hresult & 0xFFFFFFFF))
-    if not initialized:
-        return "fail"
-    if event_mode:
-        client.SetEventHandle(ev)
-    frames = client.GetBufferSize()
-    render = client.GetService(IAudioRenderClient._iid_).QueryInterface(IAudioRenderClient)
-    hlog("exclusive: buffer %d frames" % frames)
-
-    if total <= 0:
-        # пустой/битый трек: не падать на % total и не звонить тишиной
-        hlog("exclusive: empty track - nothing to play")
-        try:
-            client.Stop()
-        except comtypes.COMError:
-            pass
-        return "done"
-    # предварительное заполнение буфера тихо, дальше подъём ~10 с; трек может
-    # быть КОРЧЕ буфера - не выходим за его конец
-    pre = min(frames, total)
+    """Общий exclusive-рендер (alarm_audio.py) в режиме программной громкости:
+    аппаратный микшер не трогаем, MCI-фолбэк остаётся у вызывающего кода.
+    Возвращает 'stop' | 'done' | 'fail'."""
     try:
-        ptr = render.GetBuffer(pre)
-        ctypes.memmove(ptr, _scale_pcm(pcm[0:pre * block], volume / 100.0 * 0.2, fmt_kind),
-                       pre * block)
-        render.ReleaseBuffer(pre, 0)
-    except comtypes.COMError as e:
-        hlog("exclusive: prefill failed 0x%08x" % (e.hresult & 0xFFFFFFFF))
+        import alarm_audio
+    except Exception as e:
+        hlog("alarm_audio import failed: %r" % e)
         return "fail"
-    client.Start()
-    hlog("exclusive: started, prefill %d frames" % pre)
-    # подача КОЛЬЦЕВАЯ: позиция чтения ходит по pcm по кругу, конца трека как
-    # особого случая нет - на стыке повтора буфер не пустеет и GetBuffer не
-    # спорит с устройством (BUFFER_SIZE_ERROR жил именно в этом переходе)
-    pos, played = pre, 0
-    limit = repeats if repeats > 0 else None  # 0 - до отключения
-    total_played = 0 if limit is None else limit * total
-    start_t = time.time()
-    last_pos_log = 0.0
-    last_progress_t = time.time()  # момент последнего продвижения данных
-    while limit is None or played < total_played:
-        if os.path.exists(stop_flag):
-            client.Stop()
-            return "stop"
-        if parent_gone():
-            client.Stop()
-            return "done"
-        if event_mode:
-            wait = ctypes.windll.kernel32.WaitForSingleObject(ev, 200)
-        else:
-            time.sleep(0.1)
-        padding = client.GetCurrentPadding()
-        avail = frames - padding
-        if avail <= 0:
-            # устройство перестало потреблять буфер (платформа может заглушить
-            # и exclusive на экране входа): 20 с без продвижения - отдаём
-            # звонок MCI-фолбэку, не висим до дедлайна
-            if launcher_mode and time.time() - last_progress_t > 20.0:
-                hlog("exclusive: no progress 20 s - falling back to MCI")
-                client.Stop()
-                return "fail"
-            continue
-        n = min(avail, total)
-        fade = min(1.0, 0.2 + 0.8 * (time.time() - start_t) / 10.0)
-        # кольцевой кусок: у конца pcm может распасться на два (хвост + начало)
-        first = min(n, total - pos)
-        ptr = render.GetBuffer(n)
-        ctypes.memmove(ptr, _scale_pcm(pcm[pos * block:(pos + first) * block],
-                                       volume / 100.0 * fade, fmt_kind),
-                       first * block)
-        if first < n:
-            ctypes.memmove(ctypes.c_void_p(ptr + first * block),
-                           _scale_pcm(pcm[0:(n - first) * block],
-                                      volume / 100.0 * fade, fmt_kind),
-                           (n - first) * block)
-        render.ReleaseBuffer(n, 0)
-        pos = (pos + n) % total
-        played += n
-        last_progress_t = time.time()
-        if time.time() - last_pos_log > 5.0:
-            last_pos_log = time.time()
-            hlog("exclusive: rendered %d frames (%d циклов)" % (played, played // max(1, total)))
-    # дренаж: устройство доигрывает остаток буфера; если оно его не потребляет,
-    # тайм-аут 15 с не даст зависнуть (увидим по логу)
-    drain_t = time.time()
-    last_padding_log = 0.0
-    while True:
-        padding = client.GetCurrentPadding()
-        if padding <= 0:
-            break
-        if os.path.exists(stop_flag):
-            client.Stop()
-            return "stop"
-        if time.time() - drain_t > 15.0:
-            hlog("exclusive: drain timeout, padding=%d - устройство не потребляет" % padding)
-            client.Stop()
-            return "done"
-        if time.time() - last_padding_log > 3.0:
-            last_padding_log = time.time()
-            hlog("exclusive: drain, padding=%d" % padding)
-        time.sleep(0.1)
-    client.Stop()
-    return "done"
-
+    status, reason = alarm_audio.play(
+        wav_path, volume=volume, repeats=repeats, hardware_volume=True,
+        stop=lambda: os.path.exists(stop_flag), log=hlog)
+    if status == "ok":
+        return "done"
+    if status == "stop":
+        return "stop"
+    hlog("exclusive failed: %s" % reason)
+    return "fail"
 _broadcast_tick = [0]
+
 
 def display_on():
     """Зажечь дисплей и удержать: перевыставляем ПОЛНЫЙ ES-набор
@@ -582,28 +394,22 @@ try:
         prev = get_master()
     except Exception:
         prev = None
-    start_vol = max(1, min(30, round(volume * 0.2)))
     if prev is not None:
         try:
-            set_master(start_vol)
+            set_master(volume)   # схема: запомнить -> выставить -> играть -> восстановить
         except Exception:
-            prev = None  # громкость недоступна - играет как играет
+            prev = None  # громкость недоступна: играет как играет
     start = time.time()
     tick = 0
-    while time.time() - start < 10.0:  # подъём до целевой громкости ~10 с
-        frac = min(1.0, (time.time() - start) / 10.0)
-        if prev is not None:
-            try:
-                set_master(round(start_vol + (volume - start_vol) * frac))
-            except Exception:
-                prev = None
+    while time.time() - start < 2.0:   # короткая пауза: разбудить дисплей и проверить стоп
         tick += 1
-        if tick % 4 == 0:
-            display_on()  # каждые ~2 с - экран должен загореться и не погаснуть
+        if tick % 2 == 0:
+            display_on()
         if os.path.exists(stop_flag):
             finish("stop")
         if parent_gone():
             finish("ok")
+        time.sleep(0.5)
         time.sleep(0.5)
     # контроль потока: пик-метр первые ~3 с. Нулевой пик при играющем треке =
     # сигнал не доходит до устройства - переоткрываем весь звонок сначала + цельная громкость.
@@ -771,16 +577,15 @@ finally:
 _PLAYER_SRC_EXCL = r'''"""Exclusive lock-screen alarm (HIBERNATE-ONLY). WASAPI exclusive + own one-volume + auto-normalize.
 argv = wav, volume, repeats, stop_flag, pid, log_path, done_file, label, ring_lock."""
 import ctypes, os, sys, threading, time
-from array import array
 
 wav, volume, repeats = sys.argv[1], int(sys.argv[2]), max(0, int(sys.argv[3]))
 stop_flag = sys.argv[4]
+parent_pid = int(sys.argv[5]) if len(sys.argv) > 5 and str(sys.argv[5]).strip().isdigit() else 0
 log_path = sys.argv[6] if len(sys.argv) > 6 else ""
 done_file = sys.argv[7] if len(sys.argv) > 7 else ""
-REFTIMES_PER_SEC = 10000000
-AUDCLNT_SHAREMODE_EXCLUSIVE = 1
-AUDCLNT_STREAMFLAGS_EVENTCALLBACK = 0x00040000
-AUDCLNT_BUFFERFLAGS_SILENT = 0x2
+ring_lock = sys.argv[9] if len(sys.argv) > 9 else ""
+start_time = time.time()
+MAX_RING_SECONDS = 600.0  # звонок не дольше 10 минут, даже если никто не выключил
 ring_status = "ok"
 
 def hlog(msg):
@@ -804,7 +609,182 @@ def finish(kind):
     write_done(kind)
     sys.exit(0)
 
-def _normalize_track(pcm, kind, target_peak=0.90):
+def parent_gone():
+    """Плеер живёт не дольше MAX_RING_SECONDS и выходит, когда ядро умерло."""
+    if time.time() > start_time + MAX_RING_SECONDS:
+        return True
+    if parent_pid <= 0:
+        return False
+    h = ctypes.windll.kernel32.OpenProcess(0x1000, False, parent_pid)
+    if not h:
+        return True
+    ctypes.windll.kernel32.CloseHandle(h)
+    return False
+
+def _claim_ring_lock():
+    """True - другой плеер уже звонит, этому надо тихо выйти (без fail)."""
+    if not ring_lock:
+        return False
+    try:
+        if os.path.exists(ring_lock):
+            try:
+                other = int((open(ring_lock).read() or "0").strip() or 0)
+            except Exception:
+                other = 0
+            fresh = time.time() - os.path.getmtime(ring_lock) < MAX_RING_SECONDS
+            if other and other != os.getpid() and fresh:
+                h = ctypes.windll.kernel32.OpenProcess(0x1000, False, other)
+                if h:
+                    ctypes.windll.kernel32.CloseHandle(h)
+                    hlog("another player pid=%s is ringing - exit quietly" % other)
+                    return True
+        for _ in range(3):
+            try:
+                with open(ring_lock, "w", encoding="ascii") as f:
+                    f.write(str(os.getpid()))
+                break
+            except Exception:
+                time.sleep(0.3)  # свежесозданный файл держит антивирус
+    except Exception:
+        pass
+    return False
+
+def _release_ring_lock():
+    if not ring_lock:
+        return
+    try:
+        if os.path.exists(ring_lock):
+            try:
+                owner = int((open(ring_lock).read() or "0").strip() or 0)
+            except Exception:
+                owner = os.getpid()
+            if owner == os.getpid():
+                os.remove(ring_lock)
+    except Exception:
+        pass
+
+def _kill_stray():
+    """Прошлый плеер держит устройство в exclusive (AUDCLNT_E_DEVICE_IN_USE) -
+    гасим его до Initialize. Себя и своего родителя не трогаем."""
+    try:
+        import psutil
+    except ImportError:
+        return
+    needles = ("alarm_sound_exclusive", "alarm_sound.py", "alarm_infinite_probe", "alarm_launcher")
+    me = os.getpid()
+    launcher = os.getppid()
+    for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+        try:
+            info = proc.info
+            pid = info.get("pid")
+            name = (info.get("name") or "").lower()
+            cmd = " ".join(info.get("cmdline") or []).lower()
+            if pid in (me, parent_pid, launcher) or not name.startswith("python"):
+                continue
+            if any(n in cmd for n in needles):
+                hlog("killing stray %s pid=%s" % (name, pid))
+                proc.terminate()
+                try:
+                    proc.wait(timeout=2)
+                except Exception:
+                    proc.kill()
+        except Exception:
+            continue
+
+def _run(stop_event):
+    """Общий exclusive-рендер (alarm_audio.py) с аппаратной громкостью.
+    Сигнал live уходит ядру сразу после старта потока."""
+    try:
+        import alarm_audio
+    except Exception as e:
+        hlog("alarm_audio import failed: %r" % e)
+        finish("fail")
+    status, reason = alarm_audio.play(
+        wav, volume=volume, repeats=repeats, hardware_volume=True,
+        stop=lambda: stop_event.is_set() or os.path.exists(stop_flag),
+        on_started=lambda: write_done("live"), log=hlog)
+    if status == "stop":
+        return
+    if status != "ok":
+        hlog("exclusive failed: %s" % reason)
+        finish("fail")
+def main():
+    try:
+        import comtypes; comtypes.CoInitialize()
+    except Exception:
+        pass
+    try:
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x1 | 0x2)
+    except Exception:
+        pass
+    # PowerRequestDisplayRequired: держим систему и дисплей, пока звонок не кончится
+    try:
+        class _REASON(ctypes.Structure):
+            _fields_ = [("Version", ctypes.c_ulong), ("Flags", ctypes.c_ulong), ("Reason", ctypes.c_wchar_p)]
+        rc = _REASON(0, 1, "идос: будильник")
+        h_pow = ctypes.windll.kernel32.PowerCreateRequest(ctypes.byref(rc))
+        if h_pow:
+            ctypes.windll.kernel32.PowerSetRequest(h_pow, 1)
+    except Exception:
+        pass
+    if _claim_ring_lock():
+        sys.exit(0)  # другой плеер уже звонит - молча выходим, без fail
+    _kill_stray()
+    # флаг остановки от прошлого звонка не должен гасить новый
+    try:
+        if os.path.exists(stop_flag):
+            if os.path.getmtime(stop_flag) > start_time - 2.0:
+                finish("stop")
+            os.remove(stop_flag)
+    except SystemExit:
+        raise
+    except Exception:
+        pass
+    stop_event = threading.Event()
+    t = threading.Thread(target=_run, args=(stop_event,), daemon=True); t.start()
+    while not os.path.exists(stop_flag) and t.is_alive():
+        time.sleep(0.2)
+    stop_event.set(); t.join(timeout=3)
+    _release_ring_lock()
+    finish("stop" if os.path.exists(stop_flag) else ring_status)
+
+if __name__ == "__main__":
+    main()
+'''
+
+
+# Общий exclusive-рендер для обоих плееров (материализуется в data/alarm_audio.py).
+_AUDIO_SRC = r'''"""Общий WASAPI-exclusive транспорт плееров будильника (Эйдос).
+
+Одна реализация на два процесса: основной плеер (программное масштабирование
+громкости, MCI-фолбэк остаётся снаружи) и hibernation-плеер (аппаратная
+громкость через IAudioEndpointVolume + нормализация трека по пику).
+
+Документация, на которую опирается код:
+  * exclusive-поток не подчиняется сессионному микшеру, громкость — только
+    IAudioEndpointVolume (MS: Exclusive-Mode Streams);
+  * EVENTCALLBACK требует hnsBufferDuration == hnsPeriodicity
+    (MS: IAudioClient::Initialize);
+  * AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED (0x88890019) лечится GetBufferSize ->
+    пересчёт длительности -> повторный Initialize;
+  * AUDCLNT_E_DEVICE_IN_USE (0x8889000A) — устройство занято другим клиентом.
+"""
+import ctypes, os, time
+from array import array
+
+REFTIMES_PER_SEC = 10000000
+AUDCLNT_SHAREMODE_EXCLUSIVE = 1
+AUDCLNT_STREAMFLAGS_EVENTCALLBACK = 0x00040000
+AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED = 0x88890019
+AUDCLNT_E_DEVICE_IN_USE = 0x8889000A
+
+
+def _noop(_msg):
+    pass
+
+
+def normalize(pcm, kind, target_peak=0.90):
+    """Нормализация по пику: трек играет одинаково громко независимо от мастеринга."""
     if not pcm:
         return pcm
     if kind == "s16":
@@ -829,7 +809,23 @@ def _normalize_track(pcm, kind, target_peak=0.90):
         a[i] = max(-1.0, min(1.0, v * f))
     return a.tobytes()
 
-def _endpoint_volume():
+
+def scale(pcm, factor, kind):
+    """Программная громкость: exclusive-поток не подчиняется микшеру сессии."""
+    if not pcm or factor >= 1.0:
+        return pcm
+    if kind == "s16":
+        a = array("h"); a.frombytes(pcm)
+        for i, v in enumerate(a):
+            a[i] = max(-32768, min(32767, int(v * factor)))
+        return a.tobytes()
+    a = array("f"); a.frombytes(pcm)
+    for i, v in enumerate(a):
+        a[i] = max(-1.0, min(1.0, v * factor))
+    return a.tobytes()
+
+
+def endpoint_volume():
     from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
     from comtypes import CLSCTX_ALL
     sp = AudioUtilities.GetSpeakers()
@@ -837,7 +833,18 @@ def _endpoint_volume():
     unknown = raw.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
     return unknown.QueryInterface(IAudioEndpointVolume)
 
-def _run(stop_event):
+
+def play(wav_path, volume=100, repeats=1, hardware_volume=True, stop=None,
+         on_started=None, log=None):
+    """Играет wav в exclusive-режиме.
+
+    hardware_volume=True  — аппаратная громкость + нормализация (hibernate-плеер);
+    hardware_volume=False — программное масштабирование (основной плеер).
+
+    Возвращает (status, reason): status ∈ {"ok", "stop", "fail", "in_use"}.
+    """
+    log = log or _noop
+    stop = stop or (lambda: False)
     import comtypes
     from comtypes import GUID, IUnknown, COMMETHOD, HRESULT, CoCreateInstance, CLSCTX_ALL
     from ctypes import POINTER, c_void_p, c_ulong
@@ -848,57 +855,111 @@ def _run(stop_event):
 
     class IAudioRenderClient(IUnknown):
         _iid_ = GUID("{F294ACFC-3146-4483-A7BF-ADDCA7C260E2}")
-        _methods_ = [COMMETHOD([], HRESULT, "GetBuffer", (["in"], c_ulong, "frames"), (["out"], POINTER(c_void_p), "data")),
-                     COMMETHOD([], HRESULT, "ReleaseBuffer", (["in"], c_ulong, "frames"), (["in"], c_ulong, "flags"))]
+        _methods_ = [
+            COMMETHOD([], HRESULT, "GetBuffer",
+                      (["in"], c_ulong, "frames"), (["out"], POINTER(c_void_p), "data")),
+            COMMETHOD([], HRESULT, "ReleaseBuffer",
+                      (["in"], c_ulong, "frames"), (["in"], c_ulong, "flags")),
+        ]
 
     k32 = ctypes.windll.kernel32
-    ep = None; prev = None; prev_muted = None
-    try:
-        ep = _endpoint_volume(); prev = ep.GetMasterVolumeLevelScalar(); prev_muted = bool(ep.GetMute())
-        ep.SetMasterVolumeLevelScalar(max(0, min(100, volume)) / 100.0, None)
-        try: ep.SetMute(False, None)
-        except Exception: pass
-        hlog("exclusive hibernate volume remember old=%.3f -> set %.2f" % (prev, volume / 100.0))
-    except Exception as e:
-        hlog("volume control failed %r" % e)
+    ep = prev = prev_muted = None
+    if hardware_volume:
+        try:
+            ep = endpoint_volume()
+            prev = ep.GetMasterVolumeLevelScalar()
+            prev_muted = bool(ep.GetMute())
+            ep.SetMasterVolumeLevelScalar(max(0, min(100, volume)) / 100.0, None)
+            try:
+                ep.SetMute(False, None)
+            except Exception:
+                pass
+            log("volume remember old=%.3f -> set %.2f" % (prev, volume / 100.0))
+        except Exception as e:
+            log("volume control failed %r" % e)
+            ep = None
 
-    render = None; client = None; ev = None
+    client = None
+    ev = None
+    mmcss = None
     try:
-        enum = CoCreateInstance(GUID("{BCDE0395-E52F-467C-8E3D-C4579291692E}"), interface=IMMDeviceEnumerator, clsctx=CLSCTX_ALL)
+        enum = CoCreateInstance(GUID("{BCDE0395-E52F-467C-8E3D-C4579291692E}"),
+                                interface=IMMDeviceEnumerator, clsctx=CLSCTX_ALL)
         device = enum.GetDefaultAudioEndpoint(0, 0).QueryInterface(IMMDevice)
         client = device.Activate(IAudioClient._iid_, CLSCTX_ALL, None).QueryInterface(IAudioClient)
         mix = client.GetMixFormat().contents
-        fmt = WAVEFORMATEX(); fmt.wFormatTag = 1; fmt.nChannels = mix.nChannels; fmt.nSamplesPerSec = mix.nSamplesPerSec
-        fmt.wBitsPerSample = 16; fmt.nBlockAlign = mix.nChannels * 2; fmt.nAvgBytesPerSec = mix.nSamplesPerSec * mix.nChannels * 2; fmt.cbSize = 0
-        kind = "s16"; rate = fmt.nSamplesPerSec; ch = fmt.nChannels; block = ch * 2
+        fmt = WAVEFORMATEX()
+        fmt.wFormatTag = 1
+        fmt.nChannels = mix.nChannels
+        fmt.nSamplesPerSec = mix.nSamplesPerSec
+        fmt.wBitsPerSample = 16
+        fmt.nBlockAlign = mix.nChannels * 2
+        fmt.nAvgBytesPerSec = mix.nSamplesPerSec * mix.nChannels * 2
+        fmt.cbSize = 0
+        kind = "s16"
         try:
             client.IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, fmt)
         except comtypes.COMError as e:
-            hlog("format rejected 0x%08x; try mix-as-is" % (e.hresult & 0xFFFFFFFF)); fmt = mix; kind = "s16" if mix.wBitsPerSample != 32 else "float"
-            block = ch * (2 if kind == "s16" else 4); rate = mix.nSamplesPerSec; ch = mix.nChannels
+            log("16-bit rejected 0x%08x; try mix-as-is" % (e.hresult & 0xFFFFFFFF))
+            fmt = mix
+            if mix.wBitsPerSample == 16:
+                kind = "s16"
+            elif mix.wBitsPerSample == 32:
+                kind = "float"
+            else:
+                log("unsupported mix format %d-bit" % mix.wBitsPerSample)
+                return "fail", "format"
+
+        rate, ch = fmt.nSamplesPerSec, fmt.nChannels
+        block = ch * (2 if kind == "s16" else 4)
         sfmt = miniaudio.SampleFormat.FLOAT32 if kind == "float" else miniaudio.SampleFormat.SIGNED16
-        dec = miniaudio.decode_file(wav, output_format=sfmt, nchannels=ch, sample_rate=rate)
-        pcm = _normalize_track(bytes(dec.samples), kind, 0.90)
+        dec = miniaudio.decode_file(wav_path, output_format=sfmt, nchannels=ch, sample_rate=rate)
+        pcm = bytes(dec.samples)
+        if hardware_volume:
+            pcm = normalize(pcm, kind, 0.90)
+        else:
+            pcm = scale(pcm, max(0.0, min(1.0, volume / 100.0)) * 0.2, kind)
         total_frames = len(pcm) // block
         if total_frames <= 0:
-            finish("fail")
+            return "fail", "empty"
+
         def_period, min_period = client.GetDevicePeriod()
         ev = k32.CreateEventW(None, False, False, None)
-        frames = None
-        for buf_dur in (def_period, def_period * 2, min_period, def_period * 10, REFTIMES_PER_SEC // 100):
+        # Питон+COM не успевают за 10-мс событиями: берём буфер в 20 периодов
+        # (~200 мс), как в проверенном основном плеере, и только потом мельче.
+        aligned = False
+        for buf_dur in (def_period * 20, def_period * 10, def_period, min_period):
             try:
-                client.Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, buf_dur, buf_dur, fmt, None)
+                client.Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                                  buf_dur, buf_dur, fmt, None)
+                aligned = True
                 break
             except comtypes.COMError as e:
-                if (e.hresult & 0xFFFFFFFF) == 0x8889000a:
-                    hlog("AUDCLNT_E_DEVICE_IN_USE"); finish("fail")
-                continue
+                code = e.hresult & 0xFFFFFFFF
+                if code == AUDCLNT_E_DEVICE_IN_USE:
+                    log("AUDCLNT_E_DEVICE_IN_USE (0x%08x)" % code)
+                    return "in_use", "device in use"
+                if code != AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED:
+                    log("Initialize failed 0x%08x (period %d)" % (code, buf_dur))
+                    continue
+                try:
+                    n_frames = client.GetBufferSize()
+                    buf_dur = int(round(REFTIMES_PER_SEC / float(rate) * n_frames))
+                    client.Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                                      buf_dur, buf_dur, fmt, None)
+                    aligned = True
+                    log("aligned buffer=%d frames" % n_frames)
+                    break
+                except comtypes.COMError as e2:
+                    log("aligned Initialize failed 0x%08x" % (e2.hresult & 0xFFFFFFFF))
+        if not aligned:
+            return "fail", "initialize"
+
         client.SetEventHandle(ev)
         frames = client.GetBufferSize()
         render = client.GetService(IAudioRenderClient._iid_).QueryInterface(IAudioRenderClient)
-        hlog("exclusive buffer=%d frames total=%d" % (frames, total_frames))
+        log("buffer=%d frames total=%d" % (frames, total_frames))
 
-        pos = 0; done = 0
         def render_chunk(n, start):
             if n <= 0:
                 return start, 0
@@ -907,56 +968,75 @@ def _run(stop_event):
                 ptr = render.GetBuffer(n)
                 ctypes.memmove(ptr, pcm[start * block:(start + first) * block], first * block)
                 if first < n:
-                    ctypes.memmove(ctypes.c_void_p(ptr + first * block), pcm[0:(n - first) * block], (n - first) * block)
+                    ctypes.memmove(ctypes.c_void_p(ptr + first * block),
+                                   pcm[0:(n - first) * block], (n - first) * block)
                 render.ReleaseBuffer(n, 0)
             except comtypes.COMError as e:
-                hlog("render error 0x%08x" % (e.hresult & 0xFFFFFFFF)); return start, 0
+                log("render error 0x%08x" % (e.hresult & 0xFFFFFFFF))
+                return start, 0
             new = (start + n) % total_frames
             wrapped = 1 if (start + n) >= total_frames else 0
             return new, wrapped
 
-        # fill first buffer before start
-        pos, w = render_chunk(min(frames, total_frames), pos); done += w
+        pos = 0
+        done = 0
+        pos, w = render_chunk(min(frames, total_frames), pos)
+        done += w
         client.Start()
-        while not stop_event.is_set() and not os.path.exists(stop_flag):
+        try:
+            mmcss = ctypes.windll.avrt.AvSetMmThreadCharacteristicsW(
+                "Pro Audio", ctypes.byref(ctypes.c_ulong(0)))
+        except Exception:
+            mmcss = None
+        if on_started:
+            try:
+                on_started()
+            except Exception:
+                pass
+        timeouts = 0
+        while not stop():
             if repeats > 0 and done >= repeats:
                 break
-            k32.WaitForSingleObject(ev, 200)
-            pos, w = render_chunk(frames, pos); done += w
-        try: client.Stop()
-        except Exception: pass
-        try: client.Reset()
-        except Exception: pass
+            rc = k32.WaitForSingleObject(ev, 200)
+            if rc != 0:  # WAIT_OBJECT_0 == 0
+                timeouts += 1
+                if timeouts >= 50:  # ~10 с без буферных событий
+                    return "fail", "no events"
+                continue
+            timeouts = 0
+            pos, w = render_chunk(frames, pos)
+            done += w
+        try:
+            client.Stop()
+        except Exception:
+            pass
+        try:
+            client.Reset()
+        except Exception:
+            pass
+        return ("stop" if stop() else "ok"), ""
     except Exception as e:
-        hlog("exclusive render failed %r" % e); ring_status = "fail"
+        log("render failed %r" % e)
+        return "fail", repr(e)
     finally:
         try:
-            if k32 and ev: k32.CloseHandle(ev)
-        except Exception: pass
+            if mmcss:
+                ctypes.windll.avrt.AvRevertMmThreadCharacteristics(mmcss)
+        except Exception:
+            pass
+        try:
+            if ev:
+                k32.CloseHandle(ev)
+        except Exception:
+            pass
         if ep is not None and prev is not None:
-            try: ep.SetMasterVolumeLevelScalar(prev, None); ep.SetMute(prev_muted, None); hlog("volume restored old=%.3f" % prev)
-            except Exception: pass
-
-def main():
-    try:
-        import comtypes; comtypes.CoInitialize()
-    except Exception:
-        pass
-    try:
-        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x1 | 0x2)
-    except Exception:
-        pass
-    stop_event = threading.Event()
-    t = threading.Thread(target=_run, args=(stop_event,), daemon=True); t.start()
-    while not os.path.exists(stop_flag) and t.is_alive():
-        time.sleep(0.2)
-    stop_event.set(); t.join(timeout=3)
-    finish("stop" if os.path.exists(stop_flag) else ring_status)
-
-if __name__ == "__main__":
-    main()
+            try:
+                ep.SetMasterVolumeLevelScalar(prev, None)
+                ep.SetMute(prev_muted, None)
+                log("volume restored old=%.3f" % prev)
+            except Exception:
+                pass
 '''
-
 
 _LAUNCHER_SRC = r'''
 """Эйдос: лаунчер будильника. SYSTEM-задача планировщика (сессия 0) стартует
@@ -1061,6 +1141,7 @@ class Alarm(Feature):
         self._sound_thread: threading.Thread | None = None
         self._firing: dict[str, Any] | None = None   # звонящий будильник (карточка островка)
         self._sys_live = False                        # SYSTEM-плеер сообщил, что звонит
+        self._sys_ring_id: str | None = None          # id звонка, о котором сообщил SYSTEM-плеер
         self._sys_tasks: dict[str, bool] = {}         # id -> задача зарегистрирована как SYSTEM
         self._fallback: threading.Timer | None = None
         self._reg_pending: dict[str, dict[str, Any]] = {}
@@ -1439,6 +1520,16 @@ class Alarm(Feature):
             log.debug("exclusive player materialize failed", exc_info=True)
         return str(path)
 
+    def _ensure_audio(self) -> str:
+        """Общий exclusive-рендер: оба плеера импортируют его из своей папки."""
+        path = config.DATA / "alarm_audio.py"
+        try:
+            if not path.exists() or path.read_text(encoding="utf-8") != _AUDIO_SRC:
+                path.write_text(_AUDIO_SRC, encoding="utf-8")
+        except Exception:  # noqa: BLE001
+            log.debug("audio renderer materialize failed", exc_info=True)
+        return str(path)
+
     def _ensure_launcher(self) -> str:
         path = config.DATA / "alarm_launcher.py"
         try:
@@ -1468,6 +1559,7 @@ class Alarm(Feature):
             alarms[str(a["id"])] = {"wav": wav, "volume": volume, "repeats": repeats, "label": lbl}
         data = {"python": sys.executable, "player": self._ensure_player(),
                 "player_exclusive": self._ensure_player_exclusive(),
+                "audio": self._ensure_audio(),
                 "hibernate_flag": str(config.DATA / "alarm_hibernate.flag"), "hibernate": False,
                 "flag": str(self._stop_flag_path()), "done_prefix": str(config.DATA / "alarm_done_"),
                 "ring_lock": str(config.DATA / "alarm_ring.lock"),
@@ -1549,6 +1641,18 @@ class Alarm(Feature):
         unknown = raw.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
         return round(unknown.QueryInterface(IAudioEndpointVolume).GetMasterVolumeLevelScalar() * 100)
 
+    def _set_master(self, value: int) -> None:
+        """Громкость endpoint (общий микшер Windows) — тот самый ползунок «Динамики»."""
+        from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
+        from comtypes import CLSCTX_ALL
+        speaker = AudioUtilities.GetSpeakers()
+        if speaker is None:
+            raise OSError("нет аудиоустройства")
+        raw = getattr(speaker, "_dev", None) or speaker
+        unknown = raw.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+        unknown.QueryInterface(IAudioEndpointVolume).SetMasterVolumeLevelScalar(
+            max(0, min(100, int(value))) / 100.0, None)
+
     def _meter_peak(self) -> float:
         """Пик-метр устройства: > 0 значит сигнал реально доходит до endpoint."""
         from pycaw.pycaw import AudioUtilities, IAudioMeterInformation
@@ -1591,20 +1695,20 @@ class Alarm(Feature):
         repeats = max(0, _to_int(cfg.get("repeats", 1), 1))
         alias = "idalarm"
 
-        from .mixer import _sessions_impl, _set_impl
-
         def _set_vol(v: int | None) -> None:
-            # управление громкостью — best-effort: без pycaw/устройства звук всё равно играет
+            # громкость endpoint напрямую (общий микшер Windows); best-effort
+            if v is None:
+                return
             try:
-                _set_impl(0, v, None)
-            except Exception:  # noqa: BLE001
+                self._set_master(int(v))
+            except Exception:  # noqa: BLE001 - без pycaw/устройства звук всё равно играет
                 log.debug("alarm volume set failed", exc_info=True)
 
         # текущая громкость для восстановления: чтение тоже не должно блокировать звонок
         prev_volume = None
         try:
-            prev_volume = _sessions_impl().get("master")
-        except Exception:  # noqa: BLE001 - нет pycaw/аудиоустройства/аудио-стек ещё не поднялся
+            prev_volume = self._get_master()
+        except Exception:  # noqa: BLE001 - нет pycaw/аудиоустройства/стек ещё не поднялся
             log.debug("alarm: cannot read master volume", exc_info=True)
 
         try:  # машина и экран не спят, пока звоним (ES-состояние per-thread)
@@ -1652,16 +1756,10 @@ class Alarm(Feature):
                 return
 
             try:
-                # старт тихо и подъём до целевой громкости примерно за 10 с
-                start_vol = max(1, min(30, round(volume * 0.2)))
-                _set_vol(start_vol)
+                # схема: запомнить громкость (уже прочитана) → выставить из настроек →
+                # играть → на выходе восстановить прежнюю
+                _set_vol(volume)
                 self._mci(f"play {alias} from 0")
-                started = time.time()
-                deadline = started + 10.0
-                while time.time() < deadline and not self._stop_sound.is_set():
-                    frac = min(1.0, 1.0 - (deadline - time.time()) / 10.0)
-                    _set_vol(round(start_vol + (volume - start_vol) * frac))
-                    self._stop_sound.wait(0.5)
                 # контроль потока: нулевой пик при играющем треке = сигнал не доходит
                 # до устройства (аудио-стек после гибернации ещё не прикреплён) -
                 # переоткрываем плеер, до 3 раз
@@ -1870,12 +1968,17 @@ class Alarm(Feature):
                 firing = self._firing
                 mine = bool(firing) and firing.get("id") == aid
                 if content == "live":
-                    if mine:
-                        self._sys_live = True
-                elif content in ("ok", "stop") and mine:
-                    self._firing = None
+                    # «live» приходит раньше, чем ядро успевает выставить _firing (после
+                    # гибернации лаунчер стартует первым): запоминаем id, иначе _fire
+                    # запустит второй звонок из ядра
+                    self._sys_ring_id = aid
+                    self._sys_live = True
+                elif content in ("ok", "stop") and (mine or self._sys_ring_id == aid):
+                    self._sys_ring_id = None
                     self._sys_live = False
-                    bus.emit("alarm.stopped", {"id": aid, "label": firing.get("label")})
+                    if mine:
+                        self._firing = None
+                        bus.emit("alarm.stopped", {"id": aid, "label": firing.get("label")})
                 elif content == "fail" and mine and not (self._sound_thread and self._sound_thread.is_alive()):
                     alarm = next((a for a in self.alarms if str(a["id"]) == aid), {"id": aid})
                     log.warning("alarm: SYSTEM-плеер не смог начать - звонит ядро")
@@ -1893,6 +1996,7 @@ class Alarm(Feature):
         with self._ring:
             self._firing = None
             self._sys_live = False
+            self._sys_ring_id = None
             if self._fallback:
                 self._fallback.cancel()
                 self._fallback = None
@@ -1934,8 +2038,36 @@ class Alarm(Feature):
                 log.debug("alarm check failed", exc_info=True)
             await asyncio.sleep(1)
 
+    def _sys_player_alive(self) -> bool:
+        """Жив ли процесс SYSTEM-плеера (pid лежит в alarm_ring.lock)."""
+        try:
+            pid = int((config.DATA / "alarm_ring.lock").read_text(encoding="ascii").strip() or 0)
+        except (OSError, ValueError):
+            return False
+        if pid <= 0:
+            return False
+        try:
+            import psutil
+            return bool(psutil.pid_exists(pid))
+        except Exception:  # noqa: BLE001 - не можем проверить: не рвём звонок
+            return True
+
+    def _drop_dead_system_player(self) -> None:
+        """Плеер умер, не прислав ok/stop: снимаем блокировку, иначе тишина навсегда."""
+        if not self._sys_live:
+            return
+        if self._sys_player_alive():
+            return
+        with self._ring:
+            if not self._sys_live:
+                return
+            log.warning("alarm: SYSTEM-плеер пропал без сигнала - снимаю блокировку дубля")
+            self._sys_live = False
+            self._sys_ring_id = None
+
     def _check(self) -> None:
         self._consume_done()
+        self._drop_dead_system_player()
         # мусор прошлых звонков не должен доживать до следующего: без активного
         # звонка стоп-флаг никому не нужен и мог бы заглушить новый. 10 с - grace
         # больше самого длинного интервала опроса флага в плеере (8 с)
