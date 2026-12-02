@@ -89,9 +89,12 @@ def clean_answer(text: str) -> str:
 
 
 def pick_answer(texts: list[str], query: str) -> str:
-    """Блок, где повторяется вопрос, — это и есть ответ; иначе самый длинный непустой текст не-эхо."""
+    """Блок, где повторяется вопрос, — это и есть ответ; иначе самый длинный непустой текст не-эхо.
+
+    Короткие ответы («4», «да») — тоже ответ: фильтруем только пустое и служебные кнопки.
+    """
     cleaned = [clean_answer(t) for t in texts if isinstance(t, str)]
-    cleaned = [t for t in cleaned if len(t) > 2]
+    cleaned = [t for t in cleaned if t]
     if not cleaned:
         return ""
     head = query[:40].lower()

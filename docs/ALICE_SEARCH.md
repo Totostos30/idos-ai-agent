@@ -95,13 +95,23 @@ alice login
 
 ## 9. Проверка
 
+Быстрая, без сети:
+
 ```bash
-python -m unittest tests.test_alice -v     # вход, селекторы, капча, постоянный чат
-python -m unittest tests.test_browser      # браузер и читалка страниц
-python -m core --selftest                  # окружение и инструменты
+python -m unittest tests.test_alice tests.test_browser tests.test_pages -v
 ```
 
-Живая проверка (без окна, если профиль уже вошёл):
+Полная, с живой Алисой (нужен выполненный `alice login`):
+
+```bash
+python scripts/verify_alice_live.py
+```
+
+Скрипт проверяет headless-сессию, вход, капчу, селекторы, первый ответ,
+уточнение в том же чате, `/chat/` и закрытие браузера. Печатает PASS/FAIL и
+возвращает код 1 при ошибке. Ожидаемый итог — 15/15.
+
+Ручная проверка (без окна, если профиль уже вошёл):
 
 ```python
 from core.tools import alice

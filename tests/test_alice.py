@@ -213,6 +213,10 @@ class ComposeTest(unittest.TestCase):
         self.assertEqual(alice.pick_answer(["Скопировать", "Источники"], "вопрос"), "")
         self.assertEqual(alice.pick_answer([], "вопрос"), "")
 
+    def test_pick_answer_accepts_short_answers(self):
+        self.assertEqual(alice.pick_answer(["4"], "сколько будет 2 плюс 2?"), "4")
+        self.assertEqual(alice.pick_answer(["да"], "подтверди"), "да")
+
     def test_clean_answer_drops_service_lines(self):
         self.assertEqual(alice.clean_answer("Ответ\n\nСкопировать\n\nИсточники\n\nЕщё"), "Ответ")
 
