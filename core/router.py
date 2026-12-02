@@ -44,6 +44,10 @@ class Exhausted(RouterError):
     retry_at: float = 0.0  # epoch seconds when the nearest key should be free
 
 
+class ProviderDown(RouterError):
+    """Провайдер не ответил (сеть/VPN/таймаут) — это не лимиты ключей."""
+
+
 class ContextTooLong(RouterError):
     pass
 
@@ -225,6 +229,14 @@ class Router:
         low = (spec or "").lower()
         return any(str(p).strip().lower() in low for p in patterns if str(p).strip())
 
+    def _timeout(self) -> float:
+        """Таймаут одного запроса к модели: models.timeout, по умолчанию 45 с."""
+        try:
+            value = float(self.settings.get("models.timeout", 45) or 45)
+        except (TypeError, ValueError):
+            value = 45.0
+        return max(5.0, min(300.0, value))
+
     def default_model(self, provider: str) -> str:
         paid = self.settings.get("models.paid_default") or {}
         if isinstance(paid, dict) and paid.get(provider):
@@ -349,6 +361,8 @@ class Router:
         stripped: set[str] = set()
         broken: set[str] = set()
         failures: list[str] = []
+        net_failures: list[str] = []
+        http_failures = 0
         for _attempt in range(40):
             _check(cancel)
             live = [s for s in specs if s not in broken]
@@ -359,6 +373,10 @@ class Router:
                 if oversize and wait is None:
                     raise ContextTooLong("запрос больше лимита токенов у всех доступных моделей")
                 if wait is None or waited + wait > max_wait:
+                    if net_failures and not http_failures:
+                        raise ProviderDown(
+                            "Провайдер не отвечает — проверьте VPN и интернет или выберите другую модель.\n"
+                            + "\n".join("• " + item for item in net_failures[-3:]))
                     error = Exhausted(self._exhausted_text(failures + reasons, wait))
                     error.retry_at = time.time() + wait if wait else 0.0
                     raise error
@@ -378,6 +396,7 @@ class Router:
                 return await self._request(spec, account, messages, tools, stream, relay, cancel, max_tokens,
                                            temperature, extra, tool_choice, strip=spec in stripped)
             except llm.HTTPError as exc:
+                http_failures += 1
                 action = self._on_http_error(spec, account, exc, need)
                 failures.append(f"{account.label} · {split_spec(spec)[1]}: "
                                 f"{account.bucket(split_spec(spec)[1]).last_error or exc.status}")
@@ -406,10 +425,16 @@ class Router:
                 bucket = account.bucket(split_spec(spec)[1])
                 bucket.cooldown_until = time.time() + 8
                 bucket.last_error = f"нет связи: {clip(str(exc), 100)}"
-                failures.append(f"{account.label}: нет связи ({clip(str(exc), 80)})")
+                item = f"{account.label}: нет связи ({clip(str(exc), 80)})"
+                failures.append(item)
+                net_failures.append(item)
                 if streamed["any"] and on_reset is not None:
                     on_reset()
                 self._dirty()
+        if net_failures and not http_failures:
+            raise ProviderDown(
+                "Провайдер не отвечает — проверьте VPN и интернет или выберите другую модель.\n"
+                + "\n".join("• " + item for item in net_failures[-3:]))
         raise Exhausted(self._exhausted_text(failures, None))
 
     def _pick(self, specs: list[str], need: int) -> tuple[tuple[str, Account] | None, float | None, list[str], bool]:
@@ -481,9 +506,11 @@ class Router:
         started = time.time()
         try:
             if stream:
-                completion, response_headers = await llm.stream_chat(url, headers, payload, 120.0, on_text, cancel)
+                completion, response_headers = await llm.stream_chat(url, headers, payload,
+                                                                 self._timeout(), on_text, cancel)
             else:
-                completion, response_headers = await _cancellable(self._post(url, payload, headers), cancel)
+                completion, response_headers = await _cancellable(
+                    self._post(url, payload, headers, self._timeout()), cancel)
         except llm.HTTPError as exc:
             self._apply_headers(bucket, exc.headers)
             raise
@@ -504,8 +531,8 @@ class Router:
         return completion
 
     @staticmethod
-    async def _post(url: str, payload: dict, headers: dict) -> tuple[llm.Completion, dict]:
-        data, response_headers = await llm.request_json_async(url, payload, headers, timeout=120)
+    async def _post(url: str, payload: dict, headers: dict, timeout: float = 45.0) -> tuple[llm.Completion, dict]:
+        data, response_headers = await llm.request_json_async(url, payload, headers, timeout=timeout)
         return llm.parse_completion(data), response_headers
 
     def _switched(self, spec: str, account: Account) -> None:

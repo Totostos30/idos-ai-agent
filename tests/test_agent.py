@@ -106,6 +106,18 @@ class App:
                                          "big": A("Много", "read"), "wipe": A("Стираю {text}", "danger")},
                             {"text": S("текст")}, handler))
 
+        def alarm_handler(action: str, args: dict, ctx) -> dict:
+            self.alarm_log.append((action, dict(args)))
+            if action == "set" and str(args.get("time") or "") == "fail":
+                raise ToolError("нет прав на задачу пробуждения")
+            return {"ok": True, "id": "a1", "next": "2026-12-03T07:00:00"}
+
+        self.alarm_log: list[tuple[str, dict]] = []
+        self.tools.add(Tool("alarm", "Будильник", {"set": A("Ставлю будильник {time}"),
+                                                   "list": A("Смотрю будильники", "read")},
+                            {"time": S("время"), "kind": S("тип"), "days": S("дни"), "date": S("дата")},
+                            alarm_handler))
+
 
 def tool_messages(call: dict) -> list[dict]:
     return [m for m in call["messages"] if m.get("role") == "tool"]
@@ -239,6 +251,47 @@ class AgentTest(unittest.IsolatedAsyncioTestCase):
         await Agent(App(router)).ask_wait("повторяй")
         self.assertIn("трижды", tool_messages(router.calls[3])[-1]["content"])
 
+    async def test_alarm_claim_without_set_gets_hint(self) -> None:
+        router = FakeRouter([comp("Будильник на 07:00 установлен, разбужу завтра в 7."),
+                             comp("Не смог поставить будильник: инструмент не сработал.")])
+        app = App(router)
+        result = await Agent(app).ask_wait("разбуди меня в 7 утра")
+        self.assertEqual(app.alarm_log, [])  # инструмент так и не был вызван
+        self.assertIn("НЕ установлен", router.calls[1]["messages"][-1]["content"])
+        self.assertNotIn("установлен", result["text"])
+
+    async def test_alarm_claim_after_successful_set_is_allowed(self) -> None:
+        router = FakeRouter([comp(calls=[("alarm", {"action": "set", "time": "07:00"})]),
+                             comp("Будильник на 07:00 установлен, разбужу завтра.")])
+        app = App(router)
+        result = await Agent(app).ask_wait("поставь будильник на 7 утра")
+        self.assertEqual(app.alarm_log, [("set", {"action": "set", "time": "07:00"})])
+        self.assertIn("[флаг] alarm.set=ok", tool_messages(router.calls[1])[0]["content"])
+        self.assertEqual(result["text"], "Будильник на 07:00 установлен, разбужу завтра.")
+
+    async def test_alarm_failed_set_does_not_count_as_installed(self) -> None:
+        router = FakeRouter([comp(calls=[("alarm", {"action": "set", "time": "fail"})]),
+                             comp("Готово, будильник установлен."),
+                             comp("Поставить не удалось: нет прав.")])
+        app = App(router)
+        result = await Agent(app).ask_wait("поставь будильник на 7 утра")
+        self.assertIn("[флаг] alarm.set=error", tool_messages(router.calls[1])[0]["content"])
+        self.assertIn("НЕ установлен", router.calls[2]["messages"][-1]["content"])
+        self.assertEqual(result["text"], "Поставить не удалось: нет прав.")
+
+    async def test_alarm_claim_insisting_falls_back_to_honest_text(self) -> None:
+        router = FakeRouter([comp("Будильник установлен."), comp("Будильник на 7:00 установлен."),
+                             comp("Готово, будильник установлен.")])
+        result = await Agent(App(router)).ask_wait("поставь будильник на 7")
+        self.assertEqual(result["text"], prompts.ALARM_NOT_SET)
+        self.assertEqual(len(router.calls), 3)
+
+    async def test_alarm_state_question_is_not_a_set_claim(self) -> None:
+        router = FakeRouter([comp("Установлен будильник на 07:00.")])
+        result = await Agent(App(router)).ask_wait("какие будильники стоят?")
+        self.assertEqual(result["text"], "Установлен будильник на 07:00.")
+        self.assertEqual(len(router.calls), 1)
+
     async def test_stop_and_steering(self) -> None:
         router = FakeRouter([WAIT])
         app = App(router)
@@ -282,6 +335,19 @@ class HelpersTest(unittest.TestCase):
             self.assertTrue(MODEL_SWITCH_RE.search(text), text)
         for text in ("включи быструю музыку", "переключи трек", "смени обои", "открой сайт gpt"):
             self.assertFalse(MODEL_SWITCH_RE.search(text), text)
+
+    def test_alarm_claim_detection(self) -> None:
+        from core.agent_text import alarm_set_request, claims_alarm
+        for text in ("Будильник на 07:00 установлен.", "Поставил будильник на 7 утра.",
+                     "Готово, будильник установлен.", "Разбужу тебя в 7:00."):
+            self.assertTrue(claims_alarm(text), text)
+        for text in ("Будильник не установлен.", "Не удалось поставить будильник.",
+                     "Чтобы поставить будильник, скажи время.", "Какой будильник поставить?"):
+            self.assertFalse(claims_alarm(text), text)
+        for text in ("поставь будильник на 7", "разбуди меня в 6:30", "установи будильник на завтра"):
+            self.assertTrue(alarm_set_request(text), text)
+        for text in ("какие будильники стоят?", "удали будильник", "сколько времени?"):
+            self.assertFalse(alarm_set_request(text), text)
 
     def test_speech_part(self) -> None:
         self.assertEqual(speech_part("**Привет**, Антон! [тут](https://a.b)\n\n- пункт"), "Привет, Антон! тут")

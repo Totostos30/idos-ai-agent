@@ -13,13 +13,13 @@ from typing import Any
 from . import prompts
 from .bus import bus
 from .llm import Cancelled
-from .router import ContextTooLong, Exhausted, RouterError, ToolCallFailed, estimate_tokens
+from .router import ContextTooLong, Exhausted, ProviderDown, RouterError, ToolCallFailed, estimate_tokens
 from .tools import Aborted, Context, Result
 from .tools import META_TOOL
 from .util import clip
 
-from .agent_text import (CLAIM_RE, COMMAND_RE, FAKE_ACTIONS_RE, FAKE_CALL_RE, MODEL_SWITCH_RE,
-                         REMEMBER_RE, STOP_RE, VERIFY_TOOLS, clean_reply,
+from .agent_text import (ALARM_SELF_CLAIM_RE, CLAIM_RE, COMMAND_RE, FAKE_ACTIONS_RE, FAKE_CALL_RE, MODEL_SWITCH_RE,
+                         REMEMBER_RE, STOP_RE, VERIFY_TOOLS, alarm_set_request, claims_alarm, clean_reply,
                          missing_tool_name, public_args, real_actions, short_args, speech_part,
                          user_asked_model, wants_alice)
 
@@ -39,6 +39,7 @@ class Run:
     steps: int = 0
     history_len: int = 0
     actions: list[str] = field(default_factory=list)
+    facts: dict[str, str] = field(default_factory=dict)  # name.action -> ok|error: что реально подтвердили инструменты
     steer: list[str] = field(default_factory=list)
     enabled: set[str] = field(default_factory=set)
     spec: str = ""
@@ -194,6 +195,8 @@ class Agent:
             final = await self._execute(run)
         except (Aborted, Cancelled, asyncio.CancelledError):
             ok, final = False, "Остановлено."
+        except ProviderDown as exc:
+            ok, final = False, str(exc)
         except Exhausted as exc:
             run.retry_at = float(getattr(exc, "retry_at", 0.0) or 0.0)
             ok, final = False, f"Сейчас не могу ответить: лимиты всех моделей исчерпаны.\n\n{exc}"
@@ -381,7 +384,7 @@ class Agent:
         deadline = run.started + 60 * float(settings.get("agent.max_minutes", 15) or 15)
         result_chars = int(settings.get("agent.tool_result_chars", 3500) or 3500)
         max_out = int(settings.get("models.max_output_tokens", 1200) or 1200)
-        fails = {"context": 0, "format": 0, "fake": 0, "enable": 0}
+        fails = {"context": 0, "format": 0, "fake": 0, "enable": 0, "alarm": 0}
         repeats: dict[str, int] = {}
         while True:
             if run.cancel.is_set():
@@ -424,6 +427,17 @@ class Agent:
             calls = [] if over else list(done.tool_calls or [])
             if not calls:
                 text = (done.text or "").strip()
+                alarm_hint = self._alarm_claim_hint(run, text)
+                if alarm_hint:
+                    # будильник «установлен» без успешного alarm.set: заставляем модель
+                    # либо реально поставить его, либо честно признать, что не вышло
+                    fails["alarm"] += 1
+                    log.warning("model claimed an alarm was set without alarm.set: %s", clip(text, 160))
+                    if not over and fails["alarm"] <= 2:
+                        messages.append({"role": "assistant", "content": clean_reply(text) or "…"})
+                        messages.append({"role": "user", "content": alarm_hint})
+                        continue
+                    return prompts.ALARM_NOT_SET
                 hint = None if over or not step_tools else self._fake_action_hint(run, text, fails["fake"])
                 if hint:
                     fails["fake"] += 1
@@ -455,6 +469,20 @@ class Agent:
         if tries == 0 and not real_actions(run) and CLAIM_RE.match(text) and COMMAND_RE.match(run.text or ""):
             return prompts.CLAIM_HINT
         return None
+
+    def _alarm_claim_hint(self, run: Run, text: str) -> str | None:
+        """The answer says the alarm is set, but this run has no successful alarm.set (флаг alarm.set=ok).
+
+        Model text alone is not a proof: a timer, alarm.list or no tool at all must not be reported
+        as «будильник установлен» — otherwise the machine silently never wakes up."""
+        if not claims_alarm(text):
+            return None
+        if run.facts.get("alarm.set") == "ok":
+            return None  # инструмент реально поставил будильник — утверждение правдиво
+        self_claim = bool(ALARM_SELF_CLAIM_RE.search(text))
+        if not self_claim and not alarm_set_request(run.text or ""):
+            return None  # вопрос был о состоянии, а не просьба поставить будильник
+        return prompts.ALARM_CLAIM_HINT
 
     async def _remember_fallback(self, run: Run, text: str, result_chars: int) -> str:
         """«Запомни …» must end in memory.save even if the model only said «запомнил»."""
@@ -537,7 +565,16 @@ class Agent:
         started = time.perf_counter()
         result = await tools.run(name, args, ctx)
         took = round((time.perf_counter() - started) * 1000, 1)
+        registered = getattr(tools, "tools", {}).get(name)
+        acted = action or (next(iter(registered.actions), "") if registered is not None else "")
+        # флаг факта: что в этом ходе действительно произошло (по нему же проверяется ответ модели)
+        run.facts[f"{name}.{acted}"] = "ok" if result.ok else "error"
         text = clip(result.text, result_chars)
+        if name == "alarm" and acted == "set":
+            # явный признак для модели: без него нельзя утверждать, что будильник установлен
+            text += ("\n[флаг] alarm.set=ok — будильник действительно установлен, сообщать о нём можно."
+                     if result.ok else
+                     "\n[флаг] alarm.set=error — будильник НЕ установлен, писать «установлен» нельзя.")
         if result.ok and name in VERIFY_TOOLS and tools.kind(name, action) != "read" \
                 and self.settings.get("agent.verify_actions", True):
             seen = await self._observe()
