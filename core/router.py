@@ -20,8 +20,8 @@ from typing import Any, Callable
 
 from . import anthropic, bus, config, llm
 from .keystore import KeyStore
-from .providers import (PAID_ORDER, PROVIDERS, alias_spec, custom_providers, estimate_tokens, human_seconds, params_for,
-                        parse_reset, parse_retry_after, split_spec, wants_paid)
+from .providers import (custom_providers, estimate_tokens, human_seconds, params_for, parse_reset,
+                        parse_retry_after, split_spec, wants_paid)
 from .util import clip
 
 log = logging.getLogger("idos.router")
@@ -29,11 +29,6 @@ STATE_FILE = config.RUNTIME / "router_state.json"
 USER_AGENT = f"IDOS/{config.VERSION}"
 YEAR = 365 * 86400.0
 _SPEC_RE = re.compile(r"\b([a-zA-Z][\w-]{0,31}):([\w./:\-]*)")
-
-
-# Free tiers with a small daily token limit: context_mode=auto keeps the economy budget (models.max_input_tokens) there;
-# other providers get models.max_input_tokens_full (0 = only the model's own limits).
-ECONOMY_PROVIDERS = {"groq"}
 
 
 class RouterError(Exception):
@@ -163,10 +158,8 @@ class Router:
 
     # ------------------------------------------------------------------ provider registry
     def _all(self) -> dict[str, dict]:
-        """Static PROVIDERS plus valid user-defined providers from models.custom_providers."""
-        merged = dict(PROVIDERS)
-        merged.update(custom_providers(self.settings.get("models.custom_providers")))
-        return merged
+        """Only valid user-defined providers from models.custom_providers."""
+        return custom_providers(self.settings.get("models.custom_providers"))
 
     def _info(self, provider: str) -> dict | None:
         return self._all().get(provider)
@@ -331,7 +324,7 @@ class Router:
         return out
 
     def catalog(self) -> list[dict]:
-        """All selectable text models (built-in + own providers), for the chat model picker."""
+        """All selectable text models of the user's providers, for the chat model picker."""
         out: list[dict] = []
         for provider, info in self._all().items():
             models = info.get("models") or []
@@ -396,7 +389,7 @@ class Router:
         if oversize:
             budget = min(budget, min(oversize) - max_output - 200)
         mode = str(self.settings.get("models.context_mode", "auto") or "auto").lower()
-        economy = mode == "economy" or (mode == "auto" and provider in ECONOMY_PROVIDERS)
+        economy = mode == "economy"
         key = "models.max_input_tokens" if economy else "models.max_input_tokens_full"
         cap = int(self.settings.get(key, 0) or 0)
         if cap:
@@ -583,8 +576,6 @@ class Router:
                 payload.update(params)
             if stream:
                 payload["stream"] = True
-                if provider == "openai":
-                    payload["stream_options"] = {"include_usage": True}
         self.emit("router.request", {"spec": spec, "account": account.label})
         bucket = account.bucket(model)
         started = time.time()
@@ -749,16 +740,17 @@ class Router:
         text = "Все модели и ключи сейчас недоступны."
         if lines:
             text += "\n" + "\n".join("• " + line for line in lines)
-        if any("дневной лимит токенов" in line for line in lines):
-            text += ("\nЭто суточный лимит токенов Groq (скользящие 24 часа): токены возвращаются постепенно, "
-                     "поэтому при каждой новой попытке время ожидания пересчитывается.")
         if wait:
             text += f"\nБлижайший ключ освободится через ≈{human_seconds(wait)} (на момент ответа)."
         return text + "\nДобавьте ключи в Настройки → Модели или подождите."
 
     # ------------------------------------------------------------------ speech, models, switching
     async def transcribe(self, wav: bytes, language: str = "ru", prompt: str = "") -> str:
-        spec = self.normalize(self.settings.get("models.stt") or "groq:whisper-large-v3-turbo")
+        configured = str(self.settings.get("models.stt") or "").strip()
+        if not configured:
+            raise RouterError("Облачное распознавание речи не настроено: выберите GigaSTT или укажите "
+                              "models.stt (провайдер:модель) в настройках")
+        spec = self.normalize(configured)
         provider, model = split_spec(spec)
         info = self._info(provider)
         if not info:
@@ -857,7 +849,7 @@ class Router:
         return f"{provider}:{model}"
 
     async def resolve_model(self, query: str) -> str:
-        """Turn «быстрая», «платная», «клод» or «groq:openai/gpt-oss-20b» into a provider:model spec."""
+        """Turn «cerebras:gpt-oss-120b», a configured model name or «платная» into a provider:model spec."""
         text = (query or "").strip()
         if not text:
             raise RouterError("Не указана модель")
@@ -873,27 +865,30 @@ class Router:
             for name in info.get("models", []):
                 if low in (name.lower(), name.lower().rsplit("/", 1)[-1]):
                     return f"{key}:{name}"
-        alias = alias_spec(low)
-        alias_info = self._info(split_spec(alias)[0]) if alias else None
-        if alias and alias_info and alias_info.get("paid"):
-            return await self._complete(*split_spec(alias))
         if wants_paid(low):
             paid = self.settings.get("models.paid_default") or {}
-            preferred = paid.get("spec") if isinstance(paid, dict) else ""
-            if preferred and self.has_provider(split_spec(preferred)[0]):
+            preferred = ""
+            if isinstance(paid, dict):
+                raw = paid.get("spec")
+                if isinstance(raw, str):
+                    preferred = raw
+                else:
+                    for provider_id, model in paid.items():
+                        if isinstance(model, str) and model.strip():
+                            preferred = model if ":" in model else f"{provider_id}:{model}"
+                            break
+            if preferred and split_spec(preferred)[0] in all_providers and self.has_provider(split_spec(preferred)[0]):
                 return self.normalize(preferred)
-            for key in PAID_ORDER:
-                if self.has_provider(key):
-                    return await self._complete(key, "")
-            raise RouterError("Платная модель ещё не настроена: добавьте ключ OpenAI, Anthropic, Mistral, DeepSeek "
-                              "или xAI в Настройки → Модели.")
-        if alias:
-            return await self._complete(*split_spec(alias))
+            raise RouterError("Платная модель не настроена: выберите модель в Настройки → Модели.")
         for key, info in all_providers.items():
             for name in info.get("models", []):
                 if len(low) >= 3 and low in name.lower():
                     return f"{key}:{name}"
-        raise RouterError(f"Не понял, какую модель выбрать: «{text}». Пример: groq:openai/gpt-oss-120b")
+        if not all_providers:
+            raise RouterError("Провайдеры не настроены: добавьте своего провайдера в Настройки → Модели.")
+        example = next((f"{key}:{info['models'][0]}" for key, info in all_providers.items() if info.get("models")), "")
+        hint = f" Пример: {example}." if example else ""
+        raise RouterError(f"Не понял, какую модель выбрать: «{text}».{hint}")
 
     def set_active(self, spec: str) -> str:
         spec = self.normalize(spec)

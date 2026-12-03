@@ -24,7 +24,33 @@ from core.keystore import KeyStore  # noqa: E402
 KEY_A, KEY_B, KEY_C = "gsk_test_key_A_0001", "gsk_test_key_B_0002", "csk-test_key_C_0003"
 BASE = ""
 SERVER = None
-SAVED = {}
+
+
+def custom_table():
+    """Test providers are ordinary user-defined entries; the app ships no built-ins."""
+    return {
+        "groq": {
+            "name": "Groq", "base": f"{BASE}/groq/v1", "input_budget": 6400,
+            "models": [{"id": "openai/gpt-oss-120b"}, {"id": "openai/gpt-oss-20b"},
+                       {"id": "qwen/qwen3.8-27b", "vision": True}],
+        },
+        "cerebras": {
+            "name": "Cerebras", "base": f"{BASE}/cerebras/v1", "input_budget": 24000,
+            "models": [{"id": "gpt-oss-120b"}],
+        },
+        "openai": {
+            "name": "OpenAI", "base": f"{BASE}/openai/v1", "input_budget": 24000,
+            "models": [{"id": "gpt-5.1"}, {"id": "gpt-5-mini"}],
+        },
+        "anthropic": {
+            "name": "Anthropic", "base": f"{BASE}/anthropic/v1",
+            "models": [{"id": "claude-sonnet-4-5"}],
+        },
+        "gemini": {
+            "name": "Gemini", "base": f"{BASE}/gemini/v1",
+            "models": [{"id": "gemini-2.5-flash", "vision": True}],
+        },
+    }
 
 
 def limits(rem_req=900, rem_tok=7000, lim_req=1000, lim_tok=8000, reset_req="2m59.56s", reset_tok="7.66s"):
@@ -114,14 +140,9 @@ def setUpModule():
     SERVER = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=SERVER.serve_forever, daemon=True).start()
     BASE = f"http://127.0.0.1:{SERVER.server_address[1]}"
-    for name in ("groq", "cerebras", "openai"):
-        SAVED[name] = providers.PROVIDERS[name]["base"]
-        providers.PROVIDERS[name]["base"] = f"{BASE}/{name}/v1"
 
 
 def tearDownModule():
-    for name, base in SAVED.items():
-        providers.PROVIDERS[name]["base"] = base
     SERVER.shutdown()
 
 
@@ -133,16 +154,28 @@ class RouterTest(unittest.TestCase):
         base = TMP / f"case{RouterTest.counter}"
         base.mkdir()
         self.settings = config.Settings(base / "settings.json")
+        self.providers = custom_table()
+        self.settings.set("models.custom_providers", self.providers)
         self.settings.set("models.chain", ["groq:openai/gpt-oss-120b", "cerebras:gpt-oss-120b"])
+        self.settings.set("models.params", {
+            "groq:openai/gpt-oss-*": {"reasoning_effort": "low", "include_reasoning": False},
+            "groq:qwen/*": {"reasoning_effort": "none", "reasoning_format": "hidden"},
+            "cerebras:gpt-oss-*": {"reasoning_effort": "low"}})
+        self.settings.set("models.vision", "groq:qwen/qwen3.8-27b")
         self.settings.set("models.max_wait_seconds", 3)
         self.keys = KeyStore(base / "keys.json", base / "none.env", environ={})
         for provider, secret in (("groq", KEY_A), ("groq", KEY_B), ("cerebras", KEY_C)):
-            self.keys.add(provider, secret)
+            self.keys.add(provider, secret, extra=tuple(self.providers))
         self.events = []
         self.router = R.Router(self.settings, self.keys, emit=lambda e, d=None, b=None: self.events.append((e, d)),
                                state_file=base / "state.json")
         Fake.seen = []
         Fake.handler = None
+
+    def set_provider_base(self, provider, base):
+        table = dict(self.settings.get("models.custom_providers") or {})
+        table[provider] = dict(table.get(provider) or {}, base=base)
+        self.settings.set("models.custom_providers", table)
 
     def chat(self, **kwargs):
         return asyncio.run(self.router.chat([{"role": "user", "content": "привет"}], **kwargs))
@@ -160,18 +193,13 @@ class RouterTest(unittest.TestCase):
         self.assertEqual(self.router._timeout(), 5.0)      # не меньше 5 с
 
     def test_provider_down_message(self):
-        saved = dict(R.PROVIDERS["groq"])
-        try:
-            R.PROVIDERS["groq"]["base"] = "http://127.0.0.1:9"   # закрытый порт = нет связи
-            self.settings.set("models.chain", ["groq:openai/gpt-oss-120b"])
-            self.settings.set("models.max_wait_seconds", 0)
-            self.settings.set("models.timeout", 5)
-            with self.assertRaises(R.ProviderDown) as caught:
-                self.chat(stream=False)
-            self.assertIn("Провайдер не отвечает", str(caught.exception))
-        finally:
-            R.PROVIDERS["groq"].clear()
-            R.PROVIDERS["groq"].update(saved)
+        self.set_provider_base("groq", "http://127.0.0.1:9")   # закрытый порт = нет связи
+        self.settings.set("models.chain", ["groq:openai/gpt-oss-120b"])
+        self.settings.set("models.max_wait_seconds", 0)
+        self.settings.set("models.timeout", 5)
+        with self.assertRaises(R.ProviderDown) as caught:
+            self.chat(stream=False)
+        self.assertIn("Провайдер не отвечает", str(caught.exception))
 
     def test_helpers(self):
         self.assertAlmostEqual(providers.parse_duration("2m59.56s"), 179.56, places=2)
@@ -185,12 +213,11 @@ class RouterTest(unittest.TestCase):
                          ("openrouter", "openai/gpt-oss-120b:free"))
         image = [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "x"}}]}]
         self.assertGreater(providers.estimate_tokens(image), 2000)
-        params = config.DEFAULTS["models"]["params"]
+        params = self.settings.get("models.params")
         self.assertEqual(providers.params_for(params, "groq:openai/gpt-oss-120b")["reasoning_effort"], "low")
         self.assertEqual(providers.params_for(params, "groq:qwen/qwen3.8-27b")["reasoning_effort"], "none")
         self.assertEqual(providers.params_for(params, "openrouter:x"), {})
-        self.assertEqual(providers.alias_spec("переключись на 120b"), "groq:openai/gpt-oss-120b")
-        self.assertEqual(providers.alias_spec("быструю"), "groq:openai/gpt-oss-20b")
+        self.assertEqual(config.DEFAULTS["models"]["active"], "")
 
     def test_stream_text_and_limits(self):
         Fake.handler = lambda p, key, body, path: Reply(200, sse_text("Привет, мир!"), limits(rem_req=990))
@@ -204,7 +231,7 @@ class RouterTest(unittest.TestCase):
         self.assertEqual(sent["ua"], f"IDOS/{config.VERSION}")
         self.assertEqual(sent["key"], KEY_A)
         self.assertTrue(sent["body"]["stream"])
-        self.assertEqual(sent["body"]["max_completion_tokens"], 1200)
+        self.assertEqual(sent["body"]["max_tokens"], 1200)
         self.assertEqual(sent["body"]["reasoning_effort"], "low")
         bucket = self.bucket()
         self.assertEqual((bucket["remaining_requests"], bucket["limit_tokens"], bucket["used_today"]), (990, 8000, 1))
@@ -335,20 +362,20 @@ class RouterTest(unittest.TestCase):
     def test_resolve_and_switch_model(self):
         def run(query):
             return asyncio.run(self.router.resolve_model(query))
-        self.assertEqual(run("переключись на быструю модель"), "groq:openai/gpt-oss-20b")
-        self.assertEqual(run("используй стандартную"), "groq:openai/gpt-oss-120b")
         self.assertEqual(run("смени модель на cerebras:gpt-oss-120b"), "cerebras:gpt-oss-120b")
+        self.assertEqual(run("gpt-oss-20b"), "groq:openai/gpt-oss-20b")
         self.assertEqual(run("qwen/qwen3.8-27b"), "groq:qwen/qwen3.8-27b")
         with self.assertRaises(R.RouterError) as ctx:
             run("переключись на платную модель")
-        self.assertIn("Платная модель ещё не настроена", str(ctx.exception))
-        self.assertEqual(run("клод"), "anthropic:claude-sonnet-4-5")
+        self.assertIn("Платная модель не настроена", str(ctx.exception))
+        self.settings.set("models.paid_default", {"cerebras": "gpt-oss-120b"})
+        self.assertEqual(run("включи платную модель"), "cerebras:gpt-oss-120b")
         with self.assertRaises(R.RouterError) as ctx:
             self.router.set_active("anthropic:claude-sonnet-4-5")
         self.assertIn("Нет ключа Anthropic", str(ctx.exception))
-        self.keys.add("openai", "sk-proj-test-000000000")
+        self.keys.add("openai", "sk-proj-test-000000000", extra=tuple(self.providers))
         self.router.invalidate()
-        self.assertEqual(run("включи платную модель"), "openai:gpt-5.1")
+        self.assertEqual(run("gpt-5.1"), "openai:gpt-5.1")
         self.assertEqual(self.router.set_active("openai:gpt-5.1"), "openai:gpt-5.1")
         self.assertEqual(self.settings.get("models.active"), "openai:gpt-5.1")
         self.assertEqual(self.router.chain_for()[0], "openai:gpt-5.1")
@@ -365,6 +392,7 @@ class RouterTest(unittest.TestCase):
         self.assertLess(time.time() - started, 1.5)
 
     def test_transcribe(self):
+        self.settings.set("models.stt", "groq:whisper-large-v3-turbo")
         Fake.handler = lambda p, key, body, path: Reply(200, json.dumps({"text": " привет мир "}), limits(),
                                                         "application/json")
         self.assertEqual(asyncio.run(self.router.transcribe(b"RIFF0000WAVE", language="ru")), "привет мир")
@@ -375,19 +403,22 @@ class RouterTest(unittest.TestCase):
         env = {"GROQ_API_KEYS": "gsk_env_aaaa1111, gsk_env_bbbb2222", "GROQ_API_KEY_3": "gsk_env_cccc3333", "PATH": "/bin"}
         store = KeyStore(TMP / "ks.json", TMP / "ks.env", environ=env)
         (TMP / "ks.env").write_text("# comment\nCEREBRAS_API_KEY='csk-env-dddd4444'\n", encoding="utf-8")
-        entries = store.entries()
+        extra = ("groq", "cerebras")
+        entries = store.entries(extra=extra)
         self.assertEqual([e["provider"] for e in entries], ["groq", "groq", "groq", "cerebras"])
         self.assertTrue(all(e["id"].startswith("env-") for e in entries))
-        self.assertEqual(store.add_many("groq", "gsk_new_eeee5555\ngsk_env_aaaa1111\n"), {"added": 1, "skipped": 1})
+        self.assertEqual(store.add_many("groq", "gsk_new_eeee5555\ngsk_env_aaaa1111\n", extra=extra),
+                         {"added": 1, "skipped": 1})
         store.set_enabled(entries[0]["id"], False)
-        self.assertFalse(store.entries()[0]["enabled"])
+        self.assertFalse(store.entries(extra=extra)[0]["enabled"])
         self.assertEqual(KeyStore.mask("gsk_abcdefghijklmnop"), "gsk_…mnop")
         with self.assertRaises(ValueError):
-            store.add("nope", "x" * 20)
-        file_id = [e for e in store.entries() if e["source"] == "file"][0]["id"]
+            store.add("nope", "x" * 20, extra=extra)
+        file_id = [e for e in store.entries(extra=extra) if e["source"] == "file"][0]["id"]
         self.assertTrue(store.remove(file_id))
 
     def test_budget_tokens(self):
+        self.settings.set("models.context_mode", "economy")
         self.assertEqual(self.router.budget_tokens(), 5000)  # capped by models.max_input_tokens
         self.settings.set("models.max_input_tokens", 0)
         self.assertEqual(self.router.budget_tokens(), 6400)
@@ -398,13 +429,10 @@ class RouterTest(unittest.TestCase):
         self.assertEqual(self.router.budget_tokens(), 24000)
 
     def test_network_error_falls_back(self):
-        providers.PROVIDERS["groq"]["base"] = "http://127.0.0.1:9/groq/v1"
-        try:
-            Fake.handler = lambda p, key, body, path: Reply(200, sse_text("из cerebras"), limits())
-            self.assertEqual(self.chat().spec, "cerebras:gpt-oss-120b")
-            self.assertIn("нет связи", self.bucket(0)["last_error"])
-        finally:
-            providers.PROVIDERS["groq"]["base"] = f"{BASE}/groq/v1"
+        self.set_provider_base("groq", "http://127.0.0.1:9/groq/v1")
+        Fake.handler = lambda p, key, body, path: Reply(200, sse_text("из cerebras"), limits())
+        self.assertEqual(self.chat().spec, "cerebras:gpt-oss-120b")
+        self.assertIn("нет связи", self.bucket(0)["last_error"])
 
     def test_non_stream_vision_chain(self):
         body = json.dumps({"model": "m", "choices": [{"message": {"content": "картинка"}, "finish_reason": "stop"}]})
@@ -449,9 +477,11 @@ class RouterTest(unittest.TestCase):
 
 
     def test_pair_only_no_auto_models(self):
-        self.settings.set("models.chain", list(config.DEFAULTS["models"]["chain"]))
-        self.settings.set("models.fast", config.DEFAULTS["models"]["fast"])
-        self.keys.add("gemini", "AIza_test_key_0004")
+        self.settings.set("models.active", "groq:openai/gpt-oss-120b")
+        self.settings.set("models.chain", [])
+        self.settings.set("models.fast", "")
+        self.settings.set("models.vision", "groq:qwen/qwen3.8-27b")
+        self.keys.add("gemini", "AIza_test_key_0004", extra=tuple(self.providers))
         self.router.invalidate()
         self.assertEqual(self.router.chain_for("agent"), ["groq:openai/gpt-oss-120b"])
         self.assertEqual(self.router.chain_for("fast"), ["groq:openai/gpt-oss-120b"])
@@ -464,23 +494,26 @@ class RouterTest(unittest.TestCase):
         base.mkdir()
         old = {"models": {"chain": ["groq:openai/gpt-oss-120b", "cerebras:gpt-oss-120b", "groq:qwen/qwen3.8-27b",
                                     "groq:openai/gpt-oss-20b", "openrouter:openai/gpt-oss-120b:free"],
-                          "fast": "groq:openai/gpt-oss-20b", "active": "groq:openai/gpt-oss-120b"}}
+                          "fast": "groq:openai/gpt-oss-20b", "active": "groq:openai/gpt-oss-120b",
+                          "params": {"groq:qwen/*": {"x": 1}, "mine:model": {"y": 2}},
+                          "custom_providers": {"mine": {"name": "Mine", "base": "http://127.0.0.1:9/v1"}}}}
         (base / "settings.json").write_text(json.dumps(old), encoding="utf-8")
         settings = config.Settings(base / "settings.json")
-        self.assertEqual(settings.get("models.chain"), ["groq:openai/gpt-oss-120b",
-                                                        "anymodel:am/nemotron-3-ultra-550b-a55b"])
-        self.assertEqual(settings.get("models.fast"), "groq:openai/gpt-oss-120b")
+        self.assertEqual(settings.get("models.chain"), [])
+        self.assertEqual(settings.get("models.fast"), "")
+        self.assertEqual(settings.get("models.active"), "")
+        self.assertEqual(settings.get("models.params"), {"mine:model": {"y": 2}})
         saved = json.loads((base / "settings.json").read_text(encoding="utf-8"))
-        self.assertEqual(saved["models"]["defaults_rev"], 5)
-        settings.set("models.chain", ["groq:openai/gpt-oss-120b", "cerebras:gpt-oss-120b"])
+        self.assertEqual(saved["models"]["defaults_rev"], 6)
+        settings.set("models.chain", ["mine:model"])
         again = config.Settings(base / "settings.json")
-        self.assertEqual(again.get("models.chain"), ["groq:openai/gpt-oss-120b", "cerebras:gpt-oss-120b"])
+        self.assertEqual(again.get("models.chain"), ["mine:model"])
 
     def test_model_switch_only_on_user_initiative(self):
         from core.agent import user_asked_model
         self.assertTrue(user_asked_model("переключись на платную модель"))
-        self.assertTrue(user_asked_model("включи claude"))
-        self.assertTrue(user_asked_model("используй gemini"))
+        self.assertTrue(user_asked_model("включи модель"))
+        self.assertTrue(user_asked_model("используй gpt"))
         self.assertFalse(user_asked_model("открой блокнот и напиши список покупок"))
         self.assertFalse(user_asked_model("какая погода завтра"))
 
@@ -496,7 +529,6 @@ class RouterTest(unittest.TestCase):
         self.assertIn("дневной лимит токенов", text)
         self.assertIn("196 543 из 200 000", text)
         self.assertNotIn("Rate limit reached", text)
-        self.assertIn("скользящие 24 часа", text)
         self.assertGreater(ctx.exception.retry_at, time.time() + 500)
         self.assertLess(ctx.exception.retry_at, time.time() + 600)
         labels = [line.split(": ", 1)[0] for line in text.splitlines() if line.startswith("• ")]
@@ -512,6 +544,7 @@ class RouterTest(unittest.TestCase):
         self.assertIn("лимит запросов в минуту", providers.describe_rate_limit(info))
 
     def test_input_budget_cap(self):
+        self.settings.set("models.context_mode", "economy")
         self.settings.set("models.max_input_tokens", 3000)
         self.assertLessEqual(self.router.budget_tokens(), 3000)
 

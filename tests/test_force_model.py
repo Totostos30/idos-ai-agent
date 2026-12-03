@@ -1,6 +1,16 @@
 import unittest
 
 from core import router as rmod
+from core.providers import custom_provider
+
+FAKE_ALL = {
+    "groq": custom_provider("groq", {
+        "name": "Groq", "base": "https://example.test/v1",
+        "models": [{"id": "openai/gpt-oss-120b"}, {"id": "qwen/qwen3.8-27b", "vision": True}]}),
+    "anymodel": custom_provider("anymodel", {
+        "name": "AnyModel", "base": "https://example.test/v1",
+        "models": [{"id": "am/nemotron-3-ultra-550b-a55b"}]}),
+}
 
 
 class FakeSettings:
@@ -30,10 +40,10 @@ class R:
         return spec
 
     def _all(self):
-        return rmod.PROVIDERS
+        return FAKE_ALL
 
     def _info(self, provider):
-        return rmod.PROVIDERS.get(provider)
+        return FAKE_ALL.get(provider)
 
     def has_provider(self, p):
         return p in self.keys
@@ -52,7 +62,6 @@ BASE = {"models.active": "groq:openai/gpt-oss-120b", "models.fast": "groq:openai
         "models.chain": ["anymodel:am/nemotron-3-ultra-550b-a55b"], "models.vision": "groq:qwen/qwen3.8-27b"}
 
 
-@unittest.skipUnless("groq" in rmod.PROVIDERS and "anymodel" in rmod.PROVIDERS, "providers")
 class ForceModelTest(unittest.TestCase):
     def test_auto_uses_chain(self):
         r = R(FakeSettings(BASE))

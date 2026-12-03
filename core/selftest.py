@@ -68,7 +68,7 @@ async def key_checks(app, full: bool) -> list[dict]:
     accounts = status.get("accounts", [])
     if not accounts:
         return [item("Ключи API", "error",
-                     "нет ни одного ключа — добавьте ключи Groq в настройках (можно сразу несколько, по одному в строке)")]
+                     "нет ни одного ключа — добавьте своего провайдера и ключ в «Ключи и модели»")]
     counts: dict[str, int] = {}
     for account in accounts:
         counts[account["provider"]] = counts.get(account["provider"], 0) + 1
@@ -118,10 +118,6 @@ async def voice_checks(app, full: bool) -> list[dict]:
             out.append(item("GigaSTT", "ok", detail))
         else:
             out.append(item("GigaSTT", "warn", probe.get("reason") or "недоступен"))
-    accounts = app.router.status().get("accounts", [])
-    groq = any(a.get("provider") == "groq" and a.get("enabled", True) for a in accounts)
-    out.append(item("Whisper (Groq)", "ok" if groq else "warn",
-                    "запасное распознавание речи" if groq else "нужен ключ Groq для запасного распознавания"))
     return out
 
 

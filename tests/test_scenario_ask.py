@@ -171,12 +171,9 @@ class AskTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("{city}", sc.summary(scn["nodes"][1]))
 
 
-class AnyModelHelpersTest(unittest.TestCase):
-    def test_aliases_and_png(self) -> None:
-        from core import providers
+class RouterHelpersTest(unittest.TestCase):
+    def test_vision_selftest_png(self) -> None:
         from core.router import _square_png
-        self.assertIn("nemotron-3-ultra", providers.alias_spec("переключись на немотрон") or "")
-        self.assertIn("nano-omni", providers.alias_spec("омни") or "")
         self.assertTrue(_square_png((255, 0, 0)).startswith(b"\x89PNG"))
 
 

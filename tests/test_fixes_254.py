@@ -28,19 +28,23 @@ class MigrationTest(unittest.TestCase):
             path = pathlib.Path(tmp) / "settings.json"
             path.write_text(json.dumps({"models": {"defaults_rev": "junk"}}), encoding="utf-8")
             settings = config.Settings(path)
-            self.assertEqual(settings.get("models.defaults_rev"), 5)
-            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["models"]["defaults_rev"], 5)
+            self.assertEqual(settings.get("models.defaults_rev"), 6)
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["models"]["defaults_rev"], 6)
 
     def test_reasoning_format_dropped(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "settings.json"
-            path.write_text(json.dumps({"models": {"defaults_rev": 4, "params": {
-                "groq:openai/gpt-oss-*": {"reasoning_effort": "low", "reasoning_format": "hidden"}}}}), encoding="utf-8")
+            # groq is a user-defined provider here, so v6 must not treat it as the deleted built-in.
+            path.write_text(json.dumps({"models": {
+                "defaults_rev": 4,
+                "custom_providers": {"groq": {"name": "Groq", "base": "https://example.test/v1"}},
+                "params": {"groq:openai/gpt-oss-*": {"reasoning_effort": "low", "reasoning_format": "hidden"}}}}),
+                encoding="utf-8")
             settings = config.Settings(path)
             params = settings.get("models.params")["groq:openai/gpt-oss-*"]
             self.assertNotIn("reasoning_format", params)
             self.assertEqual(params["reasoning_effort"], "low")
-            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["models"]["defaults_rev"], 5)
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["models"]["defaults_rev"], 6)
 
 
 class BackgroundTest(unittest.TestCase):

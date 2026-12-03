@@ -52,17 +52,15 @@ class AppRpcTest(unittest.TestCase):
             out = {}
             try:
                 out["ping"] = await rpc.call("core.ping")
-                out["added"] = await rpc.call("keys.add", {"provider": "groq", "secret": "gsk_test_key_app_0001",
-                                                          "label": "основной"})
-                out["many"] = await rpc.call("keys.add_many", {"provider": "groq",
-                                                              "text": "gsk_test_key_app_0002\ngsk_test_key_app_0003"})
-                out["keys"] = await rpc.call("keys.list", {"provider": "groq"})
-                out["router"] = await rpc.call("router.status")
                 out["custom"] = await rpc.call("router.custom_save", {"data": {
                     "id": "localgw", "name": "Локальный шлюз", "kind": "openai",
                     "base": "http://127.0.0.1:9/v1", "models": ["m1"]}})
-                out["custom_key"] = await rpc.call("keys.add", {"provider": "localgw",
-                                                                "secret": "sk-app-custom-0009"})
+                out["added"] = await rpc.call("keys.add", {"provider": "localgw", "secret": "sk-app-custom-0001",
+                                                          "label": "основной"})
+                out["many"] = await rpc.call("keys.add_many", {"provider": "localgw",
+                                                              "text": "sk-app-custom-0002\nsk-app-custom-0003"})
+                out["keys"] = await rpc.call("keys.list", {"provider": "localgw"})
+                out["router"] = await rpc.call("router.status")
                 out["custom_keys"] = await rpc.call("keys.list", {"provider": "localgw"})
                 out["custom_router"] = await rpc.call("router.status")
                 out["catalog"] = await rpc.call("router.catalog")
@@ -92,7 +90,7 @@ class AppRpcTest(unittest.TestCase):
                     out["unknown"] = str(exc)
                 for entry in out["keys"]:
                     await rpc.call("keys.remove", {"key_id": entry["id"]})
-                out["left"] = await rpc.call("keys.list", {"provider": "groq"})
+                out["left"] = await rpc.call("keys.list", {"provider": "localgw"})
             finally:
                 await ws.close()
                 await app.close()
@@ -107,7 +105,7 @@ class AppRpcTest(unittest.TestCase):
         self.assertEqual(len(out["keys"]), 3)
         dumped = json.dumps([out["added"], out["keys"], out["router"], events], ensure_ascii=False)
         for suffix in ("0001", "0002", "0003"):
-            self.assertNotIn("gsk_test_key_app_" + suffix, dumped)
+            self.assertNotIn("sk-app-custom-" + suffix, dumped)
         self.assertEqual(out["setting"], "voice")
         names = {t["name"] for t in out["tools"]}
         self.assertTrue({"files", "memory", "island", "alice"} <= names, names)
@@ -121,8 +119,7 @@ class AppRpcTest(unittest.TestCase):
         self.assertIn("engines", out["voice"]["tts"])
         self.assertTrue(out["custom"]["ok"])
         self.assertEqual(out["custom"]["id"], "localgw")
-        self.assertIn("masked", out["custom_key"])
-        self.assertEqual(len(out["custom_keys"]), 1)
+        self.assertEqual(len(out["custom_keys"]), 3)
         self.assertTrue(out["custom_router"]["providers"]["localgw"]["custom"])
         self.assertIn("localgw:m1", {m["spec"] for m in out["catalog"]["models"]})
         self.assertTrue(out["custom_del"]["ok"])

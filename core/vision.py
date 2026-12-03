@@ -31,7 +31,7 @@ def data_url(image: bytes, mime: str | None = None) -> str:
 
 
 def prepare(image: bytes, max_side: int = MAX_SIDE) -> tuple[bytes, str, float, tuple[int, int]]:
-    """Downscale + JPEG so requests stay far below Groq's 4 MB base64 limit.
+    """Downscale + JPEG so requests stay far below typical 4 MB base64 image limits.
 
     Returns (bytes, mime, scale, (width, height)) where ``scale`` maps image pixels back to the original.
     """

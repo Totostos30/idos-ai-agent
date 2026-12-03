@@ -39,14 +39,14 @@ class KeyEncryptionTest(unittest.TestCase):
         self.assertEqual(unprotect_secret(ENC_PREFIX + "not-base64"), "")
 
     def test_file_has_no_plaintext_and_entries_decrypt(self) -> None:
-        item = self.store.add("groq", SECRET, label="тест")
+        item = self.store.add("groq", SECRET, label="тест", extra=("groq",))
         raw = self.path.read_text(encoding="utf-8")
         self.assertNotIn(SECRET, raw)
         self.assertIn(ENC_PREFIX, raw)
         parsed = json.loads(raw)
         self.assertEqual(len(parsed["keys"]), 1)
         self.assertTrue(parsed["keys"][0]["secret"].startswith(ENC_PREFIX))
-        entries = self.store.entries("groq")
+        entries = self.store.entries("groq", extra=("groq",))
         self.assertEqual(len(entries), 1)
         self.assertEqual(entries[0]["secret"], SECRET)
         self.assertEqual(entries[0]["id"], item["id"])
@@ -59,19 +59,19 @@ class KeyEncryptionTest(unittest.TestCase):
         raw = self.path.read_text(encoding="utf-8")
         self.assertNotIn(SECRET, raw)
         self.assertIn(ENC_PREFIX, raw)
-        self.assertEqual(self.store.entries("groq")[0]["secret"], SECRET)
+        self.assertEqual(self.store.entries("groq", extra=("groq",))[0]["secret"], SECRET)
         self.assertEqual(self.store.migrate_plaintext(), 0)
 
     def test_corrupted_container_is_tolerated(self) -> None:
         self.path.write_text(json.dumps({"keys": [None, "junk", {"provider": "groq", "secret": SECRET}],
                                          "env": None}), encoding="utf-8")
-        self.assertEqual([e["secret"] for e in self.store.entries("groq")], [SECRET])
+        self.assertEqual([e["secret"] for e in self.store.entries("groq", extra=("groq",))], [SECRET])
 
     def test_unreadable_entry_is_skipped(self) -> None:
         self.path.write_text(json.dumps({"keys": [{"id": "kbad01", "provider": "groq",
                                                    "secret": ENC_PREFIX + "bm90LWEta2V5", "enabled": True}],
                                          "env": {}}), encoding="utf-8")
-        self.assertEqual(self.store.entries("groq"), [])
+        self.assertEqual(self.store.entries("groq", extra=("groq",)), [])
 
 
 if __name__ == "__main__":

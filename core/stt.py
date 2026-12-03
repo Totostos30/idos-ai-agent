@@ -2,8 +2,8 @@
 
 GigaSTT (local, streaming) does the everyday work: the UI streams the microphone straight to its WebSocket
 (ready → configure → 16-bit PCM frames → partial/final → stop), exactly like the old IDOS UI. The core starts the
-server, makes sure the port really belongs to GigaSTT, probes it end-to-end for the self-test and offers Groq Whisper
-as the fallback (`transcribe`), fed with PCM that the UI recorded.
+server, makes sure the port really belongs to GigaSTT, probes it end-to-end for the self-test and offers a
+user-configured cloud model as the fallback (`transcribe`), fed with PCM that the UI recorded.
 """
 from __future__ import annotations
 
@@ -86,7 +86,7 @@ def downsample(pcm: bytes, rate: int, target: int = 16000) -> tuple[bytes, int]:
 
 
 async def transcribe(router, pcm: bytes, rate: int, language: str = "ru", prompt: str = "") -> str:
-    """Groq Whisper fallback: PCM (or a ready WAV) from the UI → WAV → router.transcribe, which rotates keys."""
+    """Cloud-model fallback: PCM (or a ready WAV) from the UI → WAV → router.transcribe, which rotates keys."""
     if not pcm:
         raise STTError("пустая запись")
     if pcm[:4] == b"RIFF":

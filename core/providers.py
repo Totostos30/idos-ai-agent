@@ -1,4 +1,4 @@
-"""Provider catalogue, model aliases and rate-limit header parsing used by the router."""
+"""User-defined provider validation, request params and rate-limit header parsing."""
 from __future__ import annotations
 
 import email.utils
@@ -12,88 +12,9 @@ from typing import Any
 
 log = logging.getLogger("idos.providers")
 
-# Every provider speaks the OpenAI chat-completions protocol (Anthropic and Gemini via their compatibility endpoints).
-PROVIDERS: dict[str, dict[str, Any]] = {
-    "groq": {
-        "name": "Groq", "base": "https://api.groq.com/openai/v1", "keys_url": "https://console.groq.com/keys",
-        "free": True, "max_tokens_param": "max_completion_tokens", "input_budget": 6400,
-        "models": ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"],
-        "vision": ["qwen/qwen3.8-27b"], "stt": "whisper-large-v3-turbo",
-    },
-    # OpenAI-compatible gateway; the free models cost x0 but the balance must not be empty.
-    "anymodel": {
-        "name": "AnyModel", "base": "https://anymodel.org/v1", "keys_url": "https://anymodel.org/app",
-        "free": True, "input_budget": 20000, "balance_path": "/balance",
-        "models": ["am/nemotron-3-ultra-550b-a55b", "am/nemotron-3-nano-omni-30b-a3b-reasoning"],
-        "vision": ["am/nemotron-3-nano-omni-30b-a3b-reasoning"],
-        "note": ("Один аккаунт и один ключ: несколько аккаунтов для обхода лимитов запрещены правилами AnyModel. "
-                 "Включите для ключа Ghost Mode, чтобы запросы и скриншоты не сохранялись в истории. "
-                 "Бесплатные модели работают, только если на балансе есть хоть немного токенов."),
-    },
-    "cerebras": {
-        "name": "Cerebras", "base": "https://api.cerebras.ai/v1", "keys_url": "https://cloud.cerebras.ai",
-        "free": True, "max_tokens_param": "max_completion_tokens", "input_budget": 24000,
-        "models": ["gpt-oss-120b", "qwen-3.8-27b"],
-    },
-    "openrouter": {
-        "name": "OpenRouter", "base": "https://openrouter.ai/api/v1", "keys_url": "https://openrouter.ai/settings/keys",
-        "free": True, "headers": {"HTTP-Referer": "https://localhost/idos", "X-Title": "IDOS"},
-        "models": ["openai/gpt-oss-120b:free"],
-    },
-    "gemini": {
-        "name": "Google Gemini", "base": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "keys_url": "https://aistudio.google.com/apikey", "free": True,
-        "models": ["gemini-2.5-flash"], "vision": ["gemini-2.5-flash"],
-    },
-    "mistral": {
-        "name": "Mistral", "base": "https://api.mistral.ai/v1", "keys_url": "https://console.mistral.ai/api-keys",
-        "paid": True, "models": ["mistral-large-latest", "mistral-medium-latest"], "vision": ["mistral-medium-latest"],
-    },
-    "openai": {
-        "name": "OpenAI", "base": "https://api.openai.com/v1", "keys_url": "https://platform.openai.com/api-keys",
-        "paid": True, "max_tokens_param": "max_completion_tokens", "models": ["gpt-5.1", "gpt-5-mini"],
-        "vision": ["gpt-5.1", "gpt-5-mini"],
-    },
-    "anthropic": {
-        "name": "Anthropic", "base": "https://api.anthropic.com/v1",
-        "keys_url": "https://console.anthropic.com/settings/keys", "paid": True,
-        "models": ["claude-sonnet-4-5", "claude-haiku-4-5"], "vision": ["claude-sonnet-4-5", "claude-haiku-4-5"],
-    },
-    "deepseek": {
-        "name": "DeepSeek", "base": "https://api.deepseek.com/v1", "keys_url": "https://platform.deepseek.com/api_keys",
-        "paid": True, "models": ["deepseek-chat", "deepseek-reasoner"],
-    },
-    "xai": {
-        "name": "xAI", "base": "https://api.x.ai/v1", "keys_url": "https://console.x.ai", "paid": True,
-        "models": ["grok-4", "grok-4-fast"], "vision": ["grok-4"],
-    },
-    "ollama": {"name": "Ollama", "base": "http://127.0.0.1:11434/v1", "keys_url": "https://ollama.com/download",
-               "no_key": True, "models": []},
-    "lmstudio": {"name": "LM Studio", "base": "http://127.0.0.1:1234/v1", "keys_url": "https://lmstudio.ai",
-                 "no_key": True, "models": []},
-}
-
-PAID_ORDER = ["openai", "anthropic", "mistral", "deepseek", "xai"]
+# Провайдеров «из коробки» нет: всё, что подключается, пользователь описывает сам
+# в models.custom_providers. Этот модуль только валидирует такие описания.
 PAID_WORDS = ("платн", "paid", "премиум", "дорог", "самую умн", "самая умн", "мощн")
-
-# Order matters: the first entry whose word occurs in the request wins ("120b" must precede "20b").
-ALIASES: list[tuple[tuple[str, ...], str]] = [
-    (("омни", "omni", "немотрон нано", "nemotron nano"), "anymodel:am/nemotron-3-nano-omni-30b-a3b-reasoning"),
-    (("немотрон", "nemotron", "ультра", "ultra", "anymodel", "энимодел", "эни модел"), "anymodel:am/nemotron-3-ultra-550b-a55b"),
-    (("120b",), "groq:openai/gpt-oss-120b"),
-    (("20b", "быстр", "fast", "легк", "лайт"), "groq:openai/gpt-oss-20b"),
-    (("квен", "qwen", "зрени", "vision"), "groq:qwen/qwen3.8-27b"),
-    (("церебрас", "cerebras"), "cerebras:gpt-oss-120b"),
-    (("джемини", "гемини", "gemini"), "gemini:gemini-2.5-flash"),
-    (("клод", "claude", "anthropic", "антропик"), "anthropic:"),
-    (("openai", "опенаи", "оупенаи", "чатгпт", "chatgpt", "gpt-5", "гпт-5", "гпт 5"), "openai:"),
-    (("мистрал", "mistral"), "mistral:mistral-large-latest"),
-    (("дипсик", "deepseek"), "deepseek:deepseek-chat"),
-    (("грок", "grok", "xai"), "xai:"),
-    (("lm studio", "lmstudio"), "lmstudio:"),
-    (("локальн", "ollama", "оллам"), "ollama:"),
-    (("gpt", "гпт", "стандарт", "основн", "обычн", "по умолчанию", "дефолт"), "groq:openai/gpt-oss-120b"),
-]
 
 _DURATION_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(ms|h|m|s)")
 
@@ -101,14 +22,6 @@ _DURATION_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(ms|h|m|s)")
 def split_spec(spec: str) -> tuple[str, str]:
     provider, _, model = (spec or "").partition(":")
     return provider.strip().lower(), model.strip()
-
-
-def alias_spec(query: str) -> str | None:
-    low = (query or "").lower().replace("ё", "е")
-    for words, spec in ALIASES:
-        if any(word in low for word in words):
-            return spec
-    return None
 
 
 def wants_paid(query: str) -> bool:
@@ -247,7 +160,7 @@ def estimate_tokens(messages: list[dict] | None, tools: list[dict] | None = None
 
 
 def params_for(table: dict | None, spec: str) -> dict:
-    """Merge every params entry matching ``spec``: glob keys ("groq:qwen/*") or plain prefixes; longer keys win."""
+    """Merge every params entry matching ``spec``: glob keys ("gw:model/*") or plain prefixes; longer keys win."""
     merged: dict = {}
     for key in sorted(table or {}, key=len):
         value = table[key]
@@ -259,8 +172,8 @@ def params_for(table: dict | None, spec: str) -> dict:
 
 
 # ------------------------------------------------------------------ user-defined providers
-# Stored in models.custom_providers: {"<id>": {...}}. The router merges them with PROVIDERS
-# so every existing code path (keys, chains, limits, UI) sees one provider dictionary.
+# Stored in models.custom_providers: {"<id>": {...}}. Это единственный источник провайдеров:
+# встроенного каталога нет, поэтому все пути (ключи, цепочки, лимиты, UI) видят один словарь.
 KIND_ALIASES = {"openai": "openai", "openai-completions": "openai", "openai-chat": "openai",
                 "anthropic": "anthropic", "anthropic-messages": "anthropic"}
 CUSTOM_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")

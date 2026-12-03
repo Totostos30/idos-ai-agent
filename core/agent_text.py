@@ -47,8 +47,7 @@ def wants_alice(text: str) -> bool:
 
 
 STOP_RE = re.compile(r"^\s*(стоп|хватит|отмена|отмени|остановись|прекрати|stop|cancel)[\s.!]*$", re.I)
-_NAMES = (r"(?:gemini|джемини|клод|claude|gpt|гпт|qwen|квен|deepseek|дипсик|mistral|мистрал|openai|чатгпт|"
-          r"ollama|церебрас|cerebras|grok|грок)")
+_NAMES = r"(?:gpt|гпт|llm|ии|нейросет\w*)"
 USER_MODEL_RE = re.compile(r"модел|нейросет|нейронк|" + _NAMES + r"|платн|\bllm\b", re.I)
 
 

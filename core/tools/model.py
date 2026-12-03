@@ -66,9 +66,9 @@ async def handler(action: str, args: dict, ctx: Any) -> str:
 def register(reg: Any, app: Any) -> None:
     reg.add(Tool(
         "model",
-        "Модели ИИ: какая сейчас, список, смена — только если пользователь сам попросил (query: «платная», «быстрая», «gemini», «claude», "
-        "«provider:model»), остатки лимитов по ключам.",
+        "Модели ИИ: какая сейчас, список, смена — только если пользователь сам попросил (query: «платная», «быстрая», "
+        "«provider:model» или id настроенной модели), остатки лимитов по ключам.",
         {"current": A("Смотрю модель", "read"), "list": A("Список моделей", "read"),
          "switch": A("Переключаю модель: {query}"), "status": A("Проверяю лимиты", "read")},
-        {"query": S("какую модель включить"), "provider": S("groq, cerebras, openrouter, gemini, openai, anthropic…")},
+        {"query": S("какую модель включить"), "provider": S("id своего провайдера")},
         handler, timeout=40))

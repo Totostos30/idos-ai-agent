@@ -9,7 +9,7 @@
 - инвентарь: `git ls-files`; для каждого файла — размер, строки, дата последнего коммита;
 - связи: импорты в Python/JS, списки `MODULES` (инструменты), `FEATURES` (фичи островка),
   ссылки на файлы в документации, батниках и коде;
-- тесты: полный Python-прогон (416 OK) и `node --test tests/frontend/*.test.js` (45 OK);
+- тесты: полный Python-прогон (438 OK) и `node --test tests/frontend/*.test.js` (45 OK);
 - для «мёртвых» файлов вручную проверено, что нет ни одной ссылки в репозитории.
 
 Внутри каждой группы файлы идут по алфавиту; группы — по важности для текущей версии.
@@ -36,12 +36,12 @@
 | `core/__init__.py` | 2 | IDOS core: agent, model router, voice, island features and Windows automation. |
 | `core/__main__.py` | 78 | Entry point: `python -m core` (started by the Tauri shell, or manually for debugging). |
 | `core/agent.py` | 789 | The agent loop: think -> call tools -> check -> answer (text + voice). |
-| `core/agent_text.py` | 180 | Чистые функции агента: распознавание команд, очистка ответа и подготовка текста для голо |
+| `core/agent_text.py` | 178 | Чистые функции агента: распознавание команд, очистка ответа и подготовка текста для голо |
 | `core/anthropic.py` | 357 | Anthropic Messages API: перевод запросов агента (system, картинки, tool_use/tool_result), SSE и разбор ответов. |
 | `core/api.py` | 611 | Methods the island UI calls over the core WebSocket ({id, method, params} → {id, result  |
 | `core/app.py` | 220 | Wires the IDOS core together and runs it. |
 | `core/bus.py` | 109 | In-process event bus. Core modules emit events; the WebSocket server forwards them to th |
-| `core/config.py` | 579 | Paths, settings and runtime info for the IDOS core. |
+| `core/config.py` | 594 | Paths, settings and runtime info for the IDOS core. |
 | `core/db.py` | 143 | SQLite storage (WAL) for chats, memory, clipboard history, notes, reminders and the acti |
 | `core/demo.py` | 79 | Демо-сцены для проверки интерфейса без Windows и ключей: музыка, текст песни, агент, кар |
 | `core/features/__init__.py` | 71 | Island features in the core: clipboard history, notes and reminders, media with lyrics,  |
@@ -62,20 +62,20 @@
 | `core/features/ticker.py` | 80 | Currency ticker for the island: USD/EUR rates from the Central Bank of Russia (cbr-xml-d |
 | `core/features/weather.py` | 458 | Weather for the island with services that work in Russia: Open-Meteo (default, no key),  |
 | `core/hook.py` | 46 | Entry point for coding-agent hooks: `python -m core.hook <source> <event> [--home DIR]`. |
-| `core/keystore.py` | 339 | API keys: data/keys.json (managed from the UI, encrypted at rest with Windows DPAPI) plu |
-| `core/llm.py` | 357 | HTTP plumbing for OpenAI-compatible APIs: urllib requests, SSE streaming and completion  |
+| `core/keystore.py` | 344 | API keys: data/keys.json (managed from the UI, encrypted at rest with Windows DPAPI) plu |
+| `core/llm.py` | 356 | HTTP plumbing for OpenAI-compatible APIs: urllib requests, SSE streaming and completion  |
 | `core/mcp.py` | 402 | Minimal MCP client: stdio servers (newline-delimited JSON-RPC 2.0) and Streamable HTTP s |
 | `core/memory.py` | 117 | Long-term memory about the user (SQLite FTS5 with a Python fallback). |
-| `core/prompts.py` | 103 | System prompt and per-turn context. |
-| `core/providers.py` | 469 | Provider catalogue, model aliases and rate-limit header parsing used by the router. |
-| `core/router.py` | 1087 | Model router: many keys per provider, live rate-limit tracking, proactive key switching  |
+| `core/prompts.py` | 102 | System prompt and per-turn context. |
+| `core/providers.py` | 382 | Валидация своих провайдеров, модели, reasoning и разбор лимитов (встроенного каталога нет). |
+| `core/router.py` | 1082 | Model router: many keys per provider, live rate-limit tracking, proactive key switching  |
 | `core/scenario_driver.py` | 629 | Драйвер сценариев: UIA-элементы, окна, пипетка, подсветка и выполнение действий. |
 | `core/scenarios.py` | 1037 | Сценарии: блок-схемы действий, которые Эйдос выполняет сам; обычные шаги не требуют язык |
-| `core/selftest.py` | 172 | Self-test: `python -m core --selftest` prints a report (exit code 1 on errors); the UI c |
+| `core/selftest.py` | 167 | Self-test: `python -m core --selftest` prints a report (exit code 1 on errors); the UI c |
 | `core/server.py` | 347 | HTTP + WebSocket server connecting the UI (and local hooks) to the core. |
 | `core/skills.py` | 137 | Skills: markdown playbooks the agent loads on demand. |
-| `core/stt.py` | 219 | Speech recognition in the core. |
-| `core/tools/__init__.py` | 395 | Tool registry: schemas for the model, dispatch, confirmation policy and pill labels. |
+| `core/stt.py` | 218 | Speech recognition in the core. |
+| `core/tools/__init__.py` | 394 | Tool registry: schemas for the model, dispatch, confirmation policy and pill labels. |
 | `core/tools/alarm.py` | 157 | Будильники и сон для агента: установка по голосу («установи будильник на 7 утра»), |
 | `core/tools/alice.py` | 487 | Алиса (Яндекс) — единственный источник ответов из интернета. |
 | `core/tools/apps.py` | 306 | Apps: find and launch anything from the Start menu (classic shortcuts and Store apps) by |
@@ -86,7 +86,7 @@
 | `core/tools/island.py` | 210 | Island cards and timers: the agent shows information and countdowns on the Dynamic Islan |
 | `core/tools/mcp_tool.py` | 78 | Bridge to external MCP servers configured in settings (mcp.servers). |
 | `core/tools/memory_tool.py` | 49 | Long-term memory tool (facts about the user, preferences, agreements). |
-| `core/tools/model.py` | 75 | Model management by voice or text: current model, list, switch, remaining limits. |
+| `core/tools/model.py` | 74 | Model management by voice or text: current model, list, switch, remaining limits. |
 | `core/tools/pages.py` | 112 | Чтение HTML-страниц для инструмента browser: текст без скриптов, меню и подвалов. |
 | `core/tools/scenario.py` | 77 | Инструмент scenario: готовые сценарии пользователя (блок-схемы). Один вызов вместо многи |
 | `core/tools/shell.py` | 144 | PowerShell / cmd / Python with timeouts and kill-switch support. |
@@ -100,7 +100,7 @@
 | `core/tts/normalize.py` | 396 | Text → speakable Russian for TTS: drops markdown, links, code and emoji; reads numbers,  |
 | `core/tts/player.py` | 114 | Audio for TTS: a WAV/MP3 container, a loudness envelope for the island and a stoppable W |
 | `core/util.py` | 212 | Small shared helpers: logging, text clipping, hidden subprocesses, single-thread workers |
-| `core/vision.py` | 100 | Ask the vision model about an image (screenshots, photos, image files). |
+| `core/vision.py` | 99 | Ask the vision model about an image (screenshots, photos, image files). |
 | `core/win/__init__.py` | 598 | Thin ctypes layer over the Win32 API: input, windows, folders, clipboard, layout, power. |
 | `core/win/ocr.py` | 149 | Text recognition on screenshots: Windows.Media.Ocr (built into Windows 10/11, offline) t |
 | `core/win/uia.py` | 337 | UI Automation for any Windows app: a numbered snapshot of the interactive elements of a  |
@@ -119,7 +119,7 @@
 | `src-tauri/src/main.rs` | 892 | Эйдос (IDOS) — оболочка Tauri 2. |
 | `src-tauri/tauri.conf.json` | 29 | конфиг Tauri: окна, devUrl, CSP, бандл |
 | `src/app.css` | 729 | Главное окно: тот же визуальный язык, что и у острова: чёрный фон, скругления, мягкие пр |
-| `src/app.js` | 1666 | Главное окно Эйдоса: диалоги, память, ключи и модели, инструменты/скиллы/MCP, настройки. |
+| `src/app.js` | 1643 | Главное окно Эйдоса: диалоги, память, ключи и модели, инструменты/скиллы/MCP, настройки. |
 | `src/fluid.js` | 312 | Жидкий край острова в духе Island: капсула «из феррожидкости». |
 | `src/icons.js` | 92 | Monoline SVG-иконки (гайдбук §3): сетка 24, stroke 1.7, currentColor, без эмодзи. |
 | `src/island-actions.js` | 37 | Small state transitions shared by the island and regression tests. |
@@ -151,14 +151,14 @@
 | `.gitignore` | 55 | правила игнорирования локальных данных |
 | `ARCHITECTURE.md` | 97 | Архитектура IDOS |
 | `CONTRIBUTING.md` | 36 | Участие в разработке IDOS |
-| `INSTALL.md` | 195 | Установка и настройка Эйдоса (IDOS) 2.5.6 |
+| `INSTALL.md` | 194 | Установка и настройка Эйдоса (IDOS) 2.5.6 |
 | `LICENSE` | 22 | MIT License |
-| `README.md` | 101 | Эйдос (IDOS) 2.5.6 |
+| `README.md` | 100 | Эйдос (IDOS) 2.5.6 |
 | `SECURITY.md` | 85 | Безопасность и приватность IDOS |
 | `Selftest-IDOS.bat` | 6 | запускает самопроверку ядра |
 | `WAKE_ALARM_REPORT.md` | 120 | Будильник с пробуждением ноутбука (IDOS) |
 | `docs/ALICE_SEARCH.md` | 136 | Поиск в интернете: только Алиса |
-| `docs/CUSTOM_PROVIDERS.md` | 209 | Свои провайдеры моделей: OpenAI- и Anthropic-совместимые конечные точки, модели, параметры. |
+| `docs/CUSTOM_PROVIDERS.md` | 215 | Свои провайдеры моделей: OpenAI- и Anthropic-совместимые конечные точки, модели, параметры. |
 | `docs/ISLAND_APPEARANCE.md` | 284 | Появление островка: код, тайминги, замеры, дефекты |
 | `docs/LONG_TERM_PLANS.md` | 165 | IDOS — долгосрочные планы и улучшения |
 | `scripts/Build-Release.ps1` | 76 | сборка переносимого релиза: тесты → Vite → exe → zip |
@@ -185,7 +185,7 @@
 | `tests/test_alarm.py` | 653 | Полная переработка тестов будильника: базовая логика + регрессии на прошлые баги. |
 | `tests/test_alarm_hibernate.py` | 62 | Гибернация из связки «будильник + гибернация» + отмена хода. |
 | `tests/test_alice.py` | 488 | Инструмент alice: вход, селекторы, капча и постоянный чат на поддельной странице. |
-| `tests/test_app.py` | 137 | The whole core over its real WebSocket: App(demo) + CoreServer + api methods, including  |
+| `tests/test_app.py` | 134 | The whole core over its real WebSocket: App(demo) + CoreServer + api methods, including  |
 | `tests/test_asyncio_noise.py` | 44 | Шум сброшенных соединений: Proactor на Windows не должен засорять лог трассировками. |
 | `tests/test_browser.py` | 215 | Browser tool: helper unit tests plus a full flow in headless Chromium against local page |
 | `tests/test_color_pick.py` | 60 | — |
@@ -193,24 +193,24 @@
 | `tests/test_fake_actions.py` | 70 | Модель не должна «изображать» вызов инструмента текстом «[Действия: …]». |
 | `tests/test_features.py` | 212 | Island features in the core: clipboard history, notes and reminders, the island tool's r |
 | `tests/test_features_extra.py` | 292 | Command bar, capture helpers, recorder command line, downloads watcher, coding-agent hoo |
-| `tests/test_fixes_254.py` | 70 | Regression tests for the 2.5.4 fixes. |
-| `tests/test_force_model.py` | 84 | — |
+| `tests/test_fixes_254.py` | 73 | Regression tests for the 2.5.4 fixes. |
+| `tests/test_force_model.py` | 98 | — |
 | `tests/test_island_extra.py` | 47 | — |
 | `tests/test_island_info.py` | 171 | Island features: now playing — media sessions, covers and accent colour, lyrics, the age |
 | `tests/test_island_parts.py` | 43 | — |
 | `tests/test_island_status.py` | 126 | Island features: weather (MET Norway format via provider=met, rain warning, the «weather |
 | `tests/test_keys_remove.py` | 55 | Удаление ключей: по id хранилища, по id роутера (provider:id) и ключей из .env. |
-| `tests/test_keystore_encrypt.py` | 79 | Шифрование API-ключей на диске: DPAPI Windows, обратимость и отсутствие открытого текста |
+| `tests/test_keystore_encrypt.py` | 78 | Шифрование API-ключей на диске: DPAPI Windows, обратимость и отсутствие открытого текста |
 | `tests/test_mcp.py` | 151 | MCP client: stdio fake server, Streamable HTTP fake server, the mcp tool. |
 | `tests/test_media_target.py` | 77 | Media commands go to the player the user named, never to whatever Windows considers curr |
 | `tests/test_pages.py` | 50 | Читалка HTML (core/tools/pages.py): заголовок, article/main, списки и описание. |
 | `tests/test_custom_providers.py` | 366 | Свои провайдеры: валидация, Anthropic-адаптер, реестр и ключи (локальный фейк, без сети). |
-| `tests/test_router.py` | 521 | Router tests against a local fake OpenAI-compatible server (no network needed). |
-| `tests/test_scenario_ask.py` | 185 | Блоки «Спросить пользователя» и «Свернуть / закрыть программу», роутинг ответа через аге |
+| `tests/test_router.py` | 553 | Router tests against a local fake OpenAI-compatible server (no network needed). |
+| `tests/test_scenario_ask.py` | 181 | Блоки «Спросить пользователя» и «Свернуть / закрыть программу», роутинг ответа через аге |
 | `tests/test_scenario_json.py` | 67 | Извлечение JSON из ответа модели для переменных сценария: пояснения и ```-блоки не ломаю |
 | `tests/test_scenario_ref.py` | 114 | Пипетка: одинаковые кнопки различаются по ref (RuntimeId, путь, №N из одинаковых). |
 | `tests/test_scenarios.py` | 384 | Сценарии: хранилище, движок блок-схем, триггеры, быстрый путь агента без модели. |
-| `tests/test_selftest.py` | 76 | Self-test report: environment, keys, voices, GigaSTT, Whisper and tools — without networ |
+| `tests/test_selftest.py` | 75 | Self-test report: environment, keys, voices, GigaSTT and tools — without network. |
 | `tests/test_server_auth.py` | 159 | Authentication and hardening of the local HTTP/WebSocket server. |
 | `tests/test_settings_validation.py` | 159 | Settings write validation and redaction. |
 | `tests/test_silero_speed.py` | 70 | — |
@@ -241,7 +241,7 @@
 | `docs/redesign/nous.html` | 865 | демонстрационный эталон знака Νοῦς (исторический) |
 | `scripts/Update-CommitTree.ps1` | 57 | пересобирает данные для commit-tree |
 | `scripts/alarm_infinite_probe.py` | 505 | ручная аудио-диагностика бесконечной мелодии |
-| `tools/mock_core.py` | 474 | мок-ядро для превью интерфейса без Windows и ключей |
+| `tools/mock_core.py` | 473 | мок-ядро для превью интерфейса без Windows и ключей |
 
 ## 4. Удалены после отчёта (не использовались текущей версией)
 

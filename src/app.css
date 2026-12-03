@@ -712,7 +712,7 @@ input:-webkit-autofill, textarea:-webkit-autofill { -webkit-text-fill-color: var
 .model-tools { flex-wrap:wrap; align-items:center; }
 .model-search { max-width:220px; }
 /* Содержимое раскрытых блоков провайдеров не должно прилипать к боковым границам. */
-.provider-list, .provider-advanced { padding: 4px 18px 16px; }
+.provider-advanced { padding: 4px 18px 16px; }
 
 /* Два приоритетных списка моделей: чат слева, зрение справа. */
 .priority-lists { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:24px; margin:12px 0 6px; }

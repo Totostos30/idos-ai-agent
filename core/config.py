@@ -62,37 +62,26 @@ DEFAULTS: dict[str, Any] = {
         "narrate_actions": True,
     },
     "models": {
-        "active": "groq:openai/gpt-oss-120b",
-        # Only models the user chose. Nothing else is added automatically.
-        "chain": [
-            "groq:openai/gpt-oss-120b",
-            # Reserve for gpt-oss-120b (used only when an AnyModel key is added).
-            "anymodel:am/nemotron-3-ultra-550b-a55b",
-        ],
-        "fast": "groq:openai/gpt-oss-120b",
+        # Встроенных провайдеров нет: списки заполняет пользователь в «Ключи и модели».
+        "active": "",
+        "chain": [],
+        "fast": "",
         "timeout": 45,  # таймаут одного запроса к модели, с (плохой VPN -> «провайдер не отвечает»)
         "force": "",  # "" = Auto (активная + резервные), иначе только эта модель, без переключений
-        "vision": "groq:qwen/qwen3.8-27b",
+        "vision": "",
         # Models matching these substrings are used only to read images (Qwen ignores tool-use rules).
         "vision_only": ["qwen", "nano-omni"],
-        # Extra image readers, only if the user adds them.
-        "vision_chain": ["anymodel:am/nemotron-3-nano-omni-30b-a3b-reasoning"],
-        "stt": "groq:whisper-large-v3-turbo",
+        "vision_chain": [],
+        "stt": "",
         "max_output_tokens": 1200,
-        # Cap on the context sent per step: Groq's daily token limit (TPD) runs out long before 1000 requests.
+        # Cap on the context sent per step. "economy" reuses this cap, "full" uses *_full.
         "max_input_tokens": 5000,
-        # auto: economy budget for Groq free tier, full budget for others | economy | full
-        "context_mode": "auto",
+        "context_mode": "auto",  # auto = full budget; economy = cap by max_input_tokens
         "max_input_tokens_full": 24000,
         "temperature": 0.3,
         "switch_before": {"requests": 20, "tokens": 1500},
         "max_wait_seconds": 70,
-        "params": {
-            # gpt-oss on Groq rejects reasoning_format (400) — use include_reasoning instead.
-            "groq:openai/gpt-oss-*": {"reasoning_effort": "low", "include_reasoning": False},
-            "groq:qwen/*": {"reasoning_effort": "none", "reasoning_format": "hidden"},
-            "cerebras:gpt-oss-*": {"reasoning_effort": "low"},
-        },
+        "params": {},
         "custom_providers": {},
         "paid_default": {},
     },
@@ -105,7 +94,7 @@ DEFAULTS: dict[str, Any] = {
         "device": "cpu",
         "rate": 1.0,  # speech speed 0.5–2.0 (pitch-preserving)
         "volume": 0.9,
-        "stt": "gigastt",  # gigastt | groq
+        "stt": "gigastt",  # gigastt | облачный провайдер (models.stt)
         "stt_url": "ws://127.0.0.1:9876/v1/ws",
         "silence_ms": 1100,
         "lexicon": {},
@@ -277,7 +266,7 @@ OPEN_SUBTREES: dict[str, tuple[type, type | None]] = {
     "hotkeys": (dict, str),
     "models.params": (dict, dict),
     "models.custom_providers": (dict, dict),
-    "models.paid_default": (dict, dict),
+    "models.paid_default": (dict, str),
     "mcp.servers": (dict, dict),
     "island.parts": (dict, bool),
     "island.visual_layout": (dict, dict),
@@ -445,27 +434,21 @@ class Settings:
             self.data = deep_merge(DEFAULTS, self._user)
 
     def _migrate(self) -> None:
-        """v2.2.9: drop the old automatic fallback chain (cerebras/20b/openrouter) — the pair gpt-oss-120b + qwen."""
+        """Drop obsolete automatic chains, then remove references to the deleted built-in providers."""
         models = self._user.get("models")
         if not isinstance(models, dict):
             return
         rev = _rev(models)
-        if rev >= 5:
-            return
-        if rev >= 4:
-            self._migrate_v5(models)
+        if rev >= 6:
             return
         if rev < 3:
             models.pop("chain", None)
             if models.get("fast") == "groq:openai/gpt-oss-20b":
                 models.pop("fast", None)
-        # v2.5.0: the user chose Nemotron 3 Ultra / Nano Omni (AnyModel) as reserves for gpt-oss-120b / qwen.
-        for key, spec in (("chain", "anymodel:am/nemotron-3-ultra-550b-a55b"), ("vision_chain", "anymodel:am/nemotron-3-nano-omni-30b-a3b-reasoning"),
-                          ("vision_only", "nano-omni")):
-            if isinstance(models.get(key), list) and spec not in models[key]:
-                models[key].append(spec)
-        models["defaults_rev"] = 4
-        self._migrate_v5(models)
+        models["defaults_rev"] = max(rev, 4)
+        if rev < 5:
+            self._migrate_v5(models)
+        self._migrate_v6(models)
 
     def _migrate_v5(self, models: dict) -> None:
         """v2.5.4: gpt-oss on Groq does not accept reasoning_format — drop it from saved params."""
@@ -476,6 +459,38 @@ class Settings:
                     if value.pop("reasoning_format", None) is not None:
                         value.setdefault("include_reasoning", False)
         models["defaults_rev"] = 5
+        try:
+            self.save()
+        except OSError:
+            pass
+
+    def _migrate_v6(self, models: dict) -> None:
+        """v2.5.6+: built-in providers are gone — drop their stale ids, keeping user-defined ones."""
+        legacy = {"groq", "anymodel", "cerebras", "openrouter", "gemini", "mistral", "openai",
+                  "anthropic", "deepseek", "xai", "ollama", "lmstudio"}
+        custom = {str(item).strip().lower() for item in (models.get("custom_providers") or {})
+                  if str(item).strip()}
+
+        def obsolete(spec) -> bool:
+            provider = str(spec or "").partition(":")[0].strip().lower()
+            return provider in legacy and provider not in custom
+
+        for key in ("active", "fast", "vision", "force", "stt"):
+            if obsolete(models.get(key)):
+                models[key] = ""
+        for key in ("chain", "vision_chain"):
+            values = models.get(key)
+            if isinstance(values, list):
+                models[key] = [item for item in values if not obsolete(item)]
+        params = models.get("params")
+        if isinstance(params, dict):
+            models["params"] = {key: value for key, value in params.items() if not obsolete(key)}
+        paid = models.get("paid_default")
+        if isinstance(paid, dict):
+            cleaned = {key: value for key, value in paid.items()
+                       if not obsolete(key) and not (key == "spec" and obsolete(value))}
+            models["paid_default"] = cleaned
+        models["defaults_rev"] = 6
         try:
             self.save()
         except OSError:

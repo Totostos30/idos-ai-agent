@@ -406,28 +406,6 @@ function providerKeyBox(providerId, accounts) {
     el("div", { class: "row2 end" }, add));
 }
 
-function builtinProvidersBox(status) {
-  const accounts = status.accounts || [];
-  const entries = Object.entries(status.providers || {})
-    .filter(([, p]) => p && !p.custom)
-    .map(([id, p]) => [id, Object.assign({ id }, p)]);
-  const cards = entries.map(([id, p]) => el("div", { class: "account" },
-    el("div", { class: "row2" },
-      el("b", {}, p.name || id), el("span", { class: "mono mut" }, id),
-      p.free ? el("span", { class: "tag ok" }, ("бесплатный")) : null,
-      p.paid ? el("span", { class: "tag" }, ("платный")) : null,
-      el("span", { class: "mut small" }, (p.models || []).length ? ((p.models || []).length + " мод.") : "модели не заданы"),
-      el("span", { class: "grow" }),
-      p.keys_url ? el("a", { class: "mut small", href: p.keys_url, target: "_blank", rel: "noopener" }, ("где взять ключ")) : null),
-    p.note ? el("div", { class: "mut small" }, p.note) : null,
-    p.no_key ? el("div", { class: "mut small" }, ("локальный провайдер, ключ не нужен")) : providerKeyBox(id, accounts)));
-  return el("details", { class: "settings-fold" },
-    el("summary", {}, ("Провайдеры (") + cards.length + ")"),
-    el("div", { class: "provider-list" },
-      el("p", { class: "mut small" }, ("Ключи встроенных провайдеров. Роутер сам следит за их лимитами и переключает ключи.")),
-      ...cards));
-}
-
 // Ёмкости моделей: пользователь пишет «128», «128K» или «1M», на провод уходят токены.
 function parseCapacityText(text) {
   const raw = String(text == null ? "" : text).trim().toLowerCase().replace(",", ".");
@@ -660,10 +638,10 @@ function customProvidersBox(status, configs) {
       el("button", { class: "btn ghost", onclick: () => fill(id) }, "Изменить")),
     p.note ? el("div", { class: "mut small" }, p.note) : null,
     providerKeyBox(id, status.accounts || [])))
-    : [el("div", { class: "empty" }, ("Своих провайдеров пока нет"))];
+    : [el("div", { class: "empty" }, ("Провайдеров пока нет — добавьте первого в редакторе ниже"))];
   return el("section", { class: "box" },
-    el("h3", {}, ("Свои провайдеры")),
-    el("p", { class: "mut small" }, ("Любая OpenAI-совместимая (Chat Completions) или Anthropic-совместимая (Messages) конечная точка: локальный сервер, шлюз или прокси. Ключ хранится в хранилище ключей; заголовки и параметры провайдера — в настройках.")),
+    el("h3", {}, ("Провайдеры")),
+    el("p", { class: "mut small" }, ("Любая OpenAI-совместимая (Chat Completions) или Anthropic-совместимая (Messages) конечная точка: облачный API, локальный сервер, шлюз или прокси. Встроенного набора провайдеров нет — всё, что нужно, вы добавляете сами. Ключ хранится в хранилище ключей; заголовки и параметры провайдера — в настройках.")),
     ...cards,
     el("div", { class: "setrow" }, el("span", { class: "k" }, ("Редактор")), el("span", { class: "mut small" }, ("ID — постоянный ключ; название можно не заполнять, тогда подставится ID."))),
     field(("ID"), idInput, "латиница, цифры, - и _"),
@@ -816,8 +794,7 @@ async function renderModels() {
     grEyebrow(TABS[2]), el("h1", {}, ("Ключи и модели")),
     el("p", { class: "mut" }, ("Роутер следит за лимитами каждого ключа и заранее переключается на следующий, когда запросы подходят к концу. Модель можно сменить и голосом: «Эйдос, переключись на …».")),
     priorityListsBox(status, settingsCfg, catalog),
-    customProvidersBox(status, configs),
-    builtinProvidersBox(status)));
+    customProvidersBox(status, configs)));
 }
 
 // ------------------------------------------------------------------ tools

@@ -1,8 +1,8 @@
 """Tool registry: schemas for the model, dispatch, confirmation policy and pill labels.
 
 Every tool takes an ``action`` plus a few optional arguments. Keeping the number
-of tools small (one schema per area) keeps the prompt cheap, which matters with
-Groq's 8K tokens-per-minute free tier.
+of tools small (one schema per area) keeps the prompt cheap, which matters when
+the selected provider has a tight tokens-per-minute limit.
 """
 from __future__ import annotations
 
@@ -365,7 +365,7 @@ HINTS: dict[str, tuple[str, ...]] = {
     "island": ("таймер", "засеки", "напомни", "напомин", "заметк", "карточк", "остров", "timer"),
     "alarm": ("будильник", "будильн", "разбуди", "пробужден", "усыпить", "усни", "в сон", "гиберн", "hibernate"),
     "voice": ("голос", "говори ", "озвуч", "скорость речи", "мужск", "женск", "silero", "быстрее", "медленнее", "voice"),
-    "model": ("модел", "gpt", "llama", "qwen", "платн", "groq", "cerebras", "openrouter", "ключ", "лимит", "model"),
+    "model": ("модел", "gpt", "llama", "qwen", "платн", "ключ", "лимит", "model"),
     "skill": ("навык", "скилл", "skill", "научись"),
     "mcp": ("mcp", "интеграци"),
     "alice": ("алис", "нейро", "яндекс", "alice", "интернет", "найди", "поищи", "поиск", "погугли", "новост",

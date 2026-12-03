@@ -353,7 +353,7 @@ class CustomRouterTest(unittest.TestCase):
     def test_catalog_groups_models_by_provider(self):
         catalog = {item["spec"]: item for item in self.router.catalog()}
         self.assertIn("gateway:model-a", catalog)          # своя модель
-        self.assertIn("groq:openai/gpt-oss-120b", catalog)  # встроенная
+        self.assertNotIn("groq:openai/gpt-oss-120b", catalog)  # встроенных провайдеров нет
         gateway = catalog["gateway:model-a"]
         self.assertEqual(gateway["provider"], "Шлюз")
         self.assertEqual(gateway["provider_id"], "gateway")

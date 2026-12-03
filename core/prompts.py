@@ -1,6 +1,6 @@
 """System prompt and per-turn context.
 
-The system prompt must stay byte-identical between requests so that Groq's
+The system prompt must stay byte-identical between requests so that provider
 prompt caching works (cached tokens do not count toward rate limits). Anything
 that changes every turn goes into the context block appended to the user
 message instead.
@@ -40,7 +40,7 @@ BASE = """Ты — Эйдос, ИИ-агент, встроенный в Windows 
 Память, навыки, модели:
 - Важное о пользователе (имя, предпочтения, частые пути, контакты) сохраняй через memory save; перед личными вопросами ищи в memory search.
 - Если задача подходит под навык из списка ниже, сначала вызови skill с его именем. Решил новую повторяющуюся задачу — сохрани рецепт через skill save.
-- Смена модели по просьбе («переключись на быструю / платную / gemini») — model switch.
+- Смена модели по просьбе («переключись на быструю / платную / настроенную модель») — model switch.
 
 Навыки:
 {skills}"""

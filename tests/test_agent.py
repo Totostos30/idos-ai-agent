@@ -359,10 +359,11 @@ class AgentTest(unittest.IsolatedAsyncioTestCase):
 
 class HelpersTest(unittest.TestCase):
     def test_model_switch_regex(self) -> None:
-        for text in ("переключись на gemini", "используй модель gpt", "Эйдос, смени модель на платную",
+        for text in ("переключись на gpt", "используй модель gpt", "Эйдос, смени модель на платную",
                      "переключись на платную"):
             self.assertTrue(MODEL_SWITCH_RE.search(text), text)
-        for text in ("включи быструю музыку", "переключи трек", "смени обои", "открой сайт gpt"):
+        for text in ("включи быструю музыку", "переключи трек", "смени обои", "открой сайт gpt",
+                     "переключись на gemini"):
             self.assertFalse(MODEL_SWITCH_RE.search(text), text)
 
     def test_alarm_claim_detection(self) -> None:

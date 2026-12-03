@@ -97,18 +97,12 @@ def unprotect_secret(secret: str) -> str:
         return ""
 
 
-ENV_NAMES: dict[str, tuple[str, ...]] = {
-    "groq": ("GROQ_API_KEY", "GROQ_API_KEYS"),
-    "anymodel": ("ANYMODEL_API_KEY",),
-    "cerebras": ("CEREBRAS_API_KEY", "CEREBRAS_API_KEYS"),
-    "openrouter": ("OPENROUTER_API_KEY", "OPENROUTER_API_KEYS"),
-    "gemini": ("GEMINI_API_KEY", "GEMINI_API_KEYS", "GOOGLE_API_KEY"),
-    "mistral": ("MISTRAL_API_KEY",),
-    "openai": ("OPENAI_API_KEY",),
-    "anthropic": ("ANTHROPIC_API_KEY",),
-    "deepseek": ("DEEPSEEK_API_KEY",),
-    "xai": ("XAI_API_KEY",),
-}
+def env_names(provider: str) -> tuple[str, ...]:
+    """Conventional env vars for a provider id: ``my-gw`` → MY_GW_API_KEY / MY_GW_API_KEYS."""
+    base = re.sub(r"[^A-Za-z0-9]+", "_", str(provider or "").strip().upper()).strip("_")
+    return (f"{base}_API_KEY", f"{base}_API_KEYS") if base else ()
+
+
 _SPLIT_RE = re.compile(r"[\s,;]+")
 
 
@@ -191,6 +185,14 @@ class KeyStore:
         values.update({k: v for k, v in self.environ.items() if k.endswith(tuple("0123456789")) or "API_KEY" in k})
         return values
 
+    def _env_ids(self) -> set[str]:
+        """Hashes of every secret currently visible in the environment, without mapping it to a provider."""
+        data = self._load()
+        hidden = {key for key, value in (data.get("env") or {}).items()
+                  if isinstance(value, dict) and value.get("removed")}
+        return {"env-" + hashlib.sha1(secret.encode("utf-8")).hexdigest()[:8]
+                for value in self._env_values().values() for secret in split_keys(value)} - hidden
+
     def migrate_plaintext(self) -> int:
         """Зашифровать ключи, сохранённые старыми версиями открытым текстом.
 
@@ -224,17 +226,21 @@ class KeyStore:
     def entries(self, provider: str | None = None, extra: tuple[str, ...] = ()) -> list[dict[str, Any]]:
         """All keys in a stable order: [{id, provider, secret, label, source, enabled}].
 
-        ``extra`` lists user-defined provider ids (models.custom_providers), so their keys are
-        not dropped by the built-in ENV_NAMES whitelist.
+        ``extra`` lists the user's provider ids (models.custom_providers). Only they are shown:
+        there is no built-in provider catalogue, so an unknown id must not leak into the router.
         """
-        allowed = set(ENV_NAMES) | {str(item).strip().lower() for item in extra if str(item).strip()}
+        ordered = list(dict.fromkeys(str(item).strip().lower() for item in extra if str(item).strip()))
+        allowed = set(ordered)
         with self._lock:
             data = self._load()
             values = self._env_values()
         overrides = data.get("env", {})
         seen: set[str] = set()
         out: list[dict[str, Any]] = []
-        for name, names in ENV_NAMES.items():
+        for name in ordered:
+            names = env_names(name)
+            if not names:
+                continue
             secrets: list[str] = []
             for var in names:
                 secrets += split_keys(values.get(var, ""))
@@ -261,19 +267,18 @@ class KeyStore:
             out.append({"id": item.get("id") or "k" + hashlib.sha1(secret.encode()).hexdigest()[:6],
                         "provider": str(item["provider"]).lower(), "secret": secret, "label": item.get("label", ""),
                         "source": "file", "enabled": bool(item.get("enabled", True))})
-        order = list(ENV_NAMES) + sorted(allowed - set(ENV_NAMES))
-        out.sort(key=lambda e: order.index(e["provider"]))
+        out.sort(key=lambda e: ordered.index(e["provider"]))
         return [e for e in out if provider is None or e["provider"] == provider]
 
     def add(self, provider: str, secret: str, label: str = "", extra: tuple[str, ...] = ()) -> dict[str, Any]:
         provider, secret = provider.strip().lower(), secret.strip().strip("'\"")
-        known = set(ENV_NAMES) | {str(item).strip().lower() for item in extra if str(item).strip()}
+        known = {str(item).strip().lower() for item in extra if str(item).strip()}
         if provider not in known:
-            raise ValueError(f"неизвестный провайдер «{provider}»")
+            raise ValueError(f"неизвестный провайдер «{provider}» — сначала сохраните его описание")
         if len(secret) < 8 or any(ch.isspace() for ch in secret):
             raise ValueError("это не похоже на API-ключ")
         with self._lock:
-            if any(e["secret"] == secret for e in self.entries()):
+            if any(e["secret"] == secret for e in self.entries(extra=tuple(known))):
                 raise ValueError("такой ключ уже добавлен")
             data = self._load()
             item = {"id": "k" + uuid.uuid4().hex[:6], "provider": provider, "secret": secret, "label": label.strip(),
@@ -295,17 +300,17 @@ class KeyStore:
 
     @staticmethod
     def local_id(key_id: str) -> str:
-        """Router account ids look like "groq:k1a2b3c"; the store keeps only "k1a2b3c" / "env-..."."""
+        """Router account ids look like "my-gw:k1a2b3c"; the store keeps only "k1a2b3c" / "env-..."."""
         key_id = str(key_id or "").strip()
         head, sep, tail = key_id.partition(":")
-        return tail if sep and head in ENV_NAMES else key_id
+        return tail if sep and head and tail else key_id
 
     def remove(self, key_id: str) -> bool:
         key_id = self.local_id(key_id)
         with self._lock:
             data = self._load()
             if key_id.startswith("env-"):
-                if not any(e["id"] == key_id for e in self.entries()):
+                if key_id not in self._env_ids():
                     return False
                 data.setdefault("env", {}).setdefault(key_id, {})["removed"] = True
                 self._save(data)

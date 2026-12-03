@@ -26,7 +26,6 @@ class SelftestTest(unittest.TestCase):
         self.assertEqual(names["Ключи API"]["level"], "error")
         self.assertFalse(report["ok"])
         self.assertIn("GigaSTT", names)
-        self.assertEqual(names["Whisper (Groq)"]["level"], "warn")
         self.assertTrue(any(n.startswith("Инструмент ") for n in names))
         self.assertTrue(any(n.startswith("Голос ") for n in names))
         text = selftest.format_report(report)
@@ -36,7 +35,9 @@ class SelftestTest(unittest.TestCase):
     def test_full_check_tests_every_key_and_gigastt(self):
         async def scenario():
             app = App(demo=True)
-            entry = app.keystore.add("groq", "gsk_test_key_self_0001", "тест")
+            app.settings.set("models.custom_providers", {
+                "gw": {"name": "Шлюз", "base": "http://127.0.0.1:9/v1", "models": ["m1"]}})
+            entry = app.keystore.add("gw", "sk_test_key_self_0001", "тест", extra=("gw",))
             app.router.invalidate()
             calls = []
 
@@ -65,10 +66,9 @@ class SelftestTest(unittest.TestCase):
         self.assertEqual(names["Ключи API"]["level"], "ok")
         keys = [c for n, c in names.items() if n.startswith("Ключ ")]
         self.assertEqual([c["level"] for c in keys], ["ok"])
-        self.assertNotIn("gsk_test_key_self_0001", str(report))
+        self.assertNotIn("sk_test_key_self_0001", str(report))
         self.assertEqual(names["GigaSTT"]["level"], "ok")
         self.assertIn("40 мс", names["GigaSTT"]["detail"])
-        self.assertEqual(names["Whisper (Groq)"]["level"], "ok")
 
 
 if __name__ == "__main__":
