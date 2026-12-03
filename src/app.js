@@ -465,6 +465,7 @@ function customProvidersBox(status, configs) {
   };
   importFile.addEventListener("change", importProviders);
   const editing = { id: "" };
+  let lastProbe = null;
   const field = (label, node, hint) => el("div", { class: "setrow" }, el("span", { class: "k" }, label), node, hint ? el("span", { class: "mut small" }, hint) : null);
   const area = (rows = 3) => el("textarea", { class: "field mono", rows });
   const idInput = el("input", { class: "field mono", placeholder: "my-gateway" });
@@ -535,6 +536,7 @@ function customProvidersBox(status, configs) {
   const fill = (id) => {
     const cfg = (configs || {})[id] || {};
     editing.id = id || "";
+    lastProbe = null;
     idInput.value = editing.id;
     idInput.disabled = !!editing.id;
     nameInput.value = cfg.name || "";
@@ -639,6 +641,7 @@ function customProvidersBox(status, configs) {
       id, name: nameInput.value.trim(), kind: kindSelect.value, base: baseInput.value.trim(),
       auth, models, headers, params,
       input_budget: Number(budgetInput.value) || 24000, no_key: noKeyBox.checked, note: noteInput.value.trim(),
+      ...(lastProbe ? { model_cache: lastProbe, models_updated_at: Date.now() / 1000 } : {}),
     };
   };
   const save = async () => {
@@ -662,6 +665,7 @@ function customProvidersBox(status, configs) {
     const r = await core.try("router.custom_probe", { data, secret: keyInput.value.trim() }, 60000);
     if (!r || r.ok === false) { network.textContent = (r && r.error) || "Не удалось получить модели"; return; }
     const names = Array.isArray(r.models) ? r.models : [];
+    lastProbe = names;
     const existing = new Set(modelRows.map((row) => row.id));
     let added = 0;
     for (const model of names) {
@@ -692,7 +696,15 @@ function customProvidersBox(status, configs) {
       el("span", { class: "mut small" }, p.base || ""),
       el("span", { class: "tag " + (p.has_key ? "ok" : "warn") }, p.has_key ? ("ключ есть") : ("нет ключа")),
       el("span", { class: "mut small" }, (p.models || []).length ? (p.models.length + " мод.") : "модели не заданы"),
+      p.models_updated_at ? el("span", { class: "mut small", title: ("Кэш discovery обновлён") },
+        ("кэш: ") + (p.cached_models || 0) + " · " + new Date(p.models_updated_at * 1000).toLocaleDateString("ru-RU")) : null,
       el("span", { class: "grow" }),
+      el("button", { class: "btn ghost", onclick: async () => {
+        const r = await core.try("router.custom_refresh", { provider_id: id }, 60000);
+        if (!r || r.ok === false) { toast((r && r.error) || ("Не удалось обновить модели"), "error"); return; }
+        toast(("Модели обновлены: новых ") + r.added.length + (", пропало ") + r.missing.length, "ok");
+        renderModels();
+      } }, "Обновить модели"),
       el("button", { class: "btn ghost", onclick: () => exportProviders([id]) }, "Экспорт"),
       el("button", { class: "btn ghost", onclick: async () => {
         const r = await core.try("router.custom_duplicate", { provider_id: id }, 30000);

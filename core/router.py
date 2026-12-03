@@ -188,7 +188,9 @@ class Router:
                       "vision": list(info.get("vision", [])), "note": info.get("note", "")}
             if info.get("custom"):
                 public.update({"custom": True, "kind": info.get("kind", "openai"), "base": info.get("base", ""),
-                               "has_key": self.has_provider(key), "models_known": bool(info.get("models"))})
+                               "has_key": self.has_provider(key), "models_known": bool(info.get("models")),
+                               "cached_models": len(info.get("model_cache") or []),
+                               "models_updated_at": info.get("models_updated_at") or 0})
             out[key] = public
         return out
 
@@ -832,6 +834,24 @@ class Router:
             return await self._models(info, account)
         except (llm.HTTPError, llm.NetworkError) as exc:
             raise RouterError(f"{info['name']}: не удалось получить список моделей ({exc})") from None
+
+    async def refresh_models(self, provider: str) -> dict:
+        """Fetch the provider's model list, remember it in the config and report the delta."""
+        info = self._info(provider)
+        if not info:
+            raise RouterError(f"неизвестный провайдер «{provider}»")
+        names = await self.list_models(provider)
+        table = dict(self.settings.get("models.custom_providers") or {})
+        raw = dict(table.get(provider) or {})
+        raw["model_cache"] = names
+        raw["models_updated_at"] = time.time()
+        table[provider] = raw
+        self.settings.set("models.custom_providers", table)
+        configured = list(info.get("models") or [])
+        return {"provider": provider, "models": names,
+                "added": sorted(set(names) - set(configured)),
+                "missing": sorted(set(configured) - set(names)),
+                "updated_at": raw["models_updated_at"]}
 
     async def _complete(self, provider: str, model: str) -> str:
         if model:

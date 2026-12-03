@@ -64,6 +64,14 @@ class AppRpcTest(unittest.TestCase):
                 out["router"] = await rpc.call("router.status")
                 out["custom_keys"] = await rpc.call("keys.list", {"provider": "localgw"})
                 out["custom_router"] = await rpc.call("router.status")
+                out["cache_save"] = await rpc.call("router.custom_save", {"data": {
+                    "id": "localgw", "name": "Локальный шлюз", "kind": "openai",
+                    "base": "http://127.0.0.1:9/v1", "models": ["m1"],
+                    "model_cache": ["m1", "m2"], "models_updated_at": 123}})
+                out["cache_keep"] = await rpc.call("router.custom_save", {"data": {
+                    "id": "localgw", "name": "Локальный шлюз", "kind": "openai",
+                    "base": "http://127.0.0.1:9/v1", "models": ["m1"]}})
+                out["cache_router"] = await rpc.call("router.status")
                 out["export"] = await rpc.call("router.custom_export", {"save": False})
                 out["export_file"] = await rpc.call("router.custom_export", {})
                 out["dup"] = await rpc.call("router.custom_duplicate", {"provider_id": "localgw"})
@@ -131,6 +139,8 @@ class AppRpcTest(unittest.TestCase):
         self.assertEqual(len(out["custom_keys"]), 3)
         self.assertTrue(out["custom_router"]["providers"]["localgw"]["custom"])
         self.assertIn("localgw:m1", {m["spec"] for m in out["catalog"]["models"]})
+        self.assertEqual(out["cache_router"]["providers"]["localgw"]["cached_models"], 2)
+        self.assertEqual(out["cache_router"]["providers"]["localgw"]["models_updated_at"], 123)
         self.assertTrue(out["export"]["ok"])
         self.assertEqual(list(out["export"]["providers"]), ["localgw"])
         self.assertNotIn("sk-app-custom", json.dumps(out["export"], ensure_ascii=False))

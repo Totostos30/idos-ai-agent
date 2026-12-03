@@ -8,6 +8,7 @@ import pathlib
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -28,6 +29,7 @@ BASE = ""
 
 class Fake:
     seen: list = []
+    models: list = [{"id": "model-b"}, {"id": "model-a"}]
 
 
 def sse(events: list[dict]) -> bytes:
@@ -51,8 +53,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         Fake.seen.append({"method": "GET", "path": self.path,
                           "key": self.headers.get("x-api-key") or self.headers.get("Authorization")})
-        self._send(200, json.dumps({"data": [{"id": "model-b"}, {"id": "model-a"}]}).encode(),
-                   "application/json")
+        self._send(200, json.dumps({"data": Fake.models}).encode(), "application/json")
 
     def do_POST(self):
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
@@ -110,6 +111,16 @@ class CustomProviderConfigTest(unittest.TestCase):
         self.assertEqual(info["auth"]["header"], "Authorization")
         self.assertEqual(info["auth"]["prefix"], "Bearer ")
         self.assertTrue(info["custom"])
+
+    def test_model_cache_is_validated(self):
+        info = providers.custom_provider("gateway", {"base": "https://gw.example/v1",
+                                                     "model_cache": ["m1", "m2"], "models_updated_at": 123})
+        self.assertEqual(info["model_cache"], ["m1", "m2"])
+        self.assertEqual(info["models_updated_at"], 123.0)
+        with self.assertRaises(ValueError):
+            providers.custom_provider("gateway", {"base": "https://gw.example/v1", "model_cache": ["bad id"]})
+        with self.assertRaises(ValueError):
+            providers.custom_provider("gateway", {"base": "https://gw.example/v1", "models_updated_at": -1})
 
     def test_normalizes_anthropic_provider(self):
         info = providers.custom_provider("claude-gw", {"kind": "anthropic-messages", "base": "https://gw.example",
@@ -256,6 +267,7 @@ class CustomRouterTest(unittest.TestCase):
             "claudegw": {"name": "Claude GW", "kind": "anthropic", "base": f"{BASE}/anthropic/v1",
                          "models": ["claude-x"], "input_budget": 64000},
         })
+        Fake.models = [{"id": "model-b"}, {"id": "model-a"}]
         self.keys = KeyStore(base / "keys.json", base / "none.env", environ={})
         self.keys.add("gateway", OPENAI_KEY, extra=("gateway",))
         self.keys.add("claudegw", CLAUDE_KEY, extra=("claudegw",))
@@ -337,6 +349,26 @@ class CustomRouterTest(unittest.TestCase):
         self.assertEqual(names, ["model-a", "model-b"])
         self.assertEqual(Fake.seen[-1]["path"], "/openai/v1/models")
         self.assertEqual(Fake.seen[-1]["key"], "Bearer " + OPENAI_KEY)
+
+    def test_refresh_models_cache_and_delta(self):
+        started = time.time()
+        result = asyncio.run(self.router.refresh_models("gateway"))
+        self.assertEqual(result["models"], ["model-a", "model-b"])
+        self.assertEqual(result["added"], ["model-b"])
+        self.assertEqual(result["missing"], [])
+        self.assertGreaterEqual(result["updated_at"], started)
+        raw = self.settings.get("models.custom_providers")["gateway"]
+        self.assertEqual(raw["model_cache"], ["model-a", "model-b"])
+        self.assertGreaterEqual(raw["models_updated_at"], started)
+        public = self.router.providers()["gateway"]
+        self.assertEqual(public["cached_models"], 2)
+        # The provider dropped a model: configured rows are untouched, the cache and delta report it.
+        Fake.models = [{"id": "model-b"}]
+        again = asyncio.run(self.router.refresh_models("gateway"))
+        self.assertEqual(again["added"], ["model-b"])
+        self.assertEqual(again["missing"], ["model-a"])
+        self.assertEqual(self.router.providers()["gateway"]["cached_models"], 1)
+        self.assertEqual(self.settings.get("models.custom_providers")["gateway"]["models"], ["model-a"])
 
     def test_probe_unsaved(self):
         info = providers.custom_provider("newgw", {"base": f"{BASE}/new/v1"})

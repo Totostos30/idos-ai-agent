@@ -354,11 +354,19 @@ def custom_provider(provider_id: str, config: Any) -> dict[str, Any]:
     entries = _model_entries(config.get("models"), vision_legacy, model_context, model_params)
     models = [entry["id"] for entry in entries]
     vision = [entry["id"] for entry in entries if entry.get("vision")]
+    model_cache = _custom_models(config.get("model_cache"), "кэш моделей")
+    try:
+        models_updated_at = float(config.get("models_updated_at") or 0)
+    except (TypeError, ValueError):
+        raise ValueError("дата обновления моделей: число (unix time)") from None
+    if models_updated_at < 0:
+        raise ValueError("дата обновления моделей: не может быть отрицательной")
     return {
         "id": pid, "name": name, "kind": kind, "base": base, "chat_path": chat_path,
         "models_path": models_path, "headers": headers, "auth": {"header": header, "prefix": prefix},
         "models": models, "vision": vision, "model_entries": entries,
         "model_info": {entry["id"]: entry for entry in entries},
+        "model_cache": model_cache, "models_updated_at": models_updated_at,
         "params": _json_object(config.get("params"), "параметры провайдера", 100),
         "model_params": model_params, "model_context": model_context, "input_budget": budget,
         "max_tokens_param": "max_tokens",

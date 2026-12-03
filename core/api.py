@@ -282,7 +282,8 @@ def build_methods(app) -> dict[str, Callable[..., Any]]:
         data.pop("id", None)
         info = provider_mod.custom_provider(provider_id, data)
         stored = {key: info[key] for key in ("name", "kind", "base", "chat_path", "models_path", "headers",
-                                            "auth", "params", "input_budget", "no_key", "note")}
+                                            "auth", "params", "input_budget", "no_key", "note",
+                                            "model_cache", "models_updated_at")}
         stored["models"] = info["model_entries"]
         return stored
 
@@ -317,10 +318,26 @@ def build_methods(app) -> dict[str, Callable[..., Any]]:
         except (ValueError, RouterError) as exc:  # noqa: BLE001 - shown as a toast
             return {"ok": False, "error": str(exc)}
 
+    @method("router.custom_refresh")
+    async def custom_refresh(provider_id: str) -> dict:
+        """Refresh the saved model cache and show what appeared/disappeared."""
+        try:
+            result = await router.refresh_models(str(provider_id or "").strip().lower())
+        except RouterError as exc:
+            return {"ok": False, "error": str(exc)}
+        bus.emit("router.status", router.status())
+        return {"ok": True, **result}
+
     @method("router.custom_save")
     async def custom_save(data: dict) -> dict:
         try:
-            provider_id, stored = _custom_config(data)
+            raw = dict(data or {})
+            provider_id = str(raw.get("id") or "").strip().lower()
+            existing = (settings.get("models.custom_providers") or {}).get(provider_id) or {}
+            for key in ("model_cache", "models_updated_at"):
+                if key not in raw and key in existing:
+                    raw[key] = existing[key]
+            provider_id, stored = _custom_config(raw)
             settings.set(f"models.custom_providers.{provider_id}", stored)
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
