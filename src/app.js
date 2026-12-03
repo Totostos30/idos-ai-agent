@@ -348,6 +348,9 @@ function bucketLine(model, b) {
     known ? el("span", { class: "bar" }, el("i", { style: { width: pct + "%", background: pct < 15 ? "var(--err)" : pct < 40 ? "var(--warn)" : "var(--ok)" } })) : null,
     el("span", { class: "n" }, known ? rem + " / " + lim + (" запр. · сегодня ") + (b.used_today || 0) : ("лимит неизвестен · сегодня ") + (b.used_today || 0)),
     formatMoney(b.cost_today) ? el("span", { class: "mut small" }, (" · ") + formatMoney(b.cost_today)) : null,
+    [b.reset_requests_in, b.reset_tokens_in].some((value) => Number.isFinite(value) && value > 0)
+      ? el("span", { class: "mut small" }, (" · сброс через ")
+          + formatEta(Math.min(...[b.reset_requests_in, b.reset_tokens_in].filter((value) => Number.isFinite(value) && value > 0)))) : null,
     b.cooldown_in ? el("span", { class: "warn" }, ("пауза ") + b.cooldown_in + "с") : null);
 }
 
@@ -360,13 +363,20 @@ function confirmClick(btn, action) {
 
 // Свои провайдеры: любая OpenAI-совместимая (Chat Completions) или Anthropic-совместимая
 // (Messages) конечная точка. Конфиг лежит в models.custom_providers, ключи — в хранилище ключей.
-function accountRow(a) {
+function accountRow(a, provider) {
   return el("div", { class: "account" + (a.current ? " current" : "") + (a.disabled ? " off" : "") },
     el("div", { class: "row2" },
       el("b", {}, a.provider), el("span", { class: "mono" }, a.masked || ""), el("span", { class: "mut" }, a.label || ""),
       a.current ? el("span", { class: "tag ok" }, ("активен")) : null,
       a.disabled ? el("span", { class: "tag warn" }, a.disabled_reason || ("отключён")) : null,
+      el("span", { class: "mut small", title: a.last_used_at ? new Date(a.last_used_at * 1000).toLocaleString("ru-RU") : "" },
+        a.last_used_at ? ("последний раз: ") + formatWhen(a.last_used_at) : ("ещё не использовался")),
       el("span", { class: "grow" }),
+      provider && provider.balance_path ? el("button", { class: "btn ghost", title: ("Запросить баланс провайдера"), onclick: async () => {
+        const r = await core.try("router.balance", { account_id: a.id }, 30000);
+        if (!r || r.ok === false) toast((r && r.error) || ("Баланс недоступен"), "error");
+        else toast(r.message || ("Баланс получен"), "ok");
+      } }, "Баланс") : null,
       el("button", { class: "btn ghost", title: ("Проверить ключ коротким запросом"), onclick: async () => {
         const r = await core.try("router.test", { account_id: a.id });
         r && (r.error || r.ok === false) ? toast(r.error || r.message || ("Ключ не отвечает"), "error")
@@ -386,7 +396,7 @@ function accountRow(a) {
     Object.entries(a.buckets || {}).map(([m, b]) => bucketLine(m, b)));
 }
 
-function providerKeyBox(providerId, accounts) {
+function providerKeyBox(providerId, accounts, provider) {
   const mine = (accounts || []).filter((a) => a.provider === providerId);
   const area = el("textarea", { class: "field mono", rows: 2, placeholder: ("ключи API — по одному на строку") });
   const label = el("input", { class: "field", placeholder: ("метка (необязательно)") });
@@ -401,7 +411,7 @@ function providerKeyBox(providerId, accounts) {
     renderModels();
   } }, "Добавить ключ");
   return el("div", { class: "keys-block" },
-    mine.length ? mine.map(accountRow) : el("div", { class: "mut small" }, ("Ключей пока нет")),
+    mine.length ? mine.map((a) => accountRow(a, provider)) : el("div", { class: "mut small" }, ("Ключей пока нет")),
     el("div", { class: "row2" }, label),
     area,
     el("div", { class: "row2 end" }, add));
@@ -432,6 +442,18 @@ function parsePriceText(text) {
 function formatMoney(value) {
   const number = Number(value);
   return Number.isFinite(number) && number > 0 ? "$" + number.toFixed(4) : "";
+}
+function formatEta(seconds) {
+  const value = Math.max(0, Math.round(Number(seconds) || 0));
+  if (value < 60) return value + " с";
+  if (value < 3600) return Math.round(value / 60) + " мин";
+  return Math.round(value / 3600) + " ч";
+}
+function formatWhen(seconds) {
+  const value = Number(seconds) || 0;
+  if (!value) return "";
+  return new Date(value * 1000).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit",
+                                                          hour: "2-digit", minute: "2-digit" });
 }
 
 function customProvidersBox(status, configs) {
@@ -554,6 +576,7 @@ function customProvidersBox(status, configs) {
   const retryDelayInput = el("input", { class: "field small", type: "number", min: "0", max: "30", step: "0.5", placeholder: "1" });
   const imageSideInput = el("input", { class: "field small", type: "number", min: "0", max: "8192", step: "1", placeholder: "1600" });
   const imageMbInput = el("input", { class: "field small", type: "number", min: "0", max: "100", step: "0.5", placeholder: "4" });
+  const balancePathInput = el("input", { class: "field mono", placeholder: "/balance" });
   const noKeyBox = el("input", { type: "checkbox" });
   const noteInput = el("input", { class: "field", placeholder: "заметка (необязательно)" });
 
@@ -611,6 +634,7 @@ function customProvidersBox(status, configs) {
     retryDelayInput.value = cfg.retry_delay_s != null ? String(cfg.retry_delay_s) : "";
     imageSideInput.value = cfg.image_max_side ? String(cfg.image_max_side) : "";
     imageMbInput.value = cfg.image_max_mb ? String(cfg.image_max_mb) : "";
+    balancePathInput.value = cfg.balance_path || "";
     noKeyBox.checked = !!cfg.no_key;
     noteInput.value = cfg.note || "";
     network.textContent = editing.id ? ("Редактируется: " + editing.id) : "Новый провайдер";
@@ -699,6 +723,7 @@ function customProvidersBox(status, configs) {
       ...(retryDelayInput.value !== "" ? { retry_delay_s: Number(retryDelayInput.value) } : {}),
       ...(imageSideInput.value ? { image_max_side: Number(imageSideInput.value) } : {}),
       ...(imageMbInput.value ? { image_max_mb: Number(imageMbInput.value) } : {}),
+      ...(balancePathInput.value.trim() ? { balance_path: balancePathInput.value.trim() } : {}),
       ...(lastProbe ? { model_cache: lastProbe, models_updated_at: Date.now() / 1000 } : {}),
     };
   };
@@ -789,7 +814,7 @@ function customProvidersBox(status, configs) {
       } }, "Дублировать"),
       el("button", { class: "btn ghost", onclick: () => fill(id) }, "Изменить")),
     p.note ? el("div", { class: "mut small" }, p.note) : null,
-    providerKeyBox(id, status.accounts || [])))
+    providerKeyBox(id, status.accounts || [], p)))
     : [el("div", { class: "empty" }, ("Провайдеров пока нет — добавьте первого в редакторе ниже"))];
   const transferRow = el("div", { class: "row2 model-tools" },
     el("button", { class: "btn ghost", onclick: () => exportProviders() }, ("Экспорт всех")),
@@ -839,6 +864,7 @@ function customProvidersBox(status, configs) {
         field(("Пауза повтора, с"), retryDelayInput),
         field(("Макс. сторона изображения"), imageSideInput, "0 — по умолчанию; для скриншотов"),
         field(("Макс. размер изображения, МБ"), imageMbInput, "0 — без ограничения"),
+        field(("Путь баланса"), balancePathInput, "например /balance; пусто — провайдер не сообщает"),
         field(("Без ключа"), el("label", { class: "switch" }, noKeyBox, el("i")), "локальные серверы без авторизации"))),
     network, actions);
 }

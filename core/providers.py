@@ -359,6 +359,9 @@ def custom_provider(provider_id: str, config: Any) -> dict[str, Any]:
     except (TypeError, ValueError):
         raise ValueError("бюджет ввода: целое число токенов") from None
     budget = max(1000, min(2_000_000, budget))
+    balance_path = str(config.get("balance_path") or "").strip()
+    if balance_path and (not balance_path.startswith("/") or " " in balance_path):
+        raise ValueError("путь баланса: должен начинаться с / и не содержать пробелов")
     proxy = str(config.get("proxy") or "").strip()
     if proxy and (not re.match(r"^https?://[^\s/]+", proxy) or " " in proxy):
         raise ValueError("прокси: http:// или https://, без пробелов")
@@ -415,7 +418,7 @@ def custom_provider(provider_id: str, config: Any) -> dict[str, Any]:
         "price_in": _price(config.get("price_in"), "вход провайдера"),
         "price_out": _price(config.get("price_out"), "выход провайдера"),
         "proxy": proxy, "timeout_s": timeout_s, "retry": retry, "retry_delay_s": retry_delay_s,
-        "image_max_side": image_max_side, "image_max_mb": image_max_mb,
+        "image_max_side": image_max_side, "image_max_mb": image_max_mb, "balance_path": balance_path,
         "max_tokens_param": "max_tokens",
         "no_key": bool(config.get("no_key")), "free": False, "paid": False, "keys_url": "",
         "note": str(config.get("note") or "")[:500], "custom": True,

@@ -245,6 +245,18 @@ def build_methods(app) -> dict[str, Callable[..., Any]]:
     async def router_test(account_id: str) -> dict:
         return await router.test_account(account_id)
 
+    @method("router.balance")
+    async def router_balance(account_id: str) -> dict:
+        try:
+            account = router.account(account_id)
+            value = await router.balance(account)
+        except RouterError as exc:
+            return {"ok": False, "error": str(exc)}
+        if value is None:
+            return {"ok": False, "error": "провайдер не сообщает баланс (не задан balance_path)"}
+        return {"ok": True, "balance": value,
+                "message": f"баланс {value:,} токенов".replace(",", " ")}
+
     @method("router.selftest")
     async def router_selftest(spec: str) -> dict:
         return await router.selftest_model(spec)
@@ -285,7 +297,7 @@ def build_methods(app) -> dict[str, Callable[..., Any]]:
                                             "auth", "params", "input_budget", "no_key", "note",
                                             "model_cache", "models_updated_at", "price_in", "price_out",
                                             "proxy", "timeout_s", "retry", "retry_delay_s",
-                                            "image_max_side", "image_max_mb")}
+                                            "image_max_side", "image_max_mb", "balance_path")}
         stored["models"] = info["model_entries"]
         return stored
 

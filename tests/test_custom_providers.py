@@ -54,6 +54,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         Fake.seen.append({"method": "GET", "path": self.path,
                           "key": self.headers.get("x-api-key") or self.headers.get("Authorization")})
+        if self.path.endswith("/balance"):
+            self._send(200, json.dumps({"balance": 12345}).encode(), "application/json")
+            return
         self._send(200, json.dumps({"data": Fake.models}).encode(), "application/json")
 
     def do_POST(self):
@@ -117,11 +120,14 @@ class CustomProviderConfigTest(unittest.TestCase):
     def test_network_and_image_settings_are_validated(self):
         info = providers.custom_provider("gateway", {
             "base": "https://gw.example/v1", "proxy": "http://127.0.0.1:8080", "timeout_s": 12,
-            "retry": 2, "retry_delay_s": 0.5, "image_max_side": 1024, "image_max_mb": 2.5})
+            "retry": 2, "retry_delay_s": 0.5, "image_max_side": 1024, "image_max_mb": 2.5,
+            "balance_path": "/balance"})
         self.assertEqual((info["proxy"], info["timeout_s"], info["retry"]), ("http://127.0.0.1:8080", 12.0, 2))
         self.assertEqual((info["image_max_side"], info["image_max_mb"]), (1024, 2.5))
+        self.assertEqual(info["balance_path"], "/balance")
         for bad in ({"proxy": "socks5://host:1"}, {"timeout_s": 301}, {"retry": 11},
-                    {"retry_delay_s": -1}, {"image_max_side": 9000}, {"image_max_mb": 101}):
+                    {"retry_delay_s": -1}, {"image_max_side": 9000}, {"image_max_mb": 101},
+                    {"balance_path": "balance"}):
             with self.assertRaises(ValueError):
                 providers.custom_provider("gateway", {"base": "https://gw.example/v1", **bad})
 
@@ -450,6 +456,15 @@ class CustomRouterTest(unittest.TestCase):
         self.assertEqual(again["missing"], ["model-a"])
         self.assertEqual(self.router.providers()["gateway"]["cached_models"], 1)
         self.assertEqual(self.settings.get("models.custom_providers")["gateway"]["models"], ["model-a"])
+
+    def test_balance_endpoint_and_last_used(self):
+        self.settings.set("models.custom_providers", {"gateway": {
+            "name": "Шлюз", "base": f"{BASE}/openai/v1", "models": ["model-a"], "balance_path": "/balance"}})
+        self.settings.set("models.active", "gateway:model-a")
+        account = self.router.accounts()[0]
+        self.assertEqual(asyncio.run(self.router.balance(account)), 12345)
+        self.chat()
+        self.assertGreater(self.router.status()["accounts"][0]["last_used_at"], 0)
 
     def test_probe_detects_model_capabilities(self):
         Fake.models = [

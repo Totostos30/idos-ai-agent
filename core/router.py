@@ -109,6 +109,7 @@ class Account:
     enabled: bool = True
     disabled_until: float = 0.0
     disabled_reason: str = ""
+    last_used_at: float = 0.0
     buckets: dict[str, Bucket] = field(default_factory=dict)
 
     def bucket(self, model: str) -> Bucket:
@@ -194,7 +195,8 @@ class Router:
                 public.update({"custom": True, "kind": info.get("kind", "openai"), "base": info.get("base", ""),
                                "has_key": self.has_provider(key), "models_known": bool(info.get("models")),
                                "cached_models": len(info.get("model_cache") or []),
-                               "models_updated_at": info.get("models_updated_at") or 0})
+                               "models_updated_at": info.get("models_updated_at") or 0,
+                               "balance_path": info.get("balance_path") or ""})
             out[key] = public
         return out
 
@@ -220,6 +222,7 @@ class Router:
                 data = saved.get(account_id) or {}
                 account.disabled_until = float(data.get("disabled_until") or 0)
                 account.disabled_reason = str(data.get("disabled_reason") or "")
+                account.last_used_at = float(data.get("last_used_at") or 0)
                 for model, values in (data.get("buckets") or {}).items():
                     account.buckets[model] = Bucket(**{k: v for k, v in values.items() if k in _BUCKET_FIELDS})
             self._accounts = built
@@ -637,6 +640,7 @@ class Router:
             bucket.cost_today += (completion_tokens / 1000.0) * float(price_out or 0)
         bucket.last_error = ""
         bucket.cooldown_until = 0.0
+        account.last_used_at = time.time()
         completion.spec, completion.provider, completion.account = spec, provider, account.label
         completion.model = completion.model or model
         completion.headers = response_headers
@@ -1151,6 +1155,7 @@ class Router:
             accounts.append({"id": account.id, "provider": account.provider, "label": account.label,
                              "masked": account.masked, "source": account.source, "enabled": account.enabled,
                              "disabled": disabled, "disabled_reason": account.disabled_reason if disabled else "",
+                             "last_used_at": account.last_used_at,
                              "current": bool(self._last and self._last.get("account_id") == account.id),
                              "buckets": buckets})
         get = self.settings.get
@@ -1184,6 +1189,7 @@ class Router:
         accounts = dict(self._state.get("accounts", {}))
         for account in (self._accounts or {}).values():
             accounts[account.id] = {"disabled_until": account.disabled_until, "disabled_reason": account.disabled_reason,
+                                    "last_used_at": account.last_used_at,
                                     "buckets": {m: asdict(b) for m, b in account.buckets.items()}}
         return {"accounts": accounts, "saved": time.time()}
 

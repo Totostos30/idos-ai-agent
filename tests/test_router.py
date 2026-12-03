@@ -192,6 +192,15 @@ class RouterTest(unittest.TestCase):
         self.settings.set("models.timeout", 1)
         self.assertEqual(self.router._timeout(), 5.0)      # не меньше 5 с
 
+    def test_last_used_is_persisted(self):
+        Fake.handler = lambda p, key, body, path: Reply(200, sse_text("ок"), limits())
+        before = time.time()
+        self.chat()
+        used = self.router.status()["accounts"][0]["last_used_at"]
+        self.assertGreaterEqual(used, before)
+        again = R.Router(self.settings, self.keys, emit=lambda *a: None, state_file=self.router.state_file)
+        self.assertEqual(again.status()["accounts"][0]["last_used_at"], used)
+
     def test_provider_down_message(self):
         self.set_provider_base("groq", "http://127.0.0.1:9")   # закрытый порт = нет связи
         self.settings.set("models.chain", ["groq:openai/gpt-oss-120b"])
