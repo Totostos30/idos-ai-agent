@@ -248,7 +248,9 @@ class Router:
     def supports_vision(self, spec: str) -> bool:
         provider, model = split_spec(spec)
         low = model.lower()
-        return model in (self._info(provider) or {}).get("vision", []) or any(
+        info = self._info(provider) or {}
+        entry = (info.get("model_info") or {}).get(model) or {}
+        return bool(entry.get("vision")) or model in (info.get("vision") or []) or any(
             tag in low for tag in ("vision", "-vl", "vl-", "llava", "gemma3"))
 
     def vision_only(self, spec: str) -> bool:
@@ -336,13 +338,15 @@ class Router:
             if not models:
                 continue
             ready = self.has_provider(provider)
-            vision = set(info.get("vision") or [])
+            details = info.get("model_info") or {}
             for model in models:
                 spec = f"{provider}:{model}"
                 if self.vision_only(spec):
                     continue
+                entry = details.get(model) or {}
                 out.append({"spec": spec, "provider_id": provider, "provider": info.get("name", provider),
-                            "model": model, "ready": ready, "vision": model in vision,
+                            "model": model, "label": entry.get("name") or model,
+                            "ready": ready, "vision": bool(entry.get("vision")),
                             "custom": bool(info.get("custom")), "kind": info.get("kind", "openai")})
         out.sort(key=lambda item: (item["provider"].lower(), item["model"].lower()))
         return out
@@ -384,7 +388,8 @@ class Router:
         limits = [b.limit_tokens for b in buckets if b.limit_tokens]
         info = self._info(provider) or {}
         budget = max(limits) - max_output - 400 if limits else int(info.get("input_budget", 30000))
-        own_context = (info.get("model_context") or {}).get(model)
+        entry = (info.get("model_info") or {}).get(model) or {}
+        own_context = entry.get("context") or (info.get("model_context") or {}).get(model)
         if own_context:
             budget = min(budget, int(own_context) - max_output - 200)
         oversize = [b.too_large for b in buckets if b.too_large]
@@ -544,10 +549,25 @@ class Router:
         headers = {**self._auth_headers(account), "Content-Type": "application/json"}
         url = info["base"].rstrip("/") + info.get("chat_path", "/chat/completions")
         native_anthropic = info.get("kind") == "anthropic"
+        entry = (info.get("model_info") or {}).get(model) or {}
+        cap = int(entry.get("max_output") or 0)
+        if cap:
+            max_tokens = max(1, min(max_tokens, cap))
+        level = str(entry.get("reasoning") or "")
+        params = self._params(spec, extra, strip=strip)
+        for key in self._bad_params.get(spec, ()):
+            params.pop(key, None)
+        if level == "none":
+            params.pop("reasoning_effort", None)
+            params.pop("thinking", None)
+        elif level in ("low", "medium", "high") and not strip:
+            if native_anthropic:
+                budget = {"low": 1024, "medium": 4096, "high": 8192}[level]
+                params["thinking"] = {"type": "enabled", "budget_tokens": budget}
+                max_tokens = max(max_tokens, budget + 1024)
+            else:
+                params["reasoning_effort"] = level
         if native_anthropic:
-            params = self._params(spec, extra, strip=strip)
-            for key in self._bad_params.get(spec, ()):
-                params.pop(key, None)
             payload = anthropic.build_payload(model, messages, tools=tools, max_tokens=max_tokens,
                                               temperature=temperature, params=params,
                                               tool_choice=tool_choice, stream=stream)
@@ -560,9 +580,7 @@ class Router:
                 payload["tools"] = tools
                 payload["tool_choice"] = tool_choice or "auto"
             if not strip:
-                payload.update(self._params(spec, extra))
-                for key in self._bad_params.get(spec, ()):
-                    payload.pop(key, None)
+                payload.update(params)
             if stream:
                 payload["stream"] = True
                 if provider == "openai":

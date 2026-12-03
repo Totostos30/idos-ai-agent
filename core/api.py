@@ -280,8 +280,8 @@ def build_methods(app) -> dict[str, Callable[..., Any]]:
         provider_id = str(raw.pop("id", "") or "").strip().lower()
         info = provider_mod.custom_provider(provider_id, raw)
         stored = {key: info[key] for key in ("name", "kind", "base", "chat_path", "models_path", "headers",
-                                            "auth", "models", "vision", "params", "model_params", "model_context",
-                                            "input_budget", "no_key", "note")}
+                                            "auth", "params", "input_budget", "no_key", "note")}
+        stored["models"] = info["model_entries"]
         return provider_id, stored
 
     @method("router.custom_probe")

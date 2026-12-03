@@ -259,7 +259,7 @@ function modelPicker() {
       sel.replaceChildren(el("option", { value: "" }, "Auto"),
         ...[...groups].map(([name, items]) => el("optgroup", { label: name },
           items.map((m) => el("option", { value: m.spec, disabled: !m.ready },
-            m.model + (m.vision ? " · зрение" : "") + (m.ready ? "" : (" (нет ключа)")))))));
+            (m.label || m.model) + (m.vision ? " · зрение" : "") + (m.ready ? "" : (" (нет ключа)")))))));
     }
     const force = r.force || "";
     if (force && ![...sel.options].some((o) => o.value === force)) {
@@ -448,6 +448,23 @@ function builtinProvidersBox(status) {
     ...cards);
 }
 
+// Ёмкости моделей: пользователь пишет «128», «128K» или «1M», на провод уходят токены.
+function parseCapacityText(text) {
+  const raw = String(text == null ? "" : text).trim().toLowerCase().replace(",", ".");
+  if (!raw) return undefined;
+  const match = /^(\d+(?:\.\d+)?)\s*([km])?$/.exec(raw);
+  if (!match) return NaN;
+  const scale = match[2] === "m" ? 1_000_000 : match[2] === "k" ? 1_000 : 1;
+  return Math.round(Number(match[1]) * scale);
+}
+function formatCapacityText(tokens) {
+  const value = Number(tokens);
+  if (!Number.isFinite(value) || value <= 0) return "";
+  if (value % 1_000_000 === 0) return (value / 1_000_000) + "M";
+  if (value % 1_000 === 0) return (value / 1_000) + "K";
+  return String(value);
+}
+
 function customProvidersBox(status, configs) {
   const known = (status && status.providers) || {};
   const customs = Object.entries(known).filter(([, p]) => p && p.custom);
@@ -464,13 +481,34 @@ function customProvidersBox(status, configs) {
   const keyInput = el("input", { class: "field mono", type: "password", placeholder: "ключ API (хранится отдельно от настроек)" });
   const authHeaderInput = el("input", { class: "field mono", placeholder: "заголовок ключа: по умолчанию Authorization или x-api-key" });
   const authPrefixInput = el("input", { class: "field mono", placeholder: 'префикс: "Bearer " для OpenAI, пусто для Anthropic' });
-  const modelsArea = area(5);
-  modelsArea.placeholder = "по одной модели в строке";
-  const visionInput = el("input", { class: "field", placeholder: "модели зрения через запятую" });
+  let modelRows = [];
+  const rowsBox = el("div", { class: "model-rows" });
+  const renderRows = () => {
+    const reasoningSelect = (row) => el("select", { class: "field",
+      onchange: (e) => { row.reasoning = e.target.value; } },
+      [["", "Не задано"], ["none", "Нет"], ["low", "Низкая"], ["medium", "Средняя"], ["high", "Высокая"]]
+        .map(([value, label]) => el("option", { value, selected: row.reasoning === value }, label)));
+    rowsBox.replaceChildren(
+      el("div", { class: "model-head mut small" }, el("span", {}, "вкл"), el("span", {}, "id модели"),
+        el("span", {}, "контекст"), el("span", {}, "выход"), el("span", {}, "зрение"), el("span", {}, "размышления"), el("span")),
+      ...modelRows.map((row, index) => el("div", { class: "model-row" },
+        el("label", { class: "switch" }, el("input", { type: "checkbox", checked: row.enabled,
+          onchange: (e) => { row.enabled = e.target.checked; } }), el("i")),
+        el("input", { class: "field mono", value: row.id, placeholder: "model-id",
+          oninput: (e) => { row.id = e.target.value; } }),
+        el("input", { class: "field", value: row.context, placeholder: "128K", title: "Контекст, токены (K/M)",
+          oninput: (e) => { row.context = e.target.value; } }),
+        el("input", { class: "field", value: row.output, placeholder: "8K", title: "Максимум выходных токенов",
+          oninput: (e) => { row.output = e.target.value; } }),
+        el("label", { class: "model-vision", title: "Модель читает изображения" },
+          el("input", { type: "checkbox", checked: row.vision,
+            onchange: (e) => { row.vision = e.target.checked; } }), el("span", {}, "да")),
+        reasoningSelect(row),
+        el("button", { class: "icon del", title: "Убрать модель",
+          onclick: () => { modelRows.splice(index, 1); renderRows(); } }, iconNode("close", 13)))));
+  };
   const headersArea = area(2); headersArea.placeholder = '{"X-Org": "idos"}';
   const paramsArea = area(2); paramsArea.placeholder = '{"temperature": 0.2}';
-  const modelParamsArea = area(3); modelParamsArea.placeholder = '{"model-id": {"reasoning_effort": "low"}}';
-  const contextArea = area(2); contextArea.placeholder = '{"model-id": 128000}';
   const budgetInput = el("input", { class: "field small", type: "number", min: "1000", step: "1000", value: "24000" });
   const noKeyBox = el("input", { type: "checkbox" });
   const noteInput = el("input", { class: "field", placeholder: "заметка (необязательно)" });
@@ -486,12 +524,34 @@ function customProvidersBox(status, configs) {
     keyInput.value = "";
     authHeaderInput.value = (cfg.auth && cfg.auth.header) || "";
     authPrefixInput.value = (cfg.auth && "prefix" in cfg.auth) ? cfg.auth.prefix : "";
-    modelsArea.value = (cfg.models || []).join("\n");
-    visionInput.value = (cfg.vision || []).join(", ");
+    const legacyVision = new Set(Array.isArray(cfg.vision) ? cfg.vision : []);
+    const legacyContext = cfg.model_context && typeof cfg.model_context === "object" ? cfg.model_context : {};
+    const legacyReasoning = (mid) => {
+      const params = (cfg.model_params || {})[mid];
+      const value = params && typeof params === "object" ? (params.reasoning_effort || params.reasoning || "") : "";
+      return ["none", "low", "medium", "high"].includes(String(value).toLowerCase()) ? String(value).toLowerCase() : "";
+    };
+    const entries = Array.isArray(cfg.models) ? cfg.models : [];
+    modelRows = entries.map((entry) => {
+      if (typeof entry === "string") {
+        return { id: entry, context: legacyContext[entry] ? formatCapacityText(legacyContext[entry]) : "", output: "",
+                 vision: legacyVision.has(entry), reasoning: legacyReasoning(entry), enabled: true };
+      }
+      const id = String(entry.id || "");
+      return { id, context: entry.context ? formatCapacityText(entry.context)
+                 : (legacyContext[id] ? formatCapacityText(legacyContext[id]) : ""),
+               output: entry.max_output ? formatCapacityText(entry.max_output) : "",
+               vision: entry.vision === true || legacyVision.has(id),
+               reasoning: entry.reasoning || legacyReasoning(id), enabled: true };
+    });
+    for (const id of legacyVision) {
+      if (!modelRows.some((row) => row.id === id)) {
+        modelRows.push({ id, context: "", output: "", vision: true, reasoning: legacyReasoning(id), enabled: true });
+      }
+    }
+    renderRows();
     headersArea.value = JSON.stringify(cfg.headers || {}, null, 2);
     paramsArea.value = JSON.stringify(cfg.params || {}, null, 2);
-    modelParamsArea.value = JSON.stringify(cfg.model_params || {}, null, 2);
-    contextArea.value = JSON.stringify(cfg.model_context || {}, null, 2);
     budgetInput.value = String(cfg.input_budget || 24000);
     noKeyBox.checked = !!cfg.no_key;
     noteInput.value = cfg.note || "";
@@ -504,19 +564,36 @@ function customProvidersBox(status, configs) {
   const collect = () => {
     const headers = parseJson(headersArea.value, "заголовки");
     const params = parseJson(paramsArea.value, "параметры");
-    const modelParams = parseJson(modelParamsArea.value, "параметры моделей");
-    const context = parseJson(contextArea.value, "контекст моделей");
-    if (!headers || !params || !modelParams || !context) return null;
+    if (!headers || !params) return null;
     const id = (editing.id || idInput.value || nameInput.value || "").trim().toLowerCase()
       .replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32);
     const authHeader = authHeaderInput.value.trim();
     const auth = authHeader ? { header: authHeader, prefix: authPrefixInput.value } : {};
+    const models = [];
+    const seen = new Set();
+    for (const row of modelRows) {
+      if (!row.enabled) continue;
+      const model = String(row.id || "").trim();
+      if (!model) continue;
+      if (seen.has(model)) { toast(("Модель повторяется: ") + model, "error"); return null; }
+      const context = parseCapacityText(row.context);
+      const output = parseCapacityText(row.output);
+      if (Number.isNaN(context) || Number.isNaN(output) || (context !== undefined && context <= 0)
+          || (output !== undefined && output <= 0)) {
+        toast(("Контекст и выход: положительное число, 128K или 1M"), "error");
+        return null;
+      }
+      const entry = { id: model };
+      if (context) entry.context = context;
+      if (output) entry.max_output = output;
+      if (row.vision) entry.vision = true;
+      if (row.reasoning) entry.reasoning = row.reasoning;
+      seen.add(model);
+      models.push(entry);
+    }
     return {
       id, name: nameInput.value.trim(), kind: kindSelect.value, base: baseInput.value.trim(),
-      auth,
-      models: modelsArea.value.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean),
-      vision: visionInput.value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean),
-      headers, params, model_params: modelParams, model_context: context,
+      auth, models, headers, params,
       input_budget: Number(budgetInput.value) || 24000, no_key: noKeyBox.checked, note: noteInput.value.trim(),
     };
   };
@@ -541,8 +618,17 @@ function customProvidersBox(status, configs) {
     const r = await core.try("router.custom_probe", { data, secret: keyInput.value.trim() }, 60000);
     if (!r || r.ok === false) { network.textContent = (r && r.error) || "Не удалось получить модели"; return; }
     const names = Array.isArray(r.models) ? r.models : [];
-    if (names.length) modelsArea.value = names.join("\n");
-    network.textContent = ("Моделей получено: ") + names.length + (names.length ? ". Проверьте список и сохраните." : ". Введите id моделей вручную.");
+    const existing = new Set(modelRows.map((row) => row.id));
+    let added = 0;
+    for (const model of names) {
+      if (existing.has(model)) continue;
+      modelRows.push({ id: model, context: "", output: "", vision: false, reasoning: "", enabled: true });
+      added += 1;
+    }
+    renderRows();
+    network.textContent = ("Моделей получено: ") + names.length
+      + (added ? (". Добавлено новых: " + added) : ". Новых моделей нет.")
+      + (names.length ? " Проверьте строки и сохраните." : " Введите id моделей вручную.");
   };
   const remove = async () => {
     if (!editing.id) return;
@@ -569,7 +655,7 @@ function customProvidersBox(status, configs) {
     : [el("div", { class: "empty" }, ("Своих провайдеров пока нет"))];
   return el("section", { class: "box" },
     el("h3", {}, ("Свои провайдеры")),
-    el("p", { class: "mut small" }, ("Любая OpenAI-совместимая (Chat Completions) или Anthropic-совместимая (Messages) конечная точка: локальный сервер, шлюз или прокси. Ключ хранится в хранилище ключей; заголовки, параметры провайдера и параметры отдельных моделей — в настройках.")),
+    el("p", { class: "mut small" }, ("Любая OpenAI-совместимая (Chat Completions) или Anthropic-совместимая (Messages) конечная точка: локальный сервер, шлюз или прокси. Ключ хранится в хранилище ключей; заголовки и параметры провайдера — в настройках.")),
     ...cards,
     el("div", { class: "setrow" }, el("span", { class: "k" }, ("Редактор")), el("span", { class: "mut small" }, ("ID менять нельзя; для нового провайдера заполните название."))),
     field(("ID"), idInput, "латиница, цифры, - и _"),
@@ -579,12 +665,18 @@ function customProvidersBox(status, configs) {
     field(("Ключ API"), keyInput),
     field(("Заголовок ключа"), authHeaderInput, "только если провайдер ждёт ключ в нестандартном заголовке"),
     field(("Префикс ключа"), authPrefixInput, 'обычно "Bearer " для OpenAI и пусто для Anthropic'),
-    field(("Модели"), modelsArea, "кнопка «Получить модели» заполнит список"),
-    field(("Модели зрения"), visionInput),
+    el("div", { class: "setrow" }, el("span", { class: "k" }, ("Модели")),
+      el("div", { class: "grow" },
+        el("div", { class: "row2" },
+          el("button", { class: "btn ghost", onclick: () => {
+            modelRows.push({ id: "", context: "", output: "", vision: false, reasoning: "", enabled: true });
+            renderRows();
+          } }, ("Добавить модель")),
+          el("button", { class: "btn", onclick: fetchModels }, ("Получить модели"))),
+        el("div", { class: "mut small" }, ("Ёмкости — в токенах: 128, 128K или 1M. «Размышления» — глубина reasoning или «Нет».")),
+        rowsBox)),
     field(("Заголовки (JSON)"), headersArea),
     field(("Параметры провайдера (JSON)"), paramsArea, "уходят в тело каждого запроса"),
-    field(("Параметры моделей (JSON)"), modelParamsArea, '{"модель": {"ключ": значение}}'),
-    field(("Контекст моделей (JSON)"), contextArea, '{"модель": 128000}'),
     field(("Бюджет ввода, токенов"), budgetInput),
     field(("Без ключа"), el("label", { class: "switch" }, noKeyBox, el("i")), "локальные серверы без авторизации"),
     field(("Заметка"), noteInput),

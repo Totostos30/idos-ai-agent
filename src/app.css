@@ -700,3 +700,12 @@ input:-webkit-autofill, textarea:-webkit-autofill { -webkit-text-fill-color: var
 .editor-grid.region-now { grid-auto-rows:minmax(48px,1fr); background-size:calc((100% + 8px)/12) var(--editor-row-step,56px); }
 .editor-grid:is(.region-now, .region-tools) .editor-cell { border:0; outline:1px solid transparent; outline-offset:-1px; }
 .editor-grid:is(.region-now, .region-tools) .editor-cell:hover, .editor-grid:is(.region-now, .region-tools) .editor-cell.selected { outline-color:var(--accent); }
+
+/* Редактор моделей своего провайдера: строка = модель, её ёмкости и возможности. */
+.model-rows { display:flex; flex-direction:column; gap:6px; margin:8px 0 2px; }
+.model-head, .model-row { display:grid; grid-template-columns:34px minmax(150px,1fr) 86px 86px 74px 124px 28px; gap:6px; align-items:center; }
+.model-head { padding:0 2px; }
+.model-row .field { width:100%; min-width:0; padding:5px 8px; font-size:12px; }
+.model-row .switch { margin:0; }
+.model-vision { display:flex; align-items:center; gap:4px; font-size:12px; color:var(--mut); white-space:nowrap; }
+.model-vision input { accent-color:var(--accent); }

@@ -302,6 +302,75 @@ def _json_object(value: Any, what: str, max_keys: int = 100) -> dict:
     return value
 
 
+def _reasoning_level(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    aliases = {"": "", "off": "none", "none": "none", "minimal": "low", "low": "low",
+               "medium": "medium", "high": "high", "max": "high"}
+    if text not in aliases:
+        raise ValueError("глубина размышлений: none, low, medium или high")
+    return aliases[text]
+
+
+def _capacity(value: Any, what: str, limit: int) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        tokens = int(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{what}: целое число токенов") from None
+    if tokens <= 0:
+        raise ValueError(f"{what}: должно быть больше нуля")
+    return min(tokens, limit)
+
+
+def _model_entries(raw: Any, vision_legacy: list[str], context_legacy: dict[str, int],
+                   params_legacy: dict[str, Any]) -> list[dict[str, Any]]:
+    """models: ["id"] | [{"id", "context", "max_output", "vision", "reasoning"}] → normalized rows."""
+    if raw is None:
+        raw = []
+    if isinstance(raw, str):
+        raw = raw.split()
+    if not isinstance(raw, list):
+        raise ValueError("модели: нужен список")
+    entries: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in raw:
+        if isinstance(item, str):
+            item = {"id": item}
+        if not isinstance(item, dict):
+            raise ValueError("модели: каждая запись — строка или объект")
+        model = str(item.get("id") or "").strip()
+        if not model or not CUSTOM_MODEL_RE.fullmatch(model):
+            raise ValueError(f"модели: некорректный id «{model[:60]}»")
+        if model in seen:
+            raise ValueError(f"модели: повтор «{model[:60]}»")
+        seen.add(model)
+        entry: dict[str, Any] = {"id": model}
+        name = str(item.get("name") or "").strip()
+        if name:
+            entry["name"] = name[:120]
+        context = _capacity(item.get("context"), f"контекст модели «{model[:60]}»", 2_000_000)
+        if context is None and model in context_legacy:
+            context = context_legacy[model]
+        if context is not None:
+            entry["context"] = context
+        max_output = _capacity(item.get("max_output"), f"выход модели «{model[:60]}»", 1_000_000)
+        if max_output is not None:
+            entry["max_output"] = max_output
+        if item.get("vision") is True or model in vision_legacy:
+            entry["vision"] = True
+        reasoning = _reasoning_level(item.get("reasoning", ""))
+        if not reasoning and isinstance(params_legacy.get(model), dict):
+            reasoning = _reasoning_level(params_legacy[model].get("reasoning_effort", ""))
+        if reasoning:
+            entry["reasoning"] = reasoning
+        entries.append(entry)
+    for model in vision_legacy:
+        if model not in seen:
+            entries.append({"id": model, "vision": True})
+    return entries
+
+
 def custom_provider(provider_id: str, config: Any) -> dict[str, Any]:
     """Validate a user-defined provider and return its runtime info.
 
@@ -341,16 +410,12 @@ def custom_provider(provider_id: str, config: Any) -> dict[str, Any]:
     prefix = str(auth.get("prefix") if "prefix" in auth else ("Bearer " if kind == "openai" else ""))
     if not header or any(ch in header for ch in "\r\n:"):
         raise ValueError("авторизация: некорректный заголовок")
-    models = _custom_models(config.get("models"), "модели")
-    vision = _custom_models(config.get("vision"), "модели зрения")
-    for item in vision:
-        if item not in models:
-            models.append(item)
     try:
         budget = int(config.get("input_budget") or 24000)
     except (TypeError, ValueError):
         raise ValueError("бюджет ввода: целое число токенов") from None
     budget = max(1000, min(2_000_000, budget))
+    vision_legacy = _custom_models(config.get("vision"), "модели зрения")
     model_params = _json_object(config.get("model_params"), "параметры моделей", 200)
     for key, value in model_params.items():
         if value is not None and not isinstance(value, dict):
@@ -364,10 +429,14 @@ def custom_provider(provider_id: str, config: Any) -> dict[str, Any]:
         if tokens <= 0:
             raise ValueError(f"контекст модели «{str(key)[:60]}»: должно быть больше нуля")
         model_context[str(key)] = min(tokens, 2_000_000)
+    entries = _model_entries(config.get("models"), vision_legacy, model_context, model_params)
+    models = [entry["id"] for entry in entries]
+    vision = [entry["id"] for entry in entries if entry.get("vision")]
     return {
         "id": pid, "name": name, "kind": kind, "base": base, "chat_path": chat_path,
         "models_path": models_path, "headers": headers, "auth": {"header": header, "prefix": prefix},
-        "models": models, "vision": vision,
+        "models": models, "vision": vision, "model_entries": entries,
+        "model_info": {entry["id"]: entry for entry in entries},
         "params": _json_object(config.get("params"), "параметры провайдера", 100),
         "model_params": model_params, "model_context": model_context, "input_budget": budget,
         "max_tokens_param": "max_tokens",

@@ -119,6 +119,29 @@ class CustomProviderConfigTest(unittest.TestCase):
         self.assertEqual(info["auth"]["header"], "x-api-key")
         self.assertEqual(info["auth"]["prefix"], "")
 
+    def test_model_objects_and_reasoning(self):
+        info = providers.custom_provider("gw", {
+            "base": "https://gw.example/v1",
+            "models": [{"id": "m1", "name": "Умная", "context": 128000, "max_output": 8000,
+                        "vision": True, "reasoning": "high"},
+                       {"id": "m2", "reasoning": "off"}],
+        })
+        self.assertEqual(info["models"], ["m1", "m2"])
+        self.assertEqual(info["vision"], ["m1"])
+        first = info["model_info"]["m1"]
+        self.assertEqual((first["context"], first["max_output"], first["reasoning"]), (128000, 8000, "high"))
+        self.assertEqual(first["name"], "Умная")
+        self.assertEqual(info["model_info"]["m2"]["reasoning"], "none")
+        self.assertEqual(info["model_entries"][1], {"id": "m2", "reasoning": "none"})
+
+    def test_model_capacity_and_reasoning_validation(self):
+        for models in ([{"id": "m", "reasoning": "extreme"}],
+                       [{"id": "m", "context": 0}],
+                       [{"id": "m", "max_output": -5}],
+                       [{"id": "m"}, {"id": "m"}]):
+            with self.assertRaises(ValueError):
+                providers.custom_provider("gw", {"base": "https://gw.example/v1", "models": models})
+
     def test_rejects_bad_configs(self):
         for config in ({"base": "ftp://x"}, {"base": "https://x", "kind": "grpc"},
                        {"base": "https://x", "chat_path": "messages"}, {"base": ""},
@@ -270,6 +293,28 @@ class CustomRouterTest(unittest.TestCase):
         self.assertEqual(done.finish_reason, "stop")
         self.assertEqual(done.usage["total_tokens"], 10)
         self.assertEqual(Fake.seen[-1]["path"], "/anthropic/v1/messages")
+
+    def test_reasoning_and_output_cap(self):
+        self.settings.set("models.custom_providers", {
+            "gateway": {"name": "Шлюз", "base": f"{BASE}/openai/v1",
+                        "models": [{"id": "model-a", "reasoning": "high", "max_output": 100}]},
+        })
+        self.settings.set("models.active", "gateway:model-a")
+        self.chat()
+        body = Fake.seen[-1]["body"]
+        self.assertEqual(body["max_tokens"], 100)
+        self.assertEqual(body["reasoning_effort"], "high")
+
+    def test_anthropic_reasoning_budget(self):
+        self.settings.set("models.custom_providers", {
+            "claudegw": {"name": "Claude GW", "kind": "anthropic", "base": f"{BASE}/anthropic/v1",
+                         "models": [{"id": "claude-x", "reasoning": "high", "max_output": 20000}]},
+        })
+        self.settings.set("models.active", "claudegw:claude-x")
+        self.chat()
+        body = Fake.seen[-1]["body"]
+        self.assertEqual(body["thinking"], {"type": "enabled", "budget_tokens": 8192})
+        self.assertGreaterEqual(body["max_tokens"], 9216)
 
     def test_models_endpoint(self):
         names = asyncio.run(self.router.list_models("gateway"))
