@@ -32,7 +32,6 @@ export class Fluid {
     this.sag = 0;
     this.beads = [];
     this.spikes = new Float32Array(32);
-    this.lastDrip = 0;
     this.last = performance.now();
     this.frame = 0;
     this.loop = this.loop.bind(this);
@@ -49,18 +48,13 @@ export class Fluid {
     this._geoAt = 0;
   }
 
-  // Капли (успех/дождь) живут только на капсуле: в раскрытой панели-иконки их нет.
+  // Капли (успех/действие) живут только на капсуле: в раскрытой панели-иконки их нет.
   bead(strength = 1) {
     if (!this.get().pill) return;
     if (this.beads.length > 6) return;
     const waves = this.get().waves || {};
     const radius = Math.max(1, Math.min(8, Number(waves.success_drop_size ?? BEAD_R)));
-    this.beads.push({ x: 0.5, y: 0, vy: 0, r: radius * strength, age: 0, small: false });
-  }
-
-  drip(radius = 1.9) {
-    if (!this.get().pill) return;
-    this.beads.push({ x: 0.22 + Math.random() * 0.56, y: 0, vy: 0, r: radius, age: 0, small: true });
+    this.beads.push({ x: 0.5, y: 0, vy: 0, r: radius * strength, age: 0 });
   }
 
   quiet(st) {
@@ -170,17 +164,11 @@ export class Fluid {
       this.spikes[i] += (target - this.spikes[i]) * (target > this.spikes[i] ? musicAttack : musicRelease) * dt;
     }
 
-    const rainInterval = Math.max(1, Math.min(12, Number(waves.rain_interval_s ?? 4))) * 1000;
-    if (!reducedMotion && waves.rain_enabled !== false && st.rain && now - this.lastDrip > rainInterval * (0.65 + Math.random() * 0.7)) {
-      this.lastDrip = now;
-      this.drip(Math.max(0.8, Math.min(4, Number(waves.rain_drop_size ?? 1.9))));
-    }
-
     const necks = [];
     for (const d of this.beads) {
       d.age += dt / 60;
-      const grow = d.small ? 0.25 : 0.4;
-      if (d.age < grow) necks.push([d.x * W, (d.age / grow) * (d.small ? 5 : 9), d.small ? 5 : 8]);
+      const grow = 0.4;
+      if (d.age < grow) necks.push([d.x * W, (d.age / grow) * 9, 8]);
       else { d.vy += 0.32 * dt; d.y += d.vy * dt; }
     }
     this.beads = this.beads.filter((d) => d.y < H + 10);
@@ -226,12 +214,12 @@ export class Fluid {
       ctx.restore();
     }
     for (const d of this.beads) {
-      if (d.y <= 0 && d.age < (d.small ? 0.25 : 0.4)) continue;
+      if (d.y <= 0 && d.age < 0.4) continue;
       ctx.beginPath();
       const stretch = 1 + Math.min(0.5, d.vy * 0.05);
       ctx.ellipse(d.x * W, 6 + d.y, d.r, d.r * stretch, 0, 0, Math.PI * 2);
       ctx.globalAlpha = Math.max(0, 1 - d.y / H);
-      ctx.fillStyle = d.small ? st.rainColor : st.bg;
+      ctx.fillStyle = st.bg;
       ctx.fill();
       ctx.globalAlpha = 1;
     }

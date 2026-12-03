@@ -728,7 +728,7 @@ function waveSettingsBox(cfg) {
     music_peak_count: 32, music_peak_width: 0.3, music_attack: 0.55, music_release: 0.18,
     ambient_amplitude: 1, ambient_speed: 1,
     cursor_enabled: true, cursor_strength: 11, away_sag_enabled: true,
-    away_sag_strength: 7, rain_enabled: true, rain_interval_s: 4, rain_drop_size: 1.9, success_drop_size: 3.4,
+    away_sag_strength: 7, success_drop_size: 3.4,
     lip_breath_enabled: true, lip_breath_period_s: 2.4, respect_reduced_motion: false,
   }, cfg.island && cfg.island.waves || {});
   const box = el("section", { class: "box wave-settings" });
@@ -784,9 +784,6 @@ function waveSettingsBox(cfg) {
     range(("Высота реакции на курсор"), "cursor_strength", 0, 24, 1),
     toggle(("Провисание, когда пользователя нет"), "away_sag_enabled"),
     range(("Сила провисания"), "away_sag_strength", 0, 18, 1),
-    toggle(("Дождевые капли"), "rain_enabled"),
-    range(("Средний интервал дождевых капель"), "rain_interval_s", 1, 12, 0.5, " с"),
-    range(("Размер дождевых капель"), "rain_drop_size", 0.8, 4, 0.1, " px"),
     range(("Размер капли успешного действия"), "success_drop_size", 1, 8, 0.1, " px"),
     subhead(("Анимация полоски")),
     toggle(("Пульсация полоски при музыке"), "lip_breath_enabled"),

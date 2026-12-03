@@ -40,7 +40,7 @@
 | `core/api.py` | 548 | Methods the island UI calls over the core WebSocket ({id, method, params} → {id, result  |
 | `core/app.py` | 220 | Wires the IDOS core together and runs it. |
 | `core/bus.py` | 109 | In-process event bus. Core modules emit events; the WebSocket server forwards them to th |
-| `core/config.py` | 583 | Paths, settings and runtime info for the IDOS core. |
+| `core/config.py` | 579 | Paths, settings and runtime info for the IDOS core. |
 | `core/db.py` | 143 | SQLite storage (WAL) for chats, memory, clipboard history, notes, reminders and the acti |
 | `core/demo.py` | 79 | Демо-сцены для проверки интерфейса без Windows и ключей: музыка, текст песни, агент, кар |
 | `core/features/__init__.py` | 71 | Island features in the core: clipboard history, notes and reminders, media with lyrics,  |
@@ -117,8 +117,8 @@
 | `src-tauri/src/main.rs` | 892 | Эйдос (IDOS) — оболочка Tauri 2. |
 | `src-tauri/tauri.conf.json` | 29 | конфиг Tauri: окна, devUrl, CSP, бандл |
 | `src/app.css` | 703 | Главное окно: тот же визуальный язык, что и у острова: чёрный фон, скругления, мягкие пр |
-| `src/app.js` | 1269 | Главное окно Эйдоса: диалоги, память, ключи и модели, инструменты/скиллы/MCP, настройки. |
-| `src/fluid.js` | 325 | Жидкий край острова в духе Island: капсула «из феррожидкости». |
+| `src/app.js` | 1265 | Главное окно Эйдоса: диалоги, память, ключи и модели, инструменты/скиллы/MCP, настройки. |
+| `src/fluid.js` | 312 | Жидкий край острова в духе Island: капсула «из феррожидкости». |
 | `src/icons.js` | 92 | Monoline SVG-иконки (гайдбук §3): сетка 24, stroke 1.7, currentColor, без эмодзи. |
 | `src/island-actions.js` | 37 | Small state transitions shared by the island and regression tests. |
 | `src/island-design.js` | 37 | Only presentation settings travel with a shared design. |
@@ -127,7 +127,7 @@
 | `src/island-motion.js` | 7 | Timer events use epoch milliseconds; persisted snapshots use epoch seconds. |
 | `src/island-panel.js` | 31 | размеры и ресайз раскрытой панели островка |
 | `src/island.css` | 731 | Остров Эйдоса: чёрная «жидкая» капсула в стиле Dynamic Island с пружинными переходами. |
-| `src/island.js` | 2175 | Остров Эйдоса: «живая» капсула сверху экрана, которая перетекает между состояниями: |
+| `src/island.js` | 2183 | Остров Эйдоса: «живая» капсула сверху экрана, которая перетекает между состояниями: |
 | `src/main.js` | 16 | Точка входа: один фронтенд на три окна — остров (island), главное окно (main / app) и вы |
 | `src/nous.js` | 247 | Знак Νοῦς (гайдбук §12): морфинг-движок состояний агента. |
 | `src/parts.js` | 126 | Каталог настраиваемых частей островка. Общий для островка (режим «✎ Настроить») и окна н |

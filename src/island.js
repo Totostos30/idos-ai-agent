@@ -1811,7 +1811,7 @@ export function mountIsland() {
       idle: m === "idle",
       accent: (waves.color || cs.getPropertyValue("--accent") || "#7c8cff").trim(), bg: cs.backgroundColor,
       scrolling: smoothScrolls.size > 0,
-      rainColor: "rgba(150,190,255,0.9)", away: S.away, rain: S.weather && ["rain", "sleet", "thunder", "snow"].includes(S.weather.kind),
+      away: S.away,
     };
   }, wideDrops);
   // Курсор: батчим через rAF (один проход на кадр вместо шторма на каждый mousemove),
