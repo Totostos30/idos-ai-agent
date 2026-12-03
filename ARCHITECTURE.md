@@ -46,6 +46,8 @@ Frontend (Vite/JavaScript) ── WebSocket RPC/events ── Python CoreServer
 
 Поиск в интернете (только через Алису), сессия, первый вход и селекторы описаны в [docs/ALICE_SEARCH.md](docs/ALICE_SEARCH.md).
 
+Появление островка (окно, первый кадр, показ/скрытие, раскрытие панели) и все тайминги — в [docs/ISLAND_APPEARANCE.md](docs/ISLAND_APPEARANCE.md).
+
 ## Жизненный цикл
 
 1. `Start-IDOS.ps1` задаёт корень проекта; при наличии `tools\gigastt\bin\gigastt.exe` и свободного порта запускает локальное распознавание речи.
