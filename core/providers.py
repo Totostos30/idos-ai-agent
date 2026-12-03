@@ -5,6 +5,7 @@ import email.utils
 import fnmatch
 import json
 import logging
+import math
 import re
 import time
 from datetime import datetime
@@ -236,6 +237,21 @@ def _capacity(value: Any, what: str, limit: int) -> int | None:
     return min(tokens, limit)
 
 
+def _price(value: Any, what: str) -> float | None:
+    """USD per 1000 tokens; empty means "not set"."""
+    if value is None or value == "":
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{what}: число долларов за 1000 токенов") from None
+    if not math.isfinite(number) or number < 0:
+        raise ValueError(f"{what}: не может быть отрицательной")
+    if number > 100_000:
+        raise ValueError(f"{what}: слишком большая цена")
+    return number
+
+
 def _model_entries(raw: Any, vision_legacy: list[str], context_legacy: dict[str, int],
                    params_legacy: dict[str, Any]) -> list[dict[str, Any]]:
     """models: ["id"] | [{"id", "context", "max_output", "vision", "reasoning"}] → normalized rows."""
@@ -270,6 +286,12 @@ def _model_entries(raw: Any, vision_legacy: list[str], context_legacy: dict[str,
         max_output = _capacity(item.get("max_output"), f"выход модели «{model[:60]}»", 1_000_000)
         if max_output is not None:
             entry["max_output"] = max_output
+        price_in = _price(item.get("price_in"), f"вход модели «{model[:60]}»")
+        if price_in is not None:
+            entry["price_in"] = price_in
+        price_out = _price(item.get("price_out"), f"выход модели «{model[:60]}»")
+        if price_out is not None:
+            entry["price_out"] = price_out
         if item.get("vision") is True or model in vision_legacy:
             entry["vision"] = True
         reasoning = _reasoning_level(item.get("reasoning", ""))
@@ -369,6 +391,8 @@ def custom_provider(provider_id: str, config: Any) -> dict[str, Any]:
         "model_cache": model_cache, "models_updated_at": models_updated_at,
         "params": _json_object(config.get("params"), "параметры провайдера", 100),
         "model_params": model_params, "model_context": model_context, "input_budget": budget,
+        "price_in": _price(config.get("price_in"), "вход провайдера"),
+        "price_out": _price(config.get("price_out"), "выход провайдера"),
         "max_tokens_param": "max_tokens",
         "no_key": bool(config.get("no_key")), "free": False, "paid": False, "keys_url": "",
         "note": str(config.get("note") or "")[:500], "custom": True,

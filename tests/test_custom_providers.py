@@ -81,7 +81,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         events = [{"model": "model-a", "choices": [{"delta": {"content": "Привет"}}]},
                   {"model": "model-a", "choices": [{"delta": {"content": "!"}}]},
-                  {"model": "model-a", "choices": [{"delta": {}, "finish_reason": "stop"}], "usage": {"total_tokens": 12}}]
+                  {"model": "model-a", "choices": [{"delta": {}, "finish_reason": "stop"}],
+                   "usage": {"prompt_tokens": 7, "completion_tokens": 5, "total_tokens": 12}}]
         self._send(200, sse(events) + b"data: [DONE]\n\n", "text/event-stream")
 
 
@@ -111,6 +112,16 @@ class CustomProviderConfigTest(unittest.TestCase):
         self.assertEqual(info["auth"]["header"], "Authorization")
         self.assertEqual(info["auth"]["prefix"], "Bearer ")
         self.assertTrue(info["custom"])
+
+    def test_prices_are_validated(self):
+        info = providers.custom_provider("gateway", {
+            "base": "https://gw.example/v1", "price_in": 0.5, "price_out": 1.5,
+            "models": [{"id": "m1", "price_in": 0.1, "price_out": 0}]})
+        self.assertEqual((info["price_in"], info["price_out"]), (0.5, 1.5))
+        self.assertEqual((info["model_info"]["m1"]["price_in"], info["model_info"]["m1"]["price_out"]), (0.1, 0.0))
+        for bad in ({"price_in": -1}, {"price_out": "abc"}, {"models": [{"id": "m", "price_in": 1e9}]}):
+            with self.assertRaises(ValueError):
+                providers.custom_provider("gateway", {"base": "https://gw.example/v1", **bad})
 
     def test_model_cache_is_validated(self):
         info = providers.custom_provider("gateway", {"base": "https://gw.example/v1",
@@ -349,6 +360,28 @@ class CustomRouterTest(unittest.TestCase):
         self.assertEqual(names, ["model-a", "model-b"])
         self.assertEqual(Fake.seen[-1]["path"], "/openai/v1/models")
         self.assertEqual(Fake.seen[-1]["key"], "Bearer " + OPENAI_KEY)
+
+    def test_usage_cost_model_prices(self):
+        self.settings.set("models.custom_providers", {"gateway": {
+            "name": "Шлюз", "base": f"{BASE}/openai/v1", "price_in": 2, "price_out": 3,
+            "models": [{"id": "model-a", "price_in": 0.5, "price_out": 1.0}]}})
+        self.settings.set("models.active", "gateway:model-a")
+        self.chat()
+        bucket = self.router.status()["accounts"][0]["buckets"]["model-a"]
+        self.assertEqual((bucket["prompt_today"], bucket["completion_today"]), (7, 5))
+        self.assertAlmostEqual(bucket["cost_today"], 0.0085, places=6)
+        usage = self.router.status()["usage"]["gateway"]
+        self.assertEqual(usage["tokens_today"], 12)
+        self.assertAlmostEqual(usage["cost_today"], 0.0085, places=6)
+
+    def test_usage_cost_provider_fallback(self):
+        self.settings.set("models.custom_providers", {"gateway": {
+            "name": "Шлюз", "base": f"{BASE}/openai/v1", "price_in": 2, "price_out": 3,
+            "models": [{"id": "model-a"}]}})
+        self.settings.set("models.active", "gateway:model-a")
+        self.chat()
+        bucket = self.router.status()["accounts"][0]["buckets"]["model-a"]
+        self.assertAlmostEqual(bucket["cost_today"], 0.029, places=6)
 
     def test_refresh_models_cache_and_delta(self):
         started = time.time()

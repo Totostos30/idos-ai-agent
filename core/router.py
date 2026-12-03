@@ -66,6 +66,9 @@ class Bucket:
     last_error: str = ""
     used_today: int = 0
     tokens_today: int = 0
+    prompt_today: int = 0
+    completion_today: int = 0
+    cost_today: float = 0.0
     day: str = ""
     too_large: int = 0  # smallest request (tokens) rejected as too large
     limit_kind: str = ""  # last 429 kind: TPD / RPD / TPM / RPM
@@ -76,6 +79,7 @@ class Bucket:
     def roll(self, today: str) -> None:
         if self.day != today:
             self.day, self.used_today, self.tokens_today = today, 0, 0
+            self.prompt_today, self.completion_today, self.cost_today = 0, 0, 0.0
 
     def wait(self, need: int, now: float) -> float:
         """0 = usable now, inf = can never take a request this big, otherwise seconds to wait."""
@@ -600,8 +604,18 @@ class Router:
             self._apply_headers(bucket, exc.headers)
             raise
         self._apply_headers(bucket, response_headers)
+        usage = completion.usage or {}
+        prompt_tokens = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
+        completion_tokens = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
         bucket.used_today += 1
-        bucket.tokens_today += int((completion.usage or {}).get("total_tokens") or 0)
+        bucket.tokens_today += int(usage.get("total_tokens") or 0)
+        bucket.prompt_today += prompt_tokens
+        bucket.completion_today += completion_tokens
+        price_in = entry.get("price_in") if entry.get("price_in") is not None else info.get("price_in")
+        price_out = entry.get("price_out") if entry.get("price_out") is not None else info.get("price_out")
+        if prompt_tokens or completion_tokens:
+            bucket.cost_today += (prompt_tokens / 1000.0) * float(price_in or 0)
+            bucket.cost_today += (completion_tokens / 1000.0) * float(price_out or 0)
         bucket.last_error = ""
         bucket.cooldown_until = 0.0
         completion.spec, completion.provider, completion.account = spec, provider, account.label
@@ -1046,7 +1060,10 @@ class Router:
                                "limit_tokens": b.limit_tokens, "reset_tokens_in": left(b.reset_tokens_at),
                                "cooldown_in": left(b.cooldown_until) or 0, "last_error": b.last_error,
                                "used_today": b.used_today if b.day == today else 0,
-                               "tokens_today": b.tokens_today if b.day == today else 0}
+                               "tokens_today": b.tokens_today if b.day == today else 0,
+                               "prompt_today": b.prompt_today if b.day == today else 0,
+                               "completion_today": b.completion_today if b.day == today else 0,
+                               "cost_today": round(b.cost_today, 6) if b.day == today else 0}
                        for model, b in account.buckets.items()}
             disabled = account.disabled(now)
             accounts.append({"id": account.id, "provider": account.provider, "label": account.label,
@@ -1055,7 +1072,19 @@ class Router:
                              "current": bool(self._last and self._last.get("account_id") == account.id),
                              "buckets": buckets})
         get = self.settings.get
-        return {"accounts": accounts, "providers": self.providers(), "chain": self.chain_for("agent"),
+        usage: dict[str, dict] = {}
+        for entry in accounts:
+            totals = usage.setdefault(entry["provider"], {"tokens_today": 0, "cost_today": 0.0})
+            for bucket in entry["buckets"].values():
+                totals["tokens_today"] += int(bucket.get("tokens_today") or 0)
+                totals["cost_today"] += float(bucket.get("cost_today") or 0)
+        totals = {key: {"tokens_today": value["tokens_today"], "cost_today": round(value["cost_today"], 6)}
+                  for key, value in usage.items()}
+        public = self.providers()
+        for provider_id, values in totals.items():
+            if provider_id in public:
+                public[provider_id].update(values)
+        return {"accounts": accounts, "providers": public, "usage": totals, "chain": self.chain_for("agent"),
                 "vision_chain": self.chain_for("vision"),
                 "active": get("models.active"), "fast": get("models.fast"), "vision": get("models.vision"),
                 "force": self.forced(), "auto_chain": self.chain_for("agent", auto=True),

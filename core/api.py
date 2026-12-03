@@ -283,7 +283,7 @@ def build_methods(app) -> dict[str, Callable[..., Any]]:
         info = provider_mod.custom_provider(provider_id, data)
         stored = {key: info[key] for key in ("name", "kind", "base", "chat_path", "models_path", "headers",
                                             "auth", "params", "input_budget", "no_key", "note",
-                                            "model_cache", "models_updated_at")}
+                                            "model_cache", "models_updated_at", "price_in", "price_out")}
         stored["models"] = info["model_entries"]
         return stored
 

@@ -347,6 +347,7 @@ function bucketLine(model, b) {
   return el("div", { class: "bucket" + (known ? "" : " no-lim") }, el("span", { class: "m" }, model),
     known ? el("span", { class: "bar" }, el("i", { style: { width: pct + "%", background: pct < 15 ? "var(--err)" : pct < 40 ? "var(--warn)" : "var(--ok)" } })) : null,
     el("span", { class: "n" }, known ? rem + " / " + lim + (" запр. · сегодня ") + (b.used_today || 0) : ("лимит неизвестен · сегодня ") + (b.used_today || 0)),
+    formatMoney(b.cost_today) ? el("span", { class: "mut small" }, (" · ") + formatMoney(b.cost_today)) : null,
     b.cooldown_in ? el("span", { class: "warn" }, ("пауза ") + b.cooldown_in + "с") : null);
 }
 
@@ -421,6 +422,16 @@ function formatCapacityText(tokens) {
   if (value % 1_000_000 === 0) return (value / 1_000_000) + "M";
   if (value % 1_000 === 0) return (value / 1_000) + "K";
   return String(value);
+}
+function parsePriceText(text) {
+  const raw = String(text == null ? "" : text).trim().replace(",", ".");
+  if (!raw) return undefined;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 ? value : NaN;
+}
+function formatMoney(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? "$" + number.toFixed(4) : "";
 }
 
 function customProvidersBox(status, configs) {
@@ -503,7 +514,8 @@ function customProvidersBox(status, configs) {
     }
     rowsBox.replaceChildren(
       el("div", { class: "model-head mut small" }, el("span", {}, "вкл"), el("span", {}, "id модели"),
-        el("span", {}, "контекст"), el("span", {}, "выход"), el("span", {}, "зрение"), el("span", {}, "размышления"), el("span")),
+        el("span", {}, "контекст"), el("span", {}, "выход"), el("span", {}, "вход $/1K"), el("span", {}, "выход $/1K"),
+        el("span", {}, "зрение"), el("span", {}, "размышления"), el("span")),
       ...items.map(({ row, index }) => el("div", { class: "model-row" },
         el("label", { class: "switch" }, el("input", { type: "checkbox", checked: row.enabled,
           onchange: (e) => { row.enabled = e.target.checked; } }), el("i")),
@@ -513,6 +525,10 @@ function customProvidersBox(status, configs) {
           oninput: (e) => { row.context = e.target.value; } }),
         el("input", { class: "field", value: row.output, placeholder: "8K", title: "Максимум выходных токенов",
           oninput: (e) => { row.output = e.target.value; } }),
+        el("input", { class: "field", value: row.price_in, placeholder: "0.15", title: "Цена входа, $ за 1000 токенов",
+          oninput: (e) => { row.price_in = e.target.value; } }),
+        el("input", { class: "field", value: row.price_out, placeholder: "0.60", title: "Цена выхода, $ за 1000 токенов",
+          oninput: (e) => { row.price_out = e.target.value; } }),
         el("label", { class: "model-vision", title: "Модель читает изображения" },
           el("input", { type: "checkbox", checked: row.vision,
             onchange: (e) => { row.vision = e.target.checked; } }), el("span", {}, "да")),
@@ -530,6 +546,8 @@ function customProvidersBox(status, configs) {
   const headersArea = area(2); headersArea.placeholder = '{"X-Org": "idos"}';
   const paramsArea = area(2); paramsArea.placeholder = '{"temperature": 0.2}';
   const budgetInput = el("input", { class: "field small", type: "number", min: "1000", step: "1000", value: "24000" });
+  const priceInInput = el("input", { class: "field small", type: "number", min: "0", step: "0.001", placeholder: "0.15" });
+  const priceOutInput = el("input", { class: "field small", type: "number", min: "0", step: "0.001", placeholder: "0.60" });
   const noKeyBox = el("input", { type: "checkbox" });
   const noteInput = el("input", { class: "field", placeholder: "заметка (необязательно)" });
 
@@ -557,24 +575,30 @@ function customProvidersBox(status, configs) {
     modelRows = entries.map((entry) => {
       if (typeof entry === "string") {
         return { id: entry, context: legacyContext[entry] ? formatCapacityText(legacyContext[entry]) : "", output: "",
-                 vision: legacyVision.has(entry), reasoning: legacyReasoning(entry), enabled: true };
+                 price_in: "", price_out: "", vision: legacyVision.has(entry),
+                 reasoning: legacyReasoning(entry), enabled: true };
       }
       const id = String(entry.id || "");
       return { id, context: entry.context ? formatCapacityText(entry.context)
                  : (legacyContext[id] ? formatCapacityText(legacyContext[id]) : ""),
                output: entry.max_output ? formatCapacityText(entry.max_output) : "",
+               price_in: entry.price_in != null ? String(entry.price_in) : "",
+               price_out: entry.price_out != null ? String(entry.price_out) : "",
                vision: entry.vision === true || legacyVision.has(id),
                reasoning: entry.reasoning || legacyReasoning(id), enabled: true };
     });
     for (const id of legacyVision) {
       if (!modelRows.some((row) => row.id === id)) {
-        modelRows.push({ id, context: "", output: "", vision: true, reasoning: legacyReasoning(id), enabled: true });
+        modelRows.push({ id, context: "", output: "", price_in: "", price_out: "", vision: true,
+                         reasoning: legacyReasoning(id), enabled: true });
       }
     }
     renderRows();
     headersArea.value = JSON.stringify(cfg.headers || {}, null, 2);
     paramsArea.value = JSON.stringify(cfg.params || {}, null, 2);
     budgetInput.value = String(cfg.input_budget || 24000);
+    priceInInput.value = cfg.price_in != null ? String(cfg.price_in) : "";
+    priceOutInput.value = cfg.price_out != null ? String(cfg.price_out) : "";
     noKeyBox.checked = !!cfg.no_key;
     noteInput.value = cfg.note || "";
     network.textContent = editing.id ? ("Редактируется: " + editing.id) : "Новый провайдер";
@@ -629,18 +653,34 @@ function customProvidersBox(status, configs) {
         toast(("Контекст и выход: положительное число, 128K или 1M"), "error");
         return null;
       }
+      const priceIn = parsePriceText(row.price_in);
+      const priceOut = parsePriceText(row.price_out);
+      if (Number.isNaN(priceIn) || Number.isNaN(priceOut)) {
+        toast(("Цены: неотрицательное число долларов за 1000 токенов"), "error");
+        return null;
+      }
       const entry = { id: model };
       if (context) entry.context = context;
       if (output) entry.max_output = output;
+      if (priceIn !== undefined) entry.price_in = priceIn;
+      if (priceOut !== undefined) entry.price_out = priceOut;
       if (row.vision) entry.vision = true;
       if (row.reasoning) entry.reasoning = row.reasoning;
       seen.add(model);
       models.push(entry);
     }
+    const providerPriceIn = parsePriceText(priceInInput.value);
+    const providerPriceOut = parsePriceText(priceOutInput.value);
+    if (Number.isNaN(providerPriceIn) || Number.isNaN(providerPriceOut)) {
+      toast(("Цены провайдера: неотрицательное число долларов за 1000 токенов"), "error");
+      return null;
+    }
     return {
       id, name: nameInput.value.trim(), kind: kindSelect.value, base: baseInput.value.trim(),
       auth, models, headers, params,
       input_budget: Number(budgetInput.value) || 24000, no_key: noKeyBox.checked, note: noteInput.value.trim(),
+      ...(providerPriceIn !== undefined ? { price_in: providerPriceIn } : {}),
+      ...(providerPriceOut !== undefined ? { price_out: providerPriceOut } : {}),
       ...(lastProbe ? { model_cache: lastProbe, models_updated_at: Date.now() / 1000 } : {}),
     };
   };
@@ -670,7 +710,8 @@ function customProvidersBox(status, configs) {
     let added = 0;
     for (const model of names) {
       if (existing.has(model)) continue;
-      modelRows.push({ id: model, context: "", output: "", vision: false, reasoning: "", enabled: true });
+      modelRows.push({ id: model, context: "", output: "", price_in: "", price_out: "", vision: false,
+                       reasoning: "", enabled: true });
       added += 1;
     }
     renderRows();
@@ -698,6 +739,8 @@ function customProvidersBox(status, configs) {
       el("span", { class: "mut small" }, (p.models || []).length ? (p.models.length + " мод.") : "модели не заданы"),
       p.models_updated_at ? el("span", { class: "mut small", title: ("Кэш discovery обновлён") },
         ("кэш: ") + (p.cached_models || 0) + " · " + new Date(p.models_updated_at * 1000).toLocaleDateString("ru-RU")) : null,
+      p.tokens_today ? el("span", { class: "tag" }, ("сегодня ") + p.tokens_today + " ток."
+        + (formatMoney(p.cost_today) ? (" · ") + formatMoney(p.cost_today) : "")) : null,
       el("span", { class: "grow" }),
       el("button", { class: "btn ghost", onclick: async () => {
         const r = await core.try("router.custom_refresh", { provider_id: id }, 60000);
@@ -740,7 +783,8 @@ function customProvidersBox(status, configs) {
           el("button", { class: "btn ghost", onclick: () => { modelRows.forEach((row) => { row.enabled = false; }); renderRows(); } }, ("Отключить все")),
           el("span", { class: "grow" }),
           el("button", { class: "btn ghost", onclick: () => {
-            modelRows.push({ id: "", context: "", output: "", vision: false, reasoning: "", enabled: true });
+            modelRows.push({ id: "", context: "", output: "", price_in: "", price_out: "", vision: false,
+                             reasoning: "", enabled: true });
             renderRows();
           } }, ("Добавить модель")),
           el("button", { class: "btn", onclick: fetchModels }, ("Получить модели"))),
@@ -755,6 +799,8 @@ function customProvidersBox(status, configs) {
         field(("Префикс ключа"), authPrefixInput, "пусто — стандартный для выбранного endpoint"),
         field(("Заголовки (JSON)"), headersArea),
         field(("Параметры провайдера (JSON)"), paramsArea, "уходят в тело каждого запроса"),
+        field(("Цена входа, $/1K"), priceInInput, "для моделей без своей цены"),
+        field(("Цена выхода, $/1K"), priceOutInput, "для моделей без своей цены"),
         field(("Без ключа"), el("label", { class: "switch" }, noKeyBox, el("i")), "локальные серверы без авторизации"))),
     network, actions);
 }
