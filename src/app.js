@@ -378,6 +378,8 @@ function customProvidersBox(status, configs) {
     el("option", { value: "anthropic" }, "Anthropic Messages"));
   const baseInput = el("input", { class: "field mono", placeholder: "https://gateway.example/v1" });
   const keyInput = el("input", { class: "field mono", type: "password", placeholder: "ключ API (хранится отдельно от настроек)" });
+  const authHeaderInput = el("input", { class: "field mono", placeholder: "заголовок ключа: по умолчанию Authorization или x-api-key" });
+  const authPrefixInput = el("input", { class: "field mono", placeholder: 'префикс: "Bearer " для OpenAI, пусто для Anthropic' });
   const modelsArea = area(5);
   modelsArea.placeholder = "по одной модели в строке";
   const visionInput = el("input", { class: "field", placeholder: "модели зрения через запятую" });
@@ -398,6 +400,8 @@ function customProvidersBox(status, configs) {
     kindSelect.value = cfg.kind || "openai";
     baseInput.value = cfg.base || "";
     keyInput.value = "";
+    authHeaderInput.value = (cfg.auth && cfg.auth.header) || "";
+    authPrefixInput.value = (cfg.auth && "prefix" in cfg.auth) ? cfg.auth.prefix : "";
     modelsArea.value = (cfg.models || []).join("\n");
     visionInput.value = (cfg.vision || []).join(", ");
     headersArea.value = JSON.stringify(cfg.headers || {}, null, 2);
@@ -421,8 +425,11 @@ function customProvidersBox(status, configs) {
     if (!headers || !params || !modelParams || !context) return null;
     const id = (editing.id || idInput.value || nameInput.value || "").trim().toLowerCase()
       .replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32);
+    const authHeader = authHeaderInput.value.trim();
+    const auth = authHeader ? { header: authHeader, prefix: authPrefixInput.value } : {};
     return {
       id, name: nameInput.value.trim(), kind: kindSelect.value, base: baseInput.value.trim(),
+      auth,
       models: modelsArea.value.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean),
       vision: visionInput.value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean),
       headers, params, model_params: modelParams, model_context: context,
@@ -485,6 +492,8 @@ function customProvidersBox(status, configs) {
     field(("Тип API"), kindSelect, "Chat Completions (OpenAI) или Messages (Anthropic)"),
     field(("Базовый URL"), baseInput, "например https://host/v1"),
     field(("Ключ API"), keyInput),
+    field(("Заголовок ключа"), authHeaderInput, "только если провайдер ждёт ключ в нестандартном заголовке"),
+    field(("Префикс ключа"), authPrefixInput, 'обычно "Bearer " для OpenAI и пусто для Anthropic'),
     field(("Модели"), modelsArea, "кнопка «Получить модели» заполнит список"),
     field(("Модели зрения"), visionInput),
     field(("Заголовки (JSON)"), headersArea),
