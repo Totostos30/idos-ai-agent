@@ -13,7 +13,9 @@ import logging
 from typing import Any, Callable
 
 from . import bus, config, stt
+from . import providers as provider_mod
 from .keystore import KeyStore
+from .router import RouterError
 from .tools import island
 
 log = logging.getLogger("idos.api")
@@ -128,17 +130,17 @@ def build_methods(app) -> dict[str, Callable[..., Any]]:
     # ------------------------------------------------------------------ keys and models
     @method("keys.list")
     async def keys_list(provider: str | None = None) -> list:
-        return [public_key(e) for e in keys.entries(provider)]
+        return [public_key(e) for e in keys.entries(provider, extra=tuple(router.custom_ids()))]
 
     @method("keys.add")
     async def keys_add(provider: str, secret: str, label: str = "") -> dict:
-        item = keys.add(provider, secret, label)
+        item = keys.add(provider, secret, label, extra=tuple(router.custom_ids()))
         keys_changed()
         return {**public_key(item), "masked": KeyStore.mask(str(secret).strip())}
 
     @method("keys.add_many")
     async def keys_add_many(provider: str, text: str) -> dict:
-        result = keys.add_many(provider, text)
+        result = keys.add_many(provider, text, extra=tuple(router.custom_ids()))
         keys_changed()
         return result
 
@@ -268,6 +270,60 @@ def build_methods(app) -> dict[str, Callable[..., Any]]:
     @method("router.models")
     async def models(provider: str) -> list:
         return await router.list_models(provider)
+
+    def _custom_config(data: dict) -> tuple[str, dict]:
+        raw = dict(data or {})
+        provider_id = str(raw.pop("id", "") or "").strip().lower()
+        info = provider_mod.custom_provider(provider_id, raw)
+        stored = {key: info[key] for key in ("name", "kind", "base", "chat_path", "models_path", "headers",
+                                            "auth", "models", "vision", "params", "model_params", "model_context",
+                                            "input_budget", "no_key", "note")}
+        return provider_id, stored
+
+    @method("router.custom_probe")
+    async def custom_probe(data: dict, secret: str = "") -> dict:
+        """Fetch models for an unsaved provider description (used before saving the form)."""
+        try:
+            provider_id, _ = _custom_config(data)
+            raw = dict(data or {})
+            raw.pop("id", None)
+            info = provider_mod.custom_provider(provider_id, raw)
+            stored = [e for e in keys.entries(extra=(provider_id,)) if e["provider"] == provider_id]
+            token = str(secret or "").strip() or (stored[0]["secret"] if stored else "")
+            if not token and not info.get("no_key"):
+                return {"ok": False, "error": "укажите ключ API, чтобы получить список моделей"}
+            names = await router.probe_provider(info, token)
+            return {"ok": True, "models": names, "count": len(names)}
+        except (ValueError, RouterError) as exc:  # noqa: BLE001 - shown as a toast
+            return {"ok": False, "error": str(exc)}
+
+    @method("router.custom_save")
+    async def custom_save(data: dict) -> dict:
+        try:
+            provider_id, stored = _custom_config(data)
+            settings.set(f"models.custom_providers.{provider_id}", stored)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        state = keys_changed()
+        return {"ok": True, "id": provider_id, "provider": (state.get("providers") or {}).get(provider_id)}
+
+    @method("router.custom_delete")
+    async def custom_delete(provider_id: str) -> dict:
+        provider_id = str(provider_id or "").strip().lower()
+        table = dict(settings.get("models.custom_providers") or {})
+        if provider_id not in table:
+            return {"ok": False, "error": "свой провайдер не найден"}
+        table.pop(provider_id, None)
+        settings.set("models.custom_providers", table)
+        prefix = provider_id + ":"
+        for key in ("models.active", "models.fast", "models.vision", "models.force"):
+            if str(settings.get(key) or "").startswith(prefix):
+                settings.set(key, config.DEFAULTS["models"]["active"] if key in ("models.active", "models.fast") else "")
+        for key in ("models.chain", "models.vision_chain"):
+            values = [item for item in (settings.get(key) or []) if not str(item).startswith(prefix)]
+            settings.set(key, values)
+        keys_changed()
+        return {"ok": True, "id": provider_id}
 
     @method("router.resolve")
     async def resolve(query: str) -> dict:

@@ -1,0 +1,294 @@
+"""Custom OpenAI- and Anthropic-compatible providers: validation, payload conversion and routing."""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+TMP = pathlib.Path(tempfile.mkdtemp(prefix="idos-custom-"))
+os.environ["IDOS_HOME"] = str(TMP)
+os.environ["NO_PROXY"] = os.environ["no_proxy"] = "127.0.0.1,localhost"
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+
+from core import anthropic, config, providers  # noqa: E402
+from core import router as R  # noqa: E402
+from core.keystore import KeyStore  # noqa: E402
+
+OPENAI_KEY = "sk-gateway-test-0001"
+CLAUDE_KEY = "sk-claude-test-0002"
+SERVER = None
+BASE = ""
+
+
+class Fake:
+    seen: list = []
+
+
+def sse(events: list[dict]) -> bytes:
+    return "".join("data: " + json.dumps(e, ensure_ascii=False) + "\n\n" for e in events).encode()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def _send(self, status: int, body: bytes, ctype: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def do_GET(self):
+        Fake.seen.append({"method": "GET", "path": self.path,
+                          "key": self.headers.get("x-api-key") or self.headers.get("Authorization")})
+        self._send(200, json.dumps({"data": [{"id": "model-b"}, {"id": "model-a"}]}).encode(),
+                   "application/json")
+
+    def do_POST(self):
+        raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        body = json.loads(raw or b"{}")
+        Fake.seen.append({"method": "POST", "path": self.path, "body": body,
+                          "key": self.headers.get("x-api-key"),
+                          "auth": self.headers.get("Authorization"),
+                          "version": self.headers.get("anthropic-version")})
+        if self.path.endswith("/messages"):
+            if body.get("stream"):
+                events = [
+                    {"type": "message_start", "message": {"model": "claude-test", "usage": {"input_tokens": 11}}},
+                    {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+                    {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "При"}},
+                    {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "вет"}},
+                    {"type": "content_block_stop", "index": 0},
+                    {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 5}},
+                    {"type": "message_stop"},
+                ]
+                self._send(200, sse(events), "text/event-stream")
+            else:
+                payload = {"model": "claude-test", "stop_reason": "end_turn", "content": [{"type": "text", "text": "Привет"}],
+                           "usage": {"input_tokens": 7, "output_tokens": 3}}
+                self._send(200, json.dumps(payload).encode(), "application/json")
+            return
+        events = [{"model": "model-a", "choices": [{"delta": {"content": "Привет"}}]},
+                  {"model": "model-a", "choices": [{"delta": {"content": "!"}}]},
+                  {"model": "model-a", "choices": [{"delta": {}, "finish_reason": "stop"}], "usage": {"total_tokens": 12}}]
+        self._send(200, sse(events) + b"data: [DONE]\n\n", "text/event-stream")
+
+
+def setUpModule():
+    global SERVER, BASE
+    SERVER = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=SERVER.serve_forever, daemon=True).start()
+    BASE = f"http://127.0.0.1:{SERVER.server_address[1]}"
+
+
+def tearDownModule():
+    if SERVER is not None:
+        SERVER.shutdown()
+        SERVER.server_close()
+
+
+class CustomProviderConfigTest(unittest.TestCase):
+    def test_normalizes_openai_provider(self):
+        info = providers.custom_provider("gateway", {
+            "name": "Шлюз", "base": "https://gw.example/v1/", "models": ["m1"], "vision": ["m2"],
+            "headers": {"X-Org": "idos"}, "params": {"temperature": 0.2},
+            "model_params": {"m1": {"top_p": 0.9}}, "input_budget": 100000})
+        self.assertEqual(info["base"], "https://gw.example/v1")
+        self.assertEqual(info["kind"], "openai")
+        self.assertEqual(info["chat_path"], "/chat/completions")
+        self.assertEqual(info["models"], ["m1", "m2"])          # зрение добавляется в список
+        self.assertEqual(info["auth"]["header"], "Authorization")
+        self.assertEqual(info["auth"]["prefix"], "Bearer ")
+        self.assertTrue(info["custom"])
+
+    def test_normalizes_anthropic_provider(self):
+        info = providers.custom_provider("claude-gw", {"kind": "anthropic-messages", "base": "https://gw.example",
+                                                       "models": ["claude-x"]})
+        self.assertEqual(info["kind"], "anthropic")
+        self.assertEqual(info["chat_path"], "/messages")
+        self.assertEqual(info["auth"]["header"], "x-api-key")
+        self.assertEqual(info["auth"]["prefix"], "")
+
+    def test_rejects_bad_configs(self):
+        for config in ({"base": "ftp://x"}, {"base": "https://x", "kind": "grpc"},
+                       {"base": "https://x", "chat_path": "messages"}, {"base": ""},
+                       {"base": "https://x", "models": ["bad model"]},
+                       {"base": "https://x", "params": []}):
+            with self.assertRaises(ValueError):
+                providers.custom_provider("bad", config)
+        with self.assertRaises(ValueError):
+            providers.custom_provider("Bad ID", {"base": "https://x"})
+
+    def test_skips_invalid_entries(self):
+        table = {"ok": {"base": "https://gw.example/v1"}, "broken": {"base": "nope"}}
+        self.assertEqual(list(providers.custom_providers(table)), ["ok"])
+
+
+class AnthropicPayloadTest(unittest.TestCase):
+    def test_messages_tools_and_images(self):
+        messages = [
+            {"role": "system", "content": "Ты Эйдос."},
+            {"role": "user", "content": [
+                {"type": "text", "text": "что на картинке?"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+                {"type": "image_url", "image_url": {"url": "https://example.com/a.jpg"}},
+            ]},
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "call_1", "type": "function", "function": {"name": "weather", "arguments": "{\"city\":\"Москва\"}"}}]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "12 °C"},
+        ]
+        tools = [{"type": "function", "function": {"name": "weather", "description": "погода",
+                                                   "parameters": {"type": "object", "properties": {"city": {"type": "string"}}}}}]
+        payload = anthropic.build_payload("claude-x", messages, tools=tools, max_tokens=512, temperature=0.4,
+                                          params={"top_p": 0.8}, tool_choice="auto", stream=True)
+        self.assertEqual(payload["system"], "Ты Эйдос.")
+        self.assertEqual(payload["max_tokens"], 512)
+        self.assertEqual(payload["top_p"], 0.8)
+        self.assertTrue(payload["stream"])
+        user = payload["messages"][0]
+        self.assertEqual(user["role"], "user")
+        self.assertEqual(user["content"][1]["source"]["type"], "base64")
+        self.assertEqual(user["content"][1]["source"]["media_type"], "image/png")
+        self.assertEqual(user["content"][2]["source"]["type"], "url")
+        assistant = payload["messages"][1]
+        self.assertEqual(assistant["content"][0]["type"], "tool_use")
+        self.assertEqual(assistant["content"][0]["input"], {"city": "Москва"})
+        result = payload["messages"][2]
+        self.assertEqual(result["role"], "user")
+        self.assertEqual(result["content"][0]["type"], "tool_result")
+        self.assertEqual(result["content"][0]["tool_use_id"], "call_1")
+        self.assertEqual(payload["tools"][0]["name"], "weather")
+        self.assertIn("input_schema", payload["tools"][0])
+        self.assertEqual(payload["tool_choice"], {"type": "auto"})
+
+    def test_stream_accumulator(self):
+        acc = anthropic.StreamAccumulator()
+        self.assertEqual(acc.feed({"type": "message_start", "message": {"model": "m", "usage": {"input_tokens": 10}}}), "")
+        acc.feed({"type": "content_block_start", "index": 0, "content_block": {"type": "text"}})
+        self.assertEqual(acc.feed({"type": "content_block_delta", "index": 0,
+                                   "delta": {"type": "text_delta", "text": "да"}}), "да")
+        acc.feed({"type": "content_block_start", "index": 1,
+                  "content_block": {"type": "tool_use", "id": "tu_1", "name": "clock"}})
+        acc.feed({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta",
+                                                                       "partial_json": "{\"seconds\":"}})
+        acc.feed({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta",
+                                                                       "partial_json": "60}"}})
+        acc.feed({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 4}})
+        done = acc.result()
+        self.assertEqual(done.text, "да")
+        self.assertEqual(done.finish_reason, "tool_calls")
+        self.assertEqual(done.tool_calls[0]["name"], "clock")
+        self.assertEqual(done.tool_calls[0]["arguments"], "{\"seconds\":60}")
+        self.assertEqual(done.usage["total_tokens"], 14)
+
+    def test_parse_response(self):
+        done = anthropic.parse_response({"model": "m", "stop_reason": "end_turn",
+                                         "content": [{"type": "text", "text": "готово"}],
+                                         "usage": {"input_tokens": 2, "output_tokens": 3}})
+        self.assertEqual(done.text, "готово")
+        self.assertEqual(done.finish_reason, "stop")
+        self.assertEqual(done.usage["total_tokens"], 5)
+
+
+class CustomRouterTest(unittest.TestCase):
+    counter = 0
+
+    def setUp(self):
+        CustomRouterTest.counter += 1
+        base = TMP / f"case{CustomRouterTest.counter}"
+        base.mkdir()
+        self.settings = config.Settings(base / "settings.json")
+        self.settings.set("models.max_wait_seconds", 3)
+        self.settings.set("models.timeout", 20)
+        self.settings.set("models.custom_providers", {
+            "gateway": {"name": "Шлюз", "kind": "openai", "base": f"{BASE}/openai/v1",
+                        "models": ["model-a"], "params": {"temperature": 0.1},
+                        "model_params": {"model-a": {"top_p": 0.5}}},
+            "claudegw": {"name": "Claude GW", "kind": "anthropic", "base": f"{BASE}/anthropic/v1",
+                         "models": ["claude-x"], "input_budget": 64000},
+        })
+        self.keys = KeyStore(base / "keys.json", base / "none.env", environ={})
+        self.keys.add("gateway", OPENAI_KEY, extra=("gateway",))
+        self.keys.add("claudegw", CLAUDE_KEY, extra=("claudegw",))
+        self.router = R.Router(self.settings, self.keys, emit=lambda *args: None, state_file=base / "state.json")
+        Fake.seen = []
+
+    def chat(self, **kwargs):
+        return asyncio.run(self.router.chat([{"role": "user", "content": "привет"}], stream=True, **kwargs))
+
+    def test_registry_and_keys(self):
+        self.assertTrue(self.router.has_provider("gateway"))
+        public = self.router.providers()["gateway"]
+        self.assertTrue(public["custom"])
+        self.assertEqual(public["kind"], "openai")
+        self.assertEqual(public["base"], f"{BASE}/openai/v1")
+        self.assertTrue(public["has_key"])
+        self.assertEqual(self.router.chain_for(), [])
+        self.settings.set("models.active", "gateway:model-a")
+        self.assertEqual(self.router.chain_for(), ["gateway:model-a"])
+        self.assertEqual(self.router.default_model("gateway"), "model-a")
+
+    def test_openai_stream_and_params(self):
+        self.settings.set("models.active", "gateway:model-a")
+        done = self.chat()
+        self.assertEqual(done.text, "Привет!")
+        self.assertEqual(done.provider, "gateway")
+        seen = Fake.seen[-1]
+        self.assertEqual(seen["path"], "/openai/v1/chat/completions")
+        self.assertEqual(seen["auth"], "Bearer " + OPENAI_KEY)
+        self.assertEqual(seen["body"]["model"], "model-a")
+        self.assertEqual(seen["body"]["temperature"], 0.1)
+        self.assertEqual(seen["body"]["top_p"], 0.5)
+
+    def test_anthropic_stream_headers_and_payload(self):
+        self.settings.set("models.active", "claudegw:claude-x")
+        done = self.chat(tools=[{"type": "function", "function": {"name": "clock", "parameters": {"type": "object"}}}])
+        self.assertEqual(done.text, "Привет")
+        self.assertEqual(done.finish_reason, "stop")
+        seen = Fake.seen[-1]
+        self.assertEqual(seen["path"], "/anthropic/v1/messages")
+        self.assertEqual(seen["key"], CLAUDE_KEY)
+        self.assertIsNone(seen["auth"])
+        self.assertEqual(seen["version"], "2023-06-01")
+        self.assertEqual(seen["body"]["max_tokens"], 1200)
+        self.assertEqual(seen["body"]["tools"][0]["name"], "clock")
+
+    def test_anthropic_non_stream(self):
+        self.settings.set("models.active", "claudegw:claude-x")
+        done = asyncio.run(self.router.chat([{"role": "user", "content": "привет"}], stream=False))
+        self.assertEqual(done.text, "Привет")
+        self.assertEqual(done.finish_reason, "stop")
+        self.assertEqual(done.usage["total_tokens"], 10)
+        self.assertEqual(Fake.seen[-1]["path"], "/anthropic/v1/messages")
+
+    def test_models_endpoint(self):
+        names = asyncio.run(self.router.list_models("gateway"))
+        self.assertEqual(names, ["model-a", "model-b"])
+        self.assertEqual(Fake.seen[-1]["path"], "/openai/v1/models")
+        self.assertEqual(Fake.seen[-1]["key"], "Bearer " + OPENAI_KEY)
+
+    def test_probe_unsaved(self):
+        info = providers.custom_provider("newgw", {"base": f"{BASE}/new/v1"})
+        names = asyncio.run(self.router.probe_provider(info, "sk-probe-000000"))
+        self.assertEqual(names, ["model-a", "model-b"])
+        self.assertEqual(Fake.seen[-1]["key"], "Bearer sk-probe-000000")
+
+    def test_budget_uses_custom_context(self):
+        self.settings.set("models.active", "claudegw:claude-x")
+        self.assertGreaterEqual(self.router.budget_tokens(), 2500)
+        self.settings.set("models.active", "gateway:model-a")
+        self.assertGreater(self.router.budget_tokens(), 1000)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -18,17 +18,17 @@ import time
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any, Callable
 
-from . import bus, config, llm
+from . import anthropic, bus, config, llm
 from .keystore import KeyStore
-from .providers import (PAID_ORDER, PROVIDERS, alias_spec, estimate_tokens, human_seconds, params_for, parse_reset,
-                        parse_retry_after, split_spec, wants_paid)
+from .providers import (PAID_ORDER, PROVIDERS, alias_spec, custom_providers, estimate_tokens, human_seconds, params_for,
+                        parse_reset, parse_retry_after, split_spec, wants_paid)
 from .util import clip
 
 log = logging.getLogger("idos.router")
 STATE_FILE = config.RUNTIME / "router_state.json"
 USER_AGENT = f"IDOS/{config.VERSION}"
 YEAR = 365 * 86400.0
-_SPEC_RE = re.compile(r"\b([a-zA-Z]+):([\w./:\-]*)")
+_SPEC_RE = re.compile(r"\b([a-zA-Z][\w-]{0,31}):([\w./:\-]*)")
 
 
 # Free tiers with a small daily token limit: context_mode=auto keeps the economy budget (models.max_input_tokens) there;
@@ -161,27 +161,59 @@ class Router:
         self._bad_params: dict[str, set[str]] = {}
         self._state = self.load_state()
 
+    # ------------------------------------------------------------------ provider registry
+    def _all(self) -> dict[str, dict]:
+        """Static PROVIDERS plus valid user-defined providers from models.custom_providers."""
+        merged = dict(PROVIDERS)
+        merged.update(custom_providers(self.settings.get("models.custom_providers")))
+        return merged
+
+    def _info(self, provider: str) -> dict | None:
+        return self._all().get(provider)
+
+    def custom_ids(self) -> list[str]:
+        return sorted(custom_providers(self.settings.get("models.custom_providers")))
+
+    def _params(self, spec: str, extra: dict | None = None, *, strip: bool = False) -> dict:
+        """Payload params for one spec: global globs → provider defaults → per-model → call extra."""
+        provider, model = split_spec(spec)
+        merged = dict(params_for(self.settings.get("models.params"), spec))
+        if not strip:
+            info = self._info(provider) or {}
+            merged.update(info.get("params") or {})
+            merged.update((info.get("model_params") or {}).get(model) or {})
+            merged.update(extra or {})
+        return merged
+
     # ------------------------------------------------------------------ accounts
     def providers(self) -> dict[str, dict]:
-        return {key: {"name": info["name"], "keys_url": info.get("keys_url", ""), "free": bool(info.get("free")),
-                      "paid": bool(info.get("paid")), "no_key": bool(info.get("no_key")),
-                      "models": list(info.get("models", [])), "vision": list(info.get("vision", [])),
-                      "note": info.get("note", "")} for key, info in PROVIDERS.items()}
+        out: dict[str, dict] = {}
+        for key, info in self._all().items():
+            public = {"id": key, "name": info["name"], "keys_url": info.get("keys_url", ""),
+                      "free": bool(info.get("free")), "paid": bool(info.get("paid")),
+                      "no_key": bool(info.get("no_key")), "models": list(info.get("models", [])),
+                      "vision": list(info.get("vision", [])), "note": info.get("note", "")}
+            if info.get("custom"):
+                public.update({"custom": True, "kind": info.get("kind", "openai"), "base": info.get("base", ""),
+                               "has_key": self.has_provider(key), "models_known": bool(info.get("models"))})
+            out[key] = public
+        return out
 
     def accounts(self) -> list[Account]:
         if self._accounts is None:
+            all_providers = self._all()
             built: dict[str, Account] = {}
             counters: dict[str, int] = {}
-            for entry in self.keystore.entries():
+            for entry in self.keystore.entries(extra=tuple(all_providers)):
                 provider = entry["provider"]
-                if provider not in PROVIDERS:
+                if provider not in all_providers:
                     continue
                 counters[provider] = counters.get(provider, 0) + 1
                 account_id = f"{provider}:{entry['id']}"
-                label = entry.get("label") or f"{PROVIDERS[provider]['name']} · ключ {counters[provider]}"
+                label = entry.get("label") or f"{all_providers[provider]['name']} · ключ {counters[provider]}"
                 built[account_id] = Account(account_id, provider, entry["secret"], label, KeyStore.mask(entry["secret"]),
                                             entry.get("source", "file"), bool(entry.get("enabled", True)))
-            for provider, info in PROVIDERS.items():
+            for provider, info in all_providers.items():
                 if info.get("no_key"):
                     built[f"{provider}:local"] = Account(f"{provider}:local", provider, "", info["name"], "", "local")
             saved = self._state.get("accounts", {})
@@ -210,13 +242,13 @@ class Router:
         self._accounts = None
 
     def has_provider(self, provider: str) -> bool:
-        info = PROVIDERS.get(provider)
+        info = self._info(provider)
         return bool(info) and any(a.secret or info.get("no_key") for a in self._provider_accounts(provider))
 
     def supports_vision(self, spec: str) -> bool:
         provider, model = split_spec(spec)
         low = model.lower()
-        return model in PROVIDERS.get(provider, {}).get("vision", []) or any(
+        return model in (self._info(provider) or {}).get("vision", []) or any(
             tag in low for tag in ("vision", "-vl", "vl-", "llava", "gemma3"))
 
     def vision_only(self, spec: str) -> bool:
@@ -241,7 +273,7 @@ class Router:
         paid = self.settings.get("models.paid_default") or {}
         if isinstance(paid, dict) and paid.get(provider):
             return str(paid[provider])
-        models = PROVIDERS.get(provider, {}).get("models") or []
+        models = (self._info(provider) or {}).get("models") or []
         return models[0] if models else ""
 
     def normalize(self, spec: str) -> str:
@@ -255,7 +287,7 @@ class Router:
             return ""
         spec = self.normalize(spec)
         provider, model = split_spec(spec)
-        if provider in PROVIDERS and model and self.has_provider(provider) and not self.vision_only(spec):
+        if self._info(provider) and model and self.has_provider(provider) and not self.vision_only(spec):
             return spec
         return ""
 
@@ -267,12 +299,13 @@ class Router:
             return ""
         spec = self.normalize(spec)
         provider, model = split_spec(spec)
-        if provider not in PROVIDERS or not model:
+        info = self._info(provider)
+        if not info or not model:
             raise RouterError(f"Неизвестная модель: {spec}")
         if self.vision_only(spec):
             raise RouterError(f"{model} читает только изображения — для чата её закрепить нельзя")
         if not self.has_provider(provider):
-            raise RouterError(f"Нет ключа {PROVIDERS[provider]['name']}: добавьте его в Настройки → Модели")
+            raise RouterError(f"Нет ключа {info['name']}: добавьте его в Настройки → Модели")
         self.settings.set("models.force", spec)
         self.emit("router.status", self.status())
         return spec
@@ -280,6 +313,7 @@ class Router:
     def choices(self) -> list[dict]:
         """Models for the chat picker: only what the user configured (active, fast, reserve chain)."""
         get = self.settings.get
+        all_providers = self._all()
         out: list[dict] = []
         for role, specs in (("основная", [get("models.active")]), ("быстрая", [get("models.fast")]),
                             ("резерв", list(get("models.chain") or [])), ("закреплена", [get("models.force")])):
@@ -288,14 +322,15 @@ class Router:
                     continue
                 spec = self.normalize(spec)
                 provider, model = split_spec(spec)
-                if provider not in PROVIDERS or not model or self.vision_only(spec) or any(c["spec"] == spec for c in out):
+                if provider not in all_providers or not model or self.vision_only(spec) or any(c["spec"] == spec for c in out):
                     continue
-                out.append({"spec": spec, "provider": PROVIDERS[provider].get("name", provider), "model": model,
+                out.append({"spec": spec, "provider": all_providers[provider].get("name", provider), "model": model,
                             "role": role, "ready": bool(self.has_provider(provider))})
         return out
 
     def chain_for(self, purpose: str = "agent", *, auto: bool = False) -> list[str]:
         get = self.settings.get
+        all_providers = self._all()
         if purpose != "vision" and not auto:
             pinned = self.forced()
             if pinned:
@@ -315,7 +350,7 @@ class Router:
             provider, model = split_spec(spec)
             if purpose != "vision" and self.vision_only(spec):
                 continue
-            if provider in PROVIDERS and model and spec not in out and self.has_provider(provider):
+            if provider in all_providers and model and spec not in out and self.has_provider(provider):
                 out.append(spec)
         return out
 
@@ -328,7 +363,11 @@ class Router:
         provider, model = split_spec(chain[0])
         buckets = [a.buckets[model] for a in self._provider_accounts(provider) if model in a.buckets]
         limits = [b.limit_tokens for b in buckets if b.limit_tokens]
-        budget = max(limits) - max_output - 400 if limits else int(PROVIDERS[provider].get("input_budget", 30000))
+        info = self._info(provider) or {}
+        budget = max(limits) - max_output - 400 if limits else int(info.get("input_budget", 30000))
+        own_context = (info.get("model_context") or {}).get(model)
+        if own_context:
+            budget = min(budget, int(own_context) - max_output - 200)
         oversize = [b.too_large for b in buckets if b.too_large]
         if oversize:
             budget = min(budget, min(oversize) - max_output - 200)
@@ -407,7 +446,7 @@ class Router:
                 if action == "context":
                     raise ContextTooLong(exc.message) from None
                 if action == "strip":
-                    sent = {**params_for(self.settings.get("models.params"), spec), **(extra or {})}
+                    sent = self._params(spec, extra)
                     bad = self._bad_params.setdefault(spec, set())
                     low = str(exc.message or "").lower()
                     named = {k for k in sent if k.lower() in low and k not in bad}
@@ -415,7 +454,7 @@ class Router:
                         bad.update(named)
                         log.info("%s rejected %s, retrying without it", spec, ", ".join(sorted(named)))
                         continue
-                    if spec not in stripped and (params_for(self.settings.get("models.params"), spec) or extra):
+                    if spec not in stripped and (self._params(spec, extra) or extra):
                         stripped.add(spec)
                         continue
                     broken.add(spec)
@@ -480,34 +519,50 @@ class Router:
                        temperature: float | None, extra: dict | None, tool_choice: Any,
                        strip: bool = False) -> llm.Completion:
         provider, model = split_spec(spec)
-        info = PROVIDERS[provider]
-        url = info["base"].rstrip("/") + "/chat/completions"
-        headers = {"Content-Type": "application/json", "User-Agent": USER_AGENT, **info.get("headers", {})}
-        if account.secret:
-            headers["Authorization"] = f"Bearer {account.secret}"
-        payload: dict[str, Any] = {"model": model, "messages": messages,
-                                   info.get("max_tokens_param", "max_tokens"): max_tokens}
-        if temperature is not None:
-            payload["temperature"] = temperature
-        if tools:
-            payload["tools"] = tools
-            payload["tool_choice"] = tool_choice or "auto"
-        if not strip:
-            payload.update(params_for(self.settings.get("models.params"), spec))
-            payload.update(extra or {})
+        info = self._info(provider)
+        if not info:
+            raise RouterError(f"неизвестный провайдер «{provider}»")
+        headers = {**self._auth_headers(account), "Content-Type": "application/json"}
+        url = info["base"].rstrip("/") + info.get("chat_path", "/chat/completions")
+        native_anthropic = info.get("kind") == "anthropic"
+        if native_anthropic:
+            params = self._params(spec, extra, strip=strip)
             for key in self._bad_params.get(spec, ()):
-                payload.pop(key, None)
-        if stream:
-            payload["stream"] = True
-            if provider == "openai":
-                payload["stream_options"] = {"include_usage": True}
+                params.pop(key, None)
+            payload = anthropic.build_payload(model, messages, tools=tools, max_tokens=max_tokens,
+                                              temperature=temperature, params=params,
+                                              tool_choice=tool_choice, stream=stream)
+        else:
+            payload = {"model": model, "messages": messages,
+                       info.get("max_tokens_param", "max_tokens"): max_tokens}
+            if temperature is not None:
+                payload["temperature"] = temperature
+            if tools:
+                payload["tools"] = tools
+                payload["tool_choice"] = tool_choice or "auto"
+            if not strip:
+                payload.update(self._params(spec, extra))
+                for key in self._bad_params.get(spec, ()):
+                    payload.pop(key, None)
+            if stream:
+                payload["stream"] = True
+                if provider == "openai":
+                    payload["stream_options"] = {"include_usage": True}
         self.emit("router.request", {"spec": spec, "account": account.label})
         bucket = account.bucket(model)
         started = time.time()
         try:
-            if stream:
+            if native_anthropic:
+                if stream:
+                    completion, response_headers = await anthropic.stream_chat(
+                        url, headers, payload, self._timeout(), on_text, cancel)
+                else:
+                    data, response_headers = await _cancellable(
+                        llm.request_json_async(url, payload, headers, timeout=self._timeout()), cancel)
+                    completion = anthropic.parse_response(data)
+            elif stream:
                 completion, response_headers = await llm.stream_chat(url, headers, payload,
-                                                                 self._timeout(), on_text, cancel)
+                                                                     self._timeout(), on_text, cancel)
             else:
                 completion, response_headers = await _cancellable(
                     self._post(url, payload, headers, self._timeout()), cancel)
@@ -668,7 +723,7 @@ class Router:
     async def transcribe(self, wav: bytes, language: str = "ru", prompt: str = "") -> str:
         spec = self.normalize(self.settings.get("models.stt") or "groq:whisper-large-v3-turbo")
         provider, model = split_spec(spec)
-        info = PROVIDERS.get(provider)
+        info = self._info(provider)
         if not info:
             raise RouterError(f"неизвестный провайдер распознавания «{provider}»")
         form = {"model": model, "response_format": "json", "temperature": "0"}
@@ -686,9 +741,7 @@ class Router:
             if bucket.cooldown_until > time.time():
                 errors.append(f"{account.label}: лимит")
                 continue
-            headers = {"Content-Type": content_type, "User-Agent": USER_AGENT}
-            if account.secret:
-                headers["Authorization"] = f"Bearer {account.secret}"
+            headers = {**self._auth_headers(account), "Content-Type": content_type}
             try:
                 raw, response_headers = await asyncio.to_thread(
                     llm.request_raw, info["base"].rstrip("/") + "/audio/transcriptions", body, headers, "POST", 60)
@@ -708,25 +761,48 @@ class Router:
         raise Exhausted("Распознавание речи недоступно: " + ("; ".join(errors) or f"нет ключа {info['name']}"))
 
     def _auth_headers(self, account: Account) -> dict:
-        headers = {"User-Agent": USER_AGENT, **PROVIDERS[account.provider].get("headers", {})}
+        info = self._info(account.provider) or {}
+        headers = {"User-Agent": USER_AGENT, **info.get("headers", {})}
+        auth = info.get("auth") or {}
+        native_anthropic = info.get("kind") == "anthropic"
+        if native_anthropic and "anthropic-version" not in headers:
+            headers["anthropic-version"] = "2023-06-01"
         if account.secret:
-            headers["Authorization"] = f"Bearer {account.secret}"
+            header = auth.get("header") or ("x-api-key" if native_anthropic else "Authorization")
+            prefix = auth.get("prefix", "" if native_anthropic else "Bearer ")
+            headers[header] = f"{prefix}{account.secret}"
         return headers
 
+    async def _models(self, info: dict, account: Account) -> list[str]:
+        url = info["base"].rstrip("/") + info.get("models_path", "/models")
+        data, _ = await llm.request_json_async(url, None, self._auth_headers(account), "GET", 20)
+        if isinstance(data, dict):
+            items = data.get("data") or data.get("models") or []
+        else:
+            items = data or []
+        return sorted({str(item["id"]) for item in items or []
+                       if isinstance(item, dict) and item.get("id")})
+
+    async def probe_provider(self, info: dict, secret: str = "") -> list[str]:
+        """Fetch the model list for a provider description that may not be saved yet."""
+        account = Account(f"{info['id']}:probe", info["id"], secret, info.get("name", info["id"]), "", "probe")
+        try:
+            return await self._models(info, account)
+        except (llm.HTTPError, llm.NetworkError) as exc:
+            raise RouterError(f"{info.get('name', info['id'])}: не удалось получить список моделей ({exc})") from None
+
     async def list_models(self, provider: str) -> list[str]:
-        info = PROVIDERS.get(provider)
+        info = self._info(provider)
         if not info:
             raise RouterError(f"неизвестный провайдер «{provider}»")
         accounts = [a for a in self._provider_accounts(provider) if not a.disabled(time.time())]
-        if not accounts:
+        if not accounts and not info.get("no_key"):
             raise RouterError(f"Нет ключа {info['name']}")
+        account = accounts[0] if accounts else Account(f"{provider}:local", provider, "", info["name"], "", "local")
         try:
-            data, _ = await llm.request_json_async(info["base"].rstrip("/") + "/models", None,
-                                                   self._auth_headers(accounts[0]), "GET", 20)
+            return await self._models(info, account)
         except (llm.HTTPError, llm.NetworkError) as exc:
             raise RouterError(f"{info['name']}: не удалось получить список моделей ({exc})") from None
-        items = data.get("data") if isinstance(data, dict) else data
-        return sorted({str(item["id"]) for item in items or [] if isinstance(item, dict) and item.get("id")})
 
     async def _complete(self, provider: str, model: str) -> str:
         if model:
@@ -739,7 +815,8 @@ class Router:
                 names = []
             model = names[0] if names else ""
         if not model:
-            raise RouterError(f"У {PROVIDERS[provider]['name']} не найдено ни одной модели")
+            info = self._info(provider) or {}
+            raise RouterError(f"У {info.get('name', provider)} не найдено ни одной модели")
         return f"{provider}:{model}"
 
     async def resolve_model(self, query: str) -> str:
@@ -749,17 +826,19 @@ class Router:
             raise RouterError("Не указана модель")
         low = text.lower()
         provider, model = split_spec(text)
-        if ":" in text and provider in PROVIDERS and " " not in text:
+        all_providers = self._all()
+        if ":" in text and provider in all_providers and " " not in text:
             return await self._complete(provider, model)
         for match in _SPEC_RE.finditer(text):
-            if match.group(1).lower() in PROVIDERS:
+            if match.group(1).lower() in all_providers:
                 return await self._complete(match.group(1).lower(), match.group(2).rstrip(".,!?»\""))
-        for key, info in PROVIDERS.items():
+        for key, info in all_providers.items():
             for name in info.get("models", []):
                 if low in (name.lower(), name.lower().rsplit("/", 1)[-1]):
                     return f"{key}:{name}"
         alias = alias_spec(low)
-        if alias and PROVIDERS[split_spec(alias)[0]].get("paid"):
+        alias_info = self._info(split_spec(alias)[0]) if alias else None
+        if alias and alias_info and alias_info.get("paid"):
             return await self._complete(*split_spec(alias))
         if wants_paid(low):
             paid = self.settings.get("models.paid_default") or {}
@@ -773,7 +852,7 @@ class Router:
                               "или xAI в Настройки → Модели.")
         if alias:
             return await self._complete(*split_spec(alias))
-        for key, info in PROVIDERS.items():
+        for key, info in all_providers.items():
             for name in info.get("models", []):
                 if len(low) >= 3 and low in name.lower():
                     return f"{key}:{name}"
@@ -782,10 +861,10 @@ class Router:
     def set_active(self, spec: str) -> str:
         spec = self.normalize(spec)
         provider, model = split_spec(spec)
-        if provider not in PROVIDERS or not model:
+        info = self._info(provider)
+        if not info or not model:
             raise RouterError(f"Неизвестная модель: {spec}")
         if not self.has_provider(provider):
-            info = PROVIDERS[provider]
             raise RouterError(f"Нет ключа {info['name']}: добавьте его в Настройки → Модели ({info.get('keys_url', '')}).")
         # Vision-only models (Qwen) become the image reader; the main model stays as it is.
         self.settings.set("models.vision" if self.vision_only(spec) else "models.active", spec)
@@ -805,17 +884,17 @@ class Router:
         self.emit("router.status", self.status())
 
     async def test_account(self, account_id: str) -> dict:
-        """Check a key without spending chat quota (GET /models)."""
+        """Check a key without spending chat quota (GET models)."""
         account = self.account(account_id)
-        info = PROVIDERS[account.provider]
+        info = self._info(account.provider) or {}
         started = time.time()
 
         def elapsed() -> int:
             return int((time.time() - started) * 1000)
 
         try:
-            await llm.request_json_async(info["base"].rstrip("/") + "/models", None, self._auth_headers(account),
-                                         "GET", 20)
+            await llm.request_json_async(info["base"].rstrip("/") + info.get("models_path", "/models"), None,
+                                         self._auth_headers(account), "GET", 20)
         except llm.HTTPError as exc:
             if exc.status == 401:
                 self._disable(account, YEAR, "ключ отклонён (401)")
@@ -837,7 +916,7 @@ class Router:
 
     async def balance(self, account: Account) -> int | None:
         """Tokens left on the key (AnyModel GET /v1/balance); None when the provider does not report it."""
-        info = PROVIDERS[account.provider]
+        info = self._info(account.provider) or {}
         if not info.get("balance_path"):
             return None
         try:
@@ -856,11 +935,12 @@ class Router:
         """Check a model before trusting it: plain answer, tool calling (chat models) and images (vision models)."""
         spec = self.normalize(spec)
         provider, model = split_spec(spec)
-        if provider not in PROVIDERS or not model:
+        info = self._info(provider)
+        if not info or not model:
             return {"spec": spec, "ok": False, "checks": [], "message": f"неизвестная модель {spec}"}
         if not self.has_provider(provider):
             return {"spec": spec, "ok": False, "checks": [],
-                    "message": f"нет ключа {PROVIDERS[provider]['name']} — добавьте его выше"}
+                    "message": f"нет ключа {info['name']} — добавьте его выше"}
         reader = self.vision_only(spec)
         purpose = "vision" if reader else "agent"
         checks: list[dict] = []

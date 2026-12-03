@@ -48,6 +48,8 @@ Frontend (Vite/JavaScript) ── WebSocket RPC/events ── Python CoreServer
 
 Появление островка (окно, первый кадр, показ/скрытие, раскрытие панели) и все тайминги — в [docs/ISLAND_APPEARANCE.md](docs/ISLAND_APPEARANCE.md).
 
+Свои провайдеры моделей (OpenAI- и Anthropic-совместимые конечные точки, автополучение списка, параметры на модель) — в [docs/CUSTOM_PROVIDERS.md](docs/CUSTOM_PROVIDERS.md).
+
 ## Жизненный цикл
 
 1. `Start-IDOS.ps1` задаёт корень проекта; при наличии `tools\gigastt\bin\gigastt.exe` и свободного порта запускает локальное распознавание речи.

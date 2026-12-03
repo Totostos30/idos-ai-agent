@@ -2,7 +2,7 @@
 
 Полный разбор **205 отслеживаемых git-файлов** (плюс локальные каталоги, которые в git не входят).
 Дата: 2026-12-03, ветка `main`, версия 2.5.6. Отчёт составлен до очистки: затем файлы раздела 4
-удалены, `src-tauri/gen/` добавлен в `.gitignore`, а агентские каталоги вычищены — в git осталось **197 файлов**.
+удалены, `src-tauri/gen/` добавлен в `.gitignore`, а агентские каталоги вычищены — в git осталось **200 файлов**.
 
 ## Как считали
 
@@ -18,8 +18,8 @@
 
 | Категория | Файлов |
 |---|---:|
-| 1. Критично — работает в текущей версии | 108 |
-| 2. Важно — тесты, инфраструктура, документация, лаунчеры | 73 |
+| 1. Критично — работает в текущей версии | 109 |
+| 2. Важно — тесты, инфраструктура, документация, лаунчеры | 75 |
 | 3. Опционально — локальные инструменты и исторические материалы | 14 |
 | 4. Не используются текущей версией (кандидаты на удаление/архив) | 10 |
 
@@ -37,7 +37,8 @@
 | `core/__main__.py` | 78 | Entry point: `python -m core` (started by the Tauri shell, or manually for debugging). |
 | `core/agent.py` | 789 | The agent loop: think -> call tools -> check -> answer (text + voice). |
 | `core/agent_text.py` | 180 | Чистые функции агента: распознавание команд, очистка ответа и подготовка текста для голо |
-| `core/api.py` | 548 | Methods the island UI calls over the core WebSocket ({id, method, params} → {id, result  |
+| `core/anthropic.py` | 357 | Anthropic Messages API: перевод запросов агента (system, картинки, tool_use/tool_result), SSE и разбор ответов. |
+| `core/api.py` | 603 | Methods the island UI calls over the core WebSocket ({id, method, params} → {id, result  |
 | `core/app.py` | 220 | Wires the IDOS core together and runs it. |
 | `core/bus.py` | 109 | In-process event bus. Core modules emit events; the WebSocket server forwards them to th |
 | `core/config.py` | 579 | Paths, settings and runtime info for the IDOS core. |
@@ -61,13 +62,13 @@
 | `core/features/ticker.py` | 80 | Currency ticker for the island: USD/EUR rates from the Central Bank of Russia (cbr-xml-d |
 | `core/features/weather.py` | 458 | Weather for the island with services that work in Russia: Open-Meteo (default, no key),  |
 | `core/hook.py` | 46 | Entry point for coding-agent hooks: `python -m core.hook <source> <event> [--home DIR]`. |
-| `core/keystore.py` | 334 | API keys: data/keys.json (managed from the UI, encrypted at rest with Windows DPAPI) plu |
+| `core/keystore.py` | 339 | API keys: data/keys.json (managed from the UI, encrypted at rest with Windows DPAPI) plu |
 | `core/llm.py` | 357 | HTTP plumbing for OpenAI-compatible APIs: urllib requests, SSE streaming and completion  |
 | `core/mcp.py` | 402 | Minimal MCP client: stdio servers (newline-delimited JSON-RPC 2.0) and Streamable HTTP s |
 | `core/memory.py` | 117 | Long-term memory about the user (SQLite FTS5 with a Python fallback). |
 | `core/prompts.py` | 103 | System prompt and per-turn context. |
-| `core/providers.py` | 256 | Provider catalogue, model aliases and rate-limit header parsing used by the router. |
-| `core/router.py` | 971 | Model router: many keys per provider, live rate-limit tracking, proactive key switching  |
+| `core/providers.py` | 392 | Provider catalogue, model aliases and rate-limit header parsing used by the router. |
+| `core/router.py` | 1050 | Model router: many keys per provider, live rate-limit tracking, proactive key switching  |
 | `core/scenario_driver.py` | 629 | Драйвер сценариев: UIA-элементы, окна, пипетка, подсветка и выполнение действий. |
 | `core/scenarios.py` | 1037 | Сценарии: блок-схемы действий, которые Эйдос выполняет сам; обычные шаги не требуют язык |
 | `core/selftest.py` | 172 | Self-test: `python -m core --selftest` prints a report (exit code 1 on errors); the UI c |
@@ -117,7 +118,7 @@
 | `src-tauri/src/main.rs` | 892 | Эйдос (IDOS) — оболочка Tauri 2. |
 | `src-tauri/tauri.conf.json` | 29 | конфиг Tauri: окна, devUrl, CSP, бандл |
 | `src/app.css` | 703 | Главное окно: тот же визуальный язык, что и у острова: чёрный фон, скругления, мягкие пр |
-| `src/app.js` | 1265 | Главное окно Эйдоса: диалоги, память, ключи и модели, инструменты/скиллы/MCP, настройки. |
+| `src/app.js` | 1403 | Главное окно Эйдоса: диалоги, память, ключи и модели, инструменты/скиллы/MCP, настройки. |
 | `src/fluid.js` | 312 | Жидкий край острова в духе Island: капсула «из феррожидкости». |
 | `src/icons.js` | 92 | Monoline SVG-иконки (гайдбук §3): сетка 24, stroke 1.7, currentColor, без эмодзи. |
 | `src/island-actions.js` | 37 | Small state transitions shared by the island and regression tests. |
@@ -147,7 +148,7 @@
 |---|---:|---|
 | `.github/workflows/ci.yml` | 104 | CI: Python-тесты, cargo check, сборка графа кода |
 | `.gitignore` | 55 | правила игнорирования локальных данных |
-| `ARCHITECTURE.md` | 95 | Архитектура IDOS |
+| `ARCHITECTURE.md` | 97 | Архитектура IDOS |
 | `CONTRIBUTING.md` | 36 | Участие в разработке IDOS |
 | `INSTALL.md` | 195 | Установка и настройка Эйдоса (IDOS) 2.5.6 |
 | `LICENSE` | 22 | MIT License |
@@ -156,6 +157,7 @@
 | `Selftest-IDOS.bat` | 6 | запускает самопроверку ядра |
 | `WAKE_ALARM_REPORT.md` | 120 | Будильник с пробуждением ноутбука (IDOS) |
 | `docs/ALICE_SEARCH.md` | 136 | Поиск в интернете: только Алиса |
+| `docs/CUSTOM_PROVIDERS.md` | 141 | Свои провайдеры моделей: OpenAI- и Anthropic-совместимые конечные точки, модели, параметры. |
 | `docs/ISLAND_APPEARANCE.md` | 284 | Появление островка: код, тайминги, замеры, дефекты |
 | `docs/LONG_TERM_PLANS.md` | 165 | IDOS — долгосрочные планы и улучшения |
 | `scripts/Build-Release.ps1` | 76 | сборка переносимого релиза: тесты → Vite → exe → zip |
@@ -201,6 +203,7 @@
 | `tests/test_mcp.py` | 151 | MCP client: stdio fake server, Streamable HTTP fake server, the mcp tool. |
 | `tests/test_media_target.py` | 77 | Media commands go to the player the user named, never to whatever Windows considers curr |
 | `tests/test_pages.py` | 50 | Читалка HTML (core/tools/pages.py): заголовок, article/main, списки и описание. |
+| `tests/test_custom_providers.py` | 294 | Свои провайдеры: валидация, Anthropic-адаптер, реестр и ключи (локальный фейк, без сети). |
 | `tests/test_router.py` | 521 | Router tests against a local fake OpenAI-compatible server (no network needed). |
 | `tests/test_scenario_ask.py` | 185 | Блоки «Спросить пользователя» и «Свернуть / закрыть программу», роутинг ответа через аге |
 | `tests/test_scenario_json.py` | 67 | Извлечение JSON из ответа модели для переменных сценария: пояснения и ```-блоки не ломаю |

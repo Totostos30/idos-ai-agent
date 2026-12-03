@@ -221,8 +221,13 @@ class KeyStore:
             log.info("encrypted %d API key(s) at rest", len(plain))
             return len(plain)
 
-    def entries(self, provider: str | None = None) -> list[dict[str, Any]]:
-        """All keys in a stable order: [{id, provider, secret, label, source, enabled}]."""
+    def entries(self, provider: str | None = None, extra: tuple[str, ...] = ()) -> list[dict[str, Any]]:
+        """All keys in a stable order: [{id, provider, secret, label, source, enabled}].
+
+        ``extra`` lists user-defined provider ids (models.custom_providers), so their keys are
+        not dropped by the built-in ENV_NAMES whitelist.
+        """
+        allowed = set(ENV_NAMES) | {str(item).strip().lower() for item in extra if str(item).strip()}
         with self._lock:
             data = self._load()
             values = self._env_values()
@@ -250,19 +255,20 @@ class KeyStore:
                             "source": "env", "enabled": bool(over.get("enabled", True))})
         for item in data.get("keys", []):
             secret = str(item.get("secret", ""))
-            if not secret or secret in seen or item.get("provider") not in ENV_NAMES:
+            if not secret or secret in seen or str(item.get("provider") or "").lower() not in allowed:
                 continue
             seen.add(secret)
             out.append({"id": item.get("id") or "k" + hashlib.sha1(secret.encode()).hexdigest()[:6],
-                        "provider": item["provider"], "secret": secret, "label": item.get("label", ""),
+                        "provider": str(item["provider"]).lower(), "secret": secret, "label": item.get("label", ""),
                         "source": "file", "enabled": bool(item.get("enabled", True))})
-        order = list(ENV_NAMES)
+        order = list(ENV_NAMES) + sorted(allowed - set(ENV_NAMES))
         out.sort(key=lambda e: order.index(e["provider"]))
         return [e for e in out if provider is None or e["provider"] == provider]
 
-    def add(self, provider: str, secret: str, label: str = "") -> dict[str, Any]:
+    def add(self, provider: str, secret: str, label: str = "", extra: tuple[str, ...] = ()) -> dict[str, Any]:
         provider, secret = provider.strip().lower(), secret.strip().strip("'\"")
-        if provider not in ENV_NAMES:
+        known = set(ENV_NAMES) | {str(item).strip().lower() for item in extra if str(item).strip()}
+        if provider not in known:
             raise ValueError(f"неизвестный провайдер «{provider}»")
         if len(secret) < 8 or any(ch.isspace() for ch in secret):
             raise ValueError("это не похоже на API-ключ")
@@ -276,12 +282,12 @@ class KeyStore:
             self._save(data)
         return {k: v for k, v in item.items() if k != "secret"}
 
-    def add_many(self, provider: str, text: str) -> dict[str, int]:
+    def add_many(self, provider: str, text: str, extra: tuple[str, ...] = ()) -> dict[str, int]:
         """Paste many keys at once (one per line or comma separated)."""
         added = skipped = 0
         for secret in split_keys(text):
             try:
-                self.add(provider, secret)
+                self.add(provider, secret, extra=extra)
                 added += 1
             except ValueError:
                 skipped += 1

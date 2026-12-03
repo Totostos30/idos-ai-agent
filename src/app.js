@@ -362,10 +362,147 @@ function confirmClick(btn, action) {
   btn._t = setTimeout(() => { delete btn.dataset.armed; btn.textContent = btn.dataset.label; btn.classList.remove("armed"); }, 3000);
 }
 
+// Свои провайдеры: любая OpenAI-совместимая (Chat Completions) или Anthropic-совместимая
+// (Messages) конечная точка. Конфиг лежит в models.custom_providers, ключи — в хранилище ключей.
+function customProvidersBox(status, configs) {
+  const known = (status && status.providers) || {};
+  const customs = Object.entries(known).filter(([, p]) => p && p.custom);
+  const network = el("div", { class: "mut small" });
+  const editing = { id: "" };
+  const field = (label, node, hint) => el("div", { class: "setrow" }, el("span", { class: "k" }, label), node, hint ? el("span", { class: "mut small" }, hint) : null);
+  const area = (rows = 3) => el("textarea", { class: "field mono", rows });
+  const idInput = el("input", { class: "field mono", placeholder: "my-gateway" });
+  const nameInput = el("input", { class: "field", placeholder: "Мой шлюз" });
+  const kindSelect = el("select", { class: "field" },
+    el("option", { value: "openai" }, "OpenAI Chat Completions"),
+    el("option", { value: "anthropic" }, "Anthropic Messages"));
+  const baseInput = el("input", { class: "field mono", placeholder: "https://gateway.example/v1" });
+  const keyInput = el("input", { class: "field mono", type: "password", placeholder: "ключ API (хранится отдельно от настроек)" });
+  const modelsArea = area(5);
+  modelsArea.placeholder = "по одной модели в строке";
+  const visionInput = el("input", { class: "field", placeholder: "модели зрения через запятую" });
+  const headersArea = area(2); headersArea.placeholder = '{"X-Org": "idos"}';
+  const paramsArea = area(2); paramsArea.placeholder = '{"temperature": 0.2}';
+  const modelParamsArea = area(3); modelParamsArea.placeholder = '{"model-id": {"reasoning_effort": "low"}}';
+  const contextArea = area(2); contextArea.placeholder = '{"model-id": 128000}';
+  const budgetInput = el("input", { class: "field small", type: "number", min: "1000", step: "1000", value: "24000" });
+  const noKeyBox = el("input", { type: "checkbox" });
+  const noteInput = el("input", { class: "field", placeholder: "заметка (необязательно)" });
+
+  const fill = (id) => {
+    const cfg = (configs || {})[id] || {};
+    editing.id = id || "";
+    idInput.value = editing.id;
+    idInput.disabled = !!editing.id;
+    nameInput.value = cfg.name || "";
+    kindSelect.value = cfg.kind || "openai";
+    baseInput.value = cfg.base || "";
+    keyInput.value = "";
+    modelsArea.value = (cfg.models || []).join("\n");
+    visionInput.value = (cfg.vision || []).join(", ");
+    headersArea.value = JSON.stringify(cfg.headers || {}, null, 2);
+    paramsArea.value = JSON.stringify(cfg.params || {}, null, 2);
+    modelParamsArea.value = JSON.stringify(cfg.model_params || {}, null, 2);
+    contextArea.value = JSON.stringify(cfg.model_context || {}, null, 2);
+    budgetInput.value = String(cfg.input_budget || 24000);
+    noKeyBox.checked = !!cfg.no_key;
+    noteInput.value = cfg.note || "";
+    network.textContent = editing.id ? ("Редактируется: " + editing.id) : "Новый провайдер";
+  };
+  const parseJson = (text, what) => {
+    try { const value = JSON.parse(text || "{}"); return value && typeof value === "object" && !Array.isArray(value) ? value : {}; }
+    catch { toast(("Некорректный JSON: ") + what, "error"); return null; }
+  };
+  const collect = () => {
+    const headers = parseJson(headersArea.value, "заголовки");
+    const params = parseJson(paramsArea.value, "параметры");
+    const modelParams = parseJson(modelParamsArea.value, "параметры моделей");
+    const context = parseJson(contextArea.value, "контекст моделей");
+    if (!headers || !params || !modelParams || !context) return null;
+    const id = (editing.id || idInput.value || nameInput.value || "").trim().toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32);
+    return {
+      id, name: nameInput.value.trim(), kind: kindSelect.value, base: baseInput.value.trim(),
+      models: modelsArea.value.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean),
+      vision: visionInput.value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean),
+      headers, params, model_params: modelParams, model_context: context,
+      input_budget: Number(budgetInput.value) || 24000, no_key: noKeyBox.checked, note: noteInput.value.trim(),
+    };
+  };
+  const save = async () => {
+    const data = collect();
+    if (!data) return;
+    if (!data.id) { toast(("Укажите id или название провайдера"), "error"); return; }
+    const r = await core.try("router.custom_save", { data }, 30000);
+    if (!r || r.ok === false) { toast((r && r.error) || ("Не удалось сохранить провайдера"), "error"); return; }
+    const secret = keyInput.value.trim();
+    if (secret) {
+      const k = await core.try("keys.add_many", { provider: data.id, text: secret }, 30000);
+      if (k && k.error) toast(k.error, "error");
+    }
+    toast(("Сохранено: ") + data.id, "ok");
+    renderModels();
+  };
+  const fetchModels = async () => {
+    const data = collect();
+    if (!data || !data.id) { toast(("Укажите id провайдера"), "error"); return; }
+    network.textContent = "Запрашиваю список моделей…";
+    const r = await core.try("router.custom_probe", { data, secret: keyInput.value.trim() }, 60000);
+    if (!r || r.ok === false) { network.textContent = (r && r.error) || "Не удалось получить модели"; return; }
+    const names = Array.isArray(r.models) ? r.models : [];
+    if (names.length) modelsArea.value = names.join("\n");
+    network.textContent = ("Моделей получено: ") + names.length + (names.length ? ". Проверьте список и сохраните." : ". Введите id моделей вручную.");
+  };
+  const remove = async () => {
+    if (!editing.id) return;
+    const r = await core.try("router.custom_delete", { provider_id: editing.id }, 30000);
+    if (!r || r.ok === false) { toast((r && r.error) || ("Не удалось удалить"), "error"); return; }
+    toast(("Удалён: ") + editing.id, "ok");
+    renderModels();
+  };
+  const actions = el("div", { class: "row2 end" },
+    el("button", { class: "btn ghost", onclick: () => fill("") }, "Новый"),
+    el("button", { class: "btn ghost", onclick: remove }, "Удалить"),
+    el("button", { class: "btn", onclick: fetchModels }, "Получить модели"),
+    el("button", { class: "btn primary", onclick: save }, "Сохранить"));
+  const cards = customs.length ? customs.map(([id, p]) => el("div", { class: "account" },
+    el("div", { class: "row2" }, el("b", {}, p.name || id), el("span", { class: "mono mut" }, id),
+      el("span", { class: "tag" }, p.kind === "anthropic" ? "Anthropic" : "OpenAI"),
+      el("span", { class: "mut small" }, p.base || ""),
+      el("span", { class: "tag " + (p.has_key ? "ok" : "warn") }, p.has_key ? ("ключ есть") : ("нет ключа")),
+      el("span", { class: "mut small" }, (p.models || []).length ? (p.models.length + " мод.") : "модели не заданы"),
+      el("span", { class: "grow" }),
+      el("button", { class: "btn ghost", onclick: () => fill(id) }, "Изменить")),
+    p.note ? el("div", { class: "mut small" }, p.note) : null))
+    : [el("div", { class: "empty" }, ("Своих провайдеров пока нет"))];
+  return el("section", { class: "box" },
+    el("h3", {}, ("Свои провайдеры")),
+    el("p", { class: "mut small" }, ("Любая OpenAI-совместимая (Chat Completions) или Anthropic-совместимая (Messages) конечная точка: локальный сервер, шлюз или прокси. Ключ хранится в хранилище ключей; заголовки, параметры провайдера и параметры отдельных моделей — в настройках.")),
+    ...cards,
+    el("div", { class: "setrow" }, el("span", { class: "k" }, ("Редактор")), el("span", { class: "mut small" }, ("ID менять нельзя; для нового провайдера заполните название."))),
+    field(("ID"), idInput, "латиница, цифры, - и _"),
+    field(("Название"), nameInput),
+    field(("Тип API"), kindSelect, "Chat Completions (OpenAI) или Messages (Anthropic)"),
+    field(("Базовый URL"), baseInput, "например https://host/v1"),
+    field(("Ключ API"), keyInput),
+    field(("Модели"), modelsArea, "кнопка «Получить модели» заполнит список"),
+    field(("Модели зрения"), visionInput),
+    field(("Заголовки (JSON)"), headersArea),
+    field(("Параметры провайдера (JSON)"), paramsArea, "уходят в тело каждого запроса"),
+    field(("Параметры моделей (JSON)"), modelParamsArea, '{"модель": {"ключ": значение}}'),
+    field(("Контекст моделей (JSON)"), contextArea, '{"модель": 128000}'),
+    field(("Бюджет ввода, токенов"), budgetInput),
+    field(("Без ключа"), el("label", { class: "switch" }, noKeyBox, el("i")), "локальные серверы без авторизации"),
+    field(("Заметка"), noteInput),
+    network, actions);
+}
+
 async function renderModels() {
-  const [st, keys] = await Promise.all([core.try("router.status", {}, UI_TIMEOUT), core.try("keys.list", {}, UI_TIMEOUT)]);
+  const [st, keys, custom] = await Promise.all([core.try("router.status", {}, UI_TIMEOUT), core.try("keys.list", {}, UI_TIMEOUT),
+    core.try("settings.get", { key: "models.custom_providers" }, UI_TIMEOUT)]);
   if (A.tab !== "models") return;
   const status = st && !st.error ? st : { accounts: [], providers: [], chain: [] };
+  const configs = custom && !custom.error && typeof custom === "object" ? custom : {};
   const pv = status.providers || [];
   const providers = (Array.isArray(pv) ? pv.map((p) => (typeof p === "string" ? { id: p, name: p } : p)) : Object.entries(pv).map(([id, p]) => Object.assign({ id }, p))).filter((p) => !p.no_key);
   const provSel = el("select", { class: "field" }, (providers.length ? providers : [{ id: "groq", name: "Groq" }]).map((p) => el("option", { value: p.id || p.name }, p.name || p.id)));
@@ -388,6 +525,7 @@ async function renderModels() {
       status.vision_chain && status.vision_chain.length ? el("div", { class: "mut small" }, ("Цепочка зрения: ") + [status.vision || ""].concat(status.vision_chain).filter(Boolean).map((c) => (typeof c === "string" ? c : c.spec || c.model)).join(" → ")) : null,
       status.current ? el("div", { class: "mut small" }, ("Последний запрос: ") + status.current.spec + " · " + (status.current.account || "")) : null),
     selftestBox(status),
+    customProvidersBox(status, configs),
     el("section", { class: "box" }, el("h3", {}, ("Добавить ключи")),
       el("div", { class: "row2" }, provSel, label),
       provNote,

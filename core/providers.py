@@ -4,10 +4,13 @@ from __future__ import annotations
 import email.utils
 import fnmatch
 import json
+import logging
 import re
 import time
 from datetime import datetime
 from typing import Any
+
+log = logging.getLogger("idos.providers")
 
 # Every provider speaks the OpenAI chat-completions protocol (Anthropic and Gemini via their compatibility endpoints).
 PROVIDERS: dict[str, dict[str, Any]] = {
@@ -253,3 +256,137 @@ def params_for(table: dict | None, spec: str) -> dict:
         if (any(ch in key for ch in "*?[") and fnmatch.fnmatchcase(spec, key)) or spec.startswith(key.rstrip("*")):
             merged.update(value)
     return merged
+
+
+# ------------------------------------------------------------------ user-defined providers
+# Stored in models.custom_providers: {"<id>": {...}}. The router merges them with PROVIDERS
+# so every existing code path (keys, chains, limits, UI) sees one provider dictionary.
+CUSTOM_KINDS = ("openai", "anthropic")
+KIND_ALIASES = {"openai": "openai", "openai-completions": "openai", "openai-chat": "openai",
+                "anthropic": "anthropic", "anthropic-messages": "anthropic"}
+CUSTOM_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+CUSTOM_MODEL_RE = re.compile(r"^[^\s]{1,200}$")
+
+
+def _custom_models(value: Any, what: str) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        value = value.split()
+    if not isinstance(value, list):
+        raise ValueError(f"{what}: нужен список моделей")
+    out: list[str] = []
+    for item in value:
+        text = str(item or "").strip()
+        if not text:
+            continue
+        if not CUSTOM_MODEL_RE.fullmatch(text):
+            raise ValueError(f"{what}: некорректный id модели «{text[:60]}»")
+        if text not in out:
+            out.append(text)
+    if len(out) > 500:
+        raise ValueError(f"{what}: слишком много моделей (максимум 500)")
+    return out
+
+
+def _json_object(value: Any, what: str, max_keys: int = 100) -> dict:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError(f"{what}: нужен объект JSON")
+    if len(value) > max_keys:
+        raise ValueError(f"{what}: слишком много полей (максимум {max_keys})")
+    try:
+        json.dumps(value, ensure_ascii=False)
+    except (TypeError, ValueError):
+        raise ValueError(f"{what}: значения должны быть JSON-совместимыми") from None
+    return value
+
+
+def custom_provider(provider_id: str, config: Any) -> dict[str, Any]:
+    """Validate a user-defined provider and return its runtime info.
+
+    Raises ValueError with a Russian message; the router skips invalid entries so a broken
+    provider never takes the whole model system down.
+    """
+    pid = str(provider_id or "").strip().lower()
+    if not CUSTOM_ID_RE.fullmatch(pid):
+        raise ValueError("id провайдера: латиница/цифры/-/_, до 32 символов")
+    if not isinstance(config, dict):
+        raise ValueError("описание провайдера должно быть объектом")
+    name = str(config.get("name") or pid).strip()
+    if not name or len(name) > 60:
+        raise ValueError("название: от 1 до 60 символов")
+    kind = KIND_ALIASES.get(str(config.get("kind") or "openai").strip().lower(), "")
+    if not kind:
+        raise ValueError("тип: openai (Chat Completions) или anthropic (Messages)")
+    base = str(config.get("base") or "").strip().rstrip("/")
+    if not re.match(r"^https?://[^\s/]+", base) or " " in base:
+        raise ValueError("базовый URL: http:// или https://, без пробелов")
+
+    def path(key: str, default: str) -> str:
+        text = str(config.get(key) or default).strip()
+        if not text:
+            return default
+        if not text.startswith("/") or " " in text:
+            raise ValueError(f"{key}: путь должен начинаться с / и не содержать пробелов")
+        return text
+
+    chat_path = path("chat_path", "/messages" if kind == "anthropic" else "/chat/completions")
+    models_path = path("models_path", "/models")
+    headers = {str(k).strip(): str(v).strip() for k, v in _json_object(config.get("headers"), "заголовки", 20).items()}
+    if any(not k or any(ch in k + v for ch in "\r\n") for k, v in headers.items()):
+        raise ValueError("заголовки: некорректное имя или значение")
+    auth = _json_object(config.get("auth"), "авторизация", 4)
+    header = str(auth.get("header") or ("x-api-key" if kind == "anthropic" else "Authorization")).strip()
+    prefix = str(auth.get("prefix") if "prefix" in auth else ("Bearer " if kind == "openai" else ""))
+    if not header or any(ch in header for ch in "\r\n:"):
+        raise ValueError("авторизация: некорректный заголовок")
+    models = _custom_models(config.get("models"), "модели")
+    vision = _custom_models(config.get("vision"), "модели зрения")
+    for item in vision:
+        if item not in models:
+            models.append(item)
+    try:
+        budget = int(config.get("input_budget") or 24000)
+    except (TypeError, ValueError):
+        raise ValueError("бюджет ввода: целое число токенов") from None
+    budget = max(1000, min(2_000_000, budget))
+    model_params = _json_object(config.get("model_params"), "параметры моделей", 200)
+    for key, value in model_params.items():
+        if value is not None and not isinstance(value, dict):
+            raise ValueError(f"параметры модели «{str(key)[:60]}»: нужен объект JSON")
+    model_context: dict[str, int] = {}
+    for key, value in _json_object(config.get("model_context"), "контекст моделей", 200).items():
+        try:
+            tokens = int(value)
+        except (TypeError, ValueError):
+            raise ValueError(f"контекст модели «{str(key)[:60]}»: целое число токенов") from None
+        if tokens <= 0:
+            raise ValueError(f"контекст модели «{str(key)[:60]}»: должно быть больше нуля")
+        model_context[str(key)] = min(tokens, 2_000_000)
+    return {
+        "id": pid, "name": name, "kind": kind, "base": base, "chat_path": chat_path,
+        "models_path": models_path, "headers": headers, "auth": {"header": header, "prefix": prefix},
+        "models": models, "vision": vision,
+        "params": _json_object(config.get("params"), "параметры провайдера", 100),
+        "model_params": model_params, "model_context": model_context, "input_budget": budget,
+        "max_tokens_param": "max_tokens",
+        "no_key": bool(config.get("no_key")), "free": False, "paid": False, "keys_url": "",
+        "note": str(config.get("note") or "")[:500], "custom": True,
+    }
+
+
+def custom_providers(table: Any) -> dict[str, dict[str, Any]]:
+    """All valid user-defined providers; invalid ones are logged and skipped."""
+    if not isinstance(table, dict):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for provider_id, config in table.items():
+        try:
+            info = custom_provider(str(provider_id), config)
+        except ValueError as exc:
+            log.warning("custom provider %r ignored: %s", provider_id, exc)
+            continue
+        out[info["id"]] = info
+    return out

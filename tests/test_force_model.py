@@ -29,6 +29,12 @@ class R:
     def normalize(self, spec):
         return spec
 
+    def _all(self):
+        return rmod.PROVIDERS
+
+    def _info(self, provider):
+        return rmod.PROVIDERS.get(provider)
+
     def has_provider(self, p):
         return p in self.keys
 
