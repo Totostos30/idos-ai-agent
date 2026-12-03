@@ -157,7 +157,7 @@
 | `Selftest-IDOS.bat` | 6 | запускает самопроверку ядра |
 | `WAKE_ALARM_REPORT.md` | 120 | Будильник с пробуждением ноутбука (IDOS) |
 | `docs/ALICE_SEARCH.md` | 136 | Поиск в интернете: только Алиса |
-| `docs/CUSTOM_PROVIDERS.md` | 141 | Свои провайдеры моделей: OpenAI- и Anthropic-совместимые конечные точки, модели, параметры. |
+| `docs/CUSTOM_PROVIDERS.md` | 149 | Свои провайдеры моделей: OpenAI- и Anthropic-совместимые конечные точки, модели, параметры. |
 | `docs/ISLAND_APPEARANCE.md` | 284 | Появление островка: код, тайминги, замеры, дефекты |
 | `docs/LONG_TERM_PLANS.md` | 165 | IDOS — долгосрочные планы и улучшения |
 | `scripts/Build-Release.ps1` | 76 | сборка переносимого релиза: тесты → Vite → exe → zip |
