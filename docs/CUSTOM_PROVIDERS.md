@@ -133,6 +133,14 @@ DPAPI-шифрование) как обычные ключи провайдер�
 - Удаление провайдера не удаляет его ключи из хранилища — их можно удалить вручную или
   переиспользовать.
 
+## Ориентиры
+
+Схема повторяет подход DeepSeek Harness: протокол — свойство провайдера, discovery отдельно от
+проверки ключа, секрет хранится отдельно от конфига, у модели есть собственные параметры и
+ёмкости. Упрощения и ручной allowlist моделей взяты из
+[LibreChat](https://www.librechat.ai/docs/configuration/librechat_yaml/object_structure/custom_endpoint)
+и [Open WebUI](https://docs.openwebui.com/getting-started/quick-start/connect-a-provider/starting-with-openai-compatible/).
+
 ## Тесты
 
 `tests/test_custom_providers.py` — валидация конфига, преобразование OpenAI→Anthropic
