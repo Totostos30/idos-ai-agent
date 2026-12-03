@@ -451,6 +451,25 @@ class CustomRouterTest(unittest.TestCase):
         self.assertEqual(self.router.providers()["gateway"]["cached_models"], 1)
         self.assertEqual(self.settings.get("models.custom_providers")["gateway"]["models"], ["model-a"])
 
+    def test_probe_detects_model_capabilities(self):
+        Fake.models = [
+            {"id": "vision-m", "context_length": 128000, "max_output_tokens": 8192,
+             "architecture": {"input_modalities": ["text", "image"]}},
+            {"id": "plain-m", "context_window": 32000, "top_provider": {"max_completion_tokens": 4096}},
+        ]
+        info = providers.custom_provider("probe-gw", {"base": f"{BASE}/openai/v1"})
+        details = asyncio.run(self.router.probe_provider_details(info, "sk-probe-000000"))
+        by_id = {item["id"]: item for item in details}
+        self.assertEqual(by_id["vision-m"]["context"], 128000)
+        self.assertEqual(by_id["vision-m"]["max_output"], 8192)
+        self.assertTrue(by_id["vision-m"]["vision"])
+        self.assertEqual(by_id["plain-m"]["context"], 32000)
+        self.assertEqual(by_id["plain-m"]["max_output"], 4096)
+        self.assertNotIn("vision", by_id["plain-m"])
+        self.assertEqual([item["id"] for item in details], ["plain-m", "vision-m"])
+        self.assertEqual(asyncio.run(self.router.probe_provider(info, "sk-probe-000000")),
+                         ["plain-m", "vision-m"])
+
     def test_probe_unsaved(self):
         info = providers.custom_provider("newgw", {"base": f"{BASE}/new/v1"})
         names = asyncio.run(self.router.probe_provider(info, "sk-probe-000000"))

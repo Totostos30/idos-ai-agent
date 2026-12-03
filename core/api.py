@@ -315,8 +315,9 @@ def build_methods(app) -> dict[str, Callable[..., Any]]:
             token = str(secret or "").strip() or (stored[0]["secret"] if stored else "")
             if not token and not info.get("no_key"):
                 return {"ok": False, "error": "укажите ключ API, чтобы получить список моделей"}
-            names = await router.probe_provider(info, token)
-            return {"ok": True, "models": names, "count": len(names)}
+            details = await router.probe_provider_details(info, token)
+            names = [item["id"] for item in details]
+            return {"ok": True, "models": names, "details": details, "count": len(names)}
         except (ValueError, RouterError) as exc:  # noqa: BLE001 - shown as a toast
             return {"ok": False, "error": str(exc)}
 

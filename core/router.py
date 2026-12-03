@@ -839,7 +839,53 @@ class Router:
             headers[header] = f"{prefix}{account.secret}"
         return headers
 
-    async def _models(self, info: dict, account: Account) -> list[str]:
+    @staticmethod
+    def _model_details(item: dict) -> dict:
+        """Read the capability hints some gateways return from /models; unknown values stay empty."""
+        def number(*keys: str) -> int | None:
+            for key in keys:
+                value = item.get(key)
+                if value in (None, ""):
+                    continue
+                try:
+                    parsed = int(float(value))
+                except (TypeError, ValueError):
+                    continue
+                if parsed > 0:
+                    return parsed
+            return None
+
+        architecture = item.get("architecture") if isinstance(item.get("architecture"), dict) else {}
+        top = item.get("top_provider") if isinstance(item.get("top_provider"), dict) else {}
+        context = number("context_length", "context_window", "max_context_length", "max_input_tokens")
+        if context is None:
+            context = number("context_length", "context_window")
+            if context is None and isinstance(top.get("context_length"), (int, float)):
+                context = int(top["context_length"])
+        max_output = number("max_output_tokens", "max_tokens", "max_completion_tokens")
+        if max_output is None and isinstance(top.get("max_completion_tokens"), (int, float)):
+            max_output = int(top["max_completion_tokens"])
+        modalities = []
+        for value in (item.get("input_modalities"), architecture.get("input_modalities"),
+                      item.get("modalities"), architecture.get("modality")):
+            if isinstance(value, str):
+                modalities.append(value.lower())
+            elif isinstance(value, list):
+                modalities.extend(str(part).lower() for part in value)
+        vision = bool(item.get("vision") is True or any("image" in part or "vision" in part for part in modalities))
+        model = {"id": str(item["id"])}
+        name = str(item.get("name") or item.get("display_name") or "").strip()
+        if name:
+            model["name"] = name[:120]
+        if context:
+            model["context"] = min(context, 2_000_000)
+        if max_output:
+            model["max_output"] = min(max_output, 1_000_000)
+        if vision:
+            model["vision"] = True
+        return model
+
+    async def _model_details_list(self, info: dict, account: Account) -> list[dict]:
         url = info["base"].rstrip("/") + info.get("models_path", "/models")
         timeout = float(info.get("timeout_s") or 0) or 20.0
         data, _ = await llm.request_json_async(url, None, self._auth_headers(account), "GET", timeout,
@@ -848,16 +894,27 @@ class Router:
             items = data.get("data") or data.get("models") or []
         else:
             items = data or []
-        return sorted({str(item["id"]) for item in items or []
-                       if isinstance(item, dict) and item.get("id")})
+        out: list[dict] = []
+        for item in items or []:
+            if isinstance(item, dict) and item.get("id"):
+                out.append(self._model_details(item))
+        out.sort(key=lambda entry: entry["id"].lower())
+        return out
+
+    async def _models(self, info: dict, account: Account) -> list[str]:
+        return [entry["id"] for entry in await self._model_details_list(info, account)]
+
+    async def probe_provider_details(self, info: dict, secret: str = "") -> list[dict]:
+        """Fetch model ids and capability hints for a provider description that may not be saved yet."""
+        account = Account(f"{info['id']}:probe", info["id"], secret, info.get("name", info["id"]), "", "probe")
+        try:
+            return await self._model_details_list(info, account)
+        except (llm.HTTPError, llm.NetworkError) as exc:
+            raise RouterError(f"{info.get('name', info['id'])}: не удалось получить список моделей ({exc})") from None
 
     async def probe_provider(self, info: dict, secret: str = "") -> list[str]:
         """Fetch the model list for a provider description that may not be saved yet."""
-        account = Account(f"{info['id']}:probe", info["id"], secret, info.get("name", info["id"]), "", "probe")
-        try:
-            return await self._models(info, account)
-        except (llm.HTTPError, llm.NetworkError) as exc:
-            raise RouterError(f"{info.get('name', info['id'])}: не удалось получить список моделей ({exc})") from None
+        return [item["id"] for item in await self.probe_provider_details(info, secret)]
 
     async def list_models(self, provider: str) -> list[str]:
         info = self._info(provider)

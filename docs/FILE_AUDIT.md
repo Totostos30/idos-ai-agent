@@ -38,7 +38,7 @@
 | `core/agent.py` | 789 | The agent loop: think -> call tools -> check -> answer (text + voice). |
 | `core/agent_text.py` | 178 | Чистые функции агента: распознавание команд, очистка ответа и подготовка текста для голо |
 | `core/anthropic.py` | 358 | Anthropic Messages API: перевод запросов агента (system, картинки, tool_use/tool_result), SSE и разбор ответов. |
-| `core/api.py` | 720 | Methods the island UI calls over the core WebSocket ({id, method, params} → {id, result  |
+| `core/api.py` | 721 | Methods the island UI calls over the core WebSocket ({id, method, params} → {id, result  |
 | `core/app.py` | 220 | Wires the IDOS core together and runs it. |
 | `core/bus.py` | 109 | In-process event bus. Core modules emit events; the WebSocket server forwards them to th |
 | `core/config.py` | 594 | Paths, settings and runtime info for the IDOS core. |
@@ -68,7 +68,7 @@
 | `core/memory.py` | 117 | Long-term memory about the user (SQLite FTS5 with a Python fallback). |
 | `core/prompts.py` | 102 | System prompt and per-turn context. |
 | `core/providers.py` | 437 | Валидация своих провайдеров, модели, reasoning и разбор лимитов (встроенного каталога нет). |
-| `core/router.py` | 1156 | Model router: many keys per provider, live rate-limit tracking, proactive key switching  |
+| `core/router.py` | 1213 | Model router: many keys per provider, live rate-limit tracking, proactive key switching  |
 | `core/scenario_driver.py` | 629 | Драйвер сценариев: UIA-элементы, окна, пипетка, подсветка и выполнение действий. |
 | `core/scenarios.py` | 1037 | Сценарии: блок-схемы действий, которые Эйдос выполняет сам; обычные шаги не требуют язык |
 | `core/selftest.py` | 167 | Self-test: `python -m core --selftest` prints a report (exit code 1 on errors); the UI c |
@@ -119,7 +119,7 @@
 | `src-tauri/src/main.rs` | 892 | Эйдос (IDOS) — оболочка Tauri 2. |
 | `src-tauri/tauri.conf.json` | 29 | конфиг Tauri: окна, devUrl, CSP, бандл |
 | `src/app.css` | 729 | Главное окно: тот же визуальный язык, что и у острова: чёрный фон, скругления, мягкие пр |
-| `src/app.js` | 1796 | Главное окно Эйдоса: диалоги, память, ключи и модели, инструменты/скиллы/MCP, настройки. |
+| `src/app.js` | 1810 | Главное окно Эйдоса: диалоги, память, ключи и модели, инструменты/скиллы/MCP, настройки. |
 | `src/fluid.js` | 312 | Жидкий край острова в духе Island: капсула «из феррожидкости». |
 | `src/icons.js` | 92 | Monoline SVG-иконки (гайдбук §3): сетка 24, stroke 1.7, currentColor, без эмодзи. |
 | `src/island-actions.js` | 37 | Small state transitions shared by the island and regression tests. |
@@ -158,7 +158,7 @@
 | `Selftest-IDOS.bat` | 6 | запускает самопроверку ядра |
 | `WAKE_ALARM_REPORT.md` | 120 | Будильник с пробуждением ноутбука (IDOS) |
 | `docs/ALICE_SEARCH.md` | 136 | Поиск в интернете: только Алиса |
-| `docs/CUSTOM_PROVIDERS.md` | 271 | Свои провайдеры моделей: OpenAI- и Anthropic-совместимые конечные точки, модели, параметры. |
+| `docs/CUSTOM_PROVIDERS.md` | 278 | Свои провайдеры моделей: OpenAI- и Anthropic-совместимые конечные точки, модели, параметры. |
 | `docs/ISLAND_APPEARANCE.md` | 284 | Появление островка: код, тайминги, замеры, дефекты |
 | `docs/LONG_TERM_PLANS.md` | 165 | IDOS — долгосрочные планы и улучшения |
 | `scripts/Build-Release.ps1` | 76 | сборка переносимого релиза: тесты → Vite → exe → zip |
@@ -204,7 +204,7 @@
 | `tests/test_mcp.py` | 151 | MCP client: stdio fake server, Streamable HTTP fake server, the mcp tool. |
 | `tests/test_media_target.py` | 77 | Media commands go to the player the user named, never to whatever Windows considers curr |
 | `tests/test_pages.py` | 50 | Читалка HTML (core/tools/pages.py): заголовок, article/main, списки и описание. |
-| `tests/test_custom_providers.py` | 479 | Свои провайдеры: валидация, Anthropic-адаптер, реестр и ключи (локальный фейк, без сети). |
+| `tests/test_custom_providers.py` | 498 | Свои провайдеры: валидация, Anthropic-адаптер, реестр и ключи (локальный фейк, без сети). |
 | `tests/test_router.py` | 553 | Router tests against a local fake OpenAI-compatible server (no network needed). |
 | `tests/test_scenario_ask.py` | 181 | Блоки «Спросить пользователя» и «Свернуть / закрыть программу», роутинг ответа через аге |
 | `tests/test_scenario_json.py` | 67 | Извлечение JSON из ответа модели для переменных сценария: пояснения и ```-блоки не ломаю |

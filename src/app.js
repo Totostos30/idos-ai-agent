@@ -723,18 +723,32 @@ function customProvidersBox(status, configs) {
     const r = await core.try("router.custom_probe", { data, secret: keyInput.value.trim() }, 60000);
     if (!r || r.ok === false) { network.textContent = (r && r.error) || "Не удалось получить модели"; return; }
     const names = Array.isArray(r.models) ? r.models : [];
+    const details = Array.isArray(r.details) ? r.details : [];
+    const byId = new Map(details.map((item) => [item.id, item]));
     lastProbe = names;
-    const existing = new Set(modelRows.map((row) => row.id));
+    const rowsById = new Map(modelRows.map((row) => [row.id, row]));
     let added = 0;
+    let detected = 0;
+    const fillDetected = (row, detail, overwrite) => {
+      if (!detail) return;
+      if (detail.context && (overwrite || !row.context)) { row.context = formatCapacityText(detail.context); detected += 1; }
+      if (detail.max_output && (overwrite || !row.output)) { row.output = formatCapacityText(detail.max_output); detected += 1; }
+      if (detail.vision && overwrite) { row.vision = true; detected += 1; }
+    };
     for (const model of names) {
-      if (existing.has(model)) continue;
-      modelRows.push({ id: model, context: "", output: "", price_in: "", price_out: "", vision: false,
-                       reasoning: "", enabled: true });
+      const detail = byId.get(model);
+      const row = rowsById.get(model);
+      if (row) { fillDetected(row, detail, false); continue; }
+      const fresh = { id: model, context: "", output: "", price_in: "", price_out: "", vision: false,
+                      reasoning: "", enabled: true };
+      fillDetected(fresh, detail, true);
+      modelRows.push(fresh);
       added += 1;
     }
     renderRows();
     network.textContent = ("Моделей получено: ") + names.length
       + (added ? (". Добавлено новых: " + added) : ". Новых моделей нет.")
+      + (detected ? (". Распознано возможностей: " + detected + " (заполнены только пустые поля).") : "")
       + (names.length ? " Проверьте строки и сохраните." : " Введите id моделей вручную.");
   };
   const remove = async () => {
