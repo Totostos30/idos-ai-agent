@@ -58,7 +58,6 @@ const S = {
   away: false,
   hover: false,
   stick: false,
-  near: false,
   musicView: "auto",
   kbd: {},
   privacy: {},
@@ -1290,14 +1289,21 @@ function renderCards() {
       el("button", { class: "icon x", onclick: () => dropCard(c.id) }, "✕"))));
 }
 
-// Островок не прячется, пока курсор рядом с капсулой (но не на ней) — в пределах 64px от контура.
-function updateNear(x, y) {
+// Раньше здесь жила updateNear(): на пересечении 64px от контура она вызывала render() —
+// полную пересборку DOM. Флаг «рядом» нигде не читался, а пересборка заново запускала
+// анимации иконок (часы «моргали»), когда курсор проходил мимо островка. Удалено.
+
+// Смена только видимости (подворот/возврат) не должна пересобирать содержимое: полная
+// пересборка заново запускает CSS-анимации иконок (двоеточие часов «моргает», логотип
+// дёргается). Если вид не изменился, ограничиваемся классом и хит-регионом.
+function applyVisibility() {
   if (!isl) return;
-  const r = isl.getBoundingClientRect();
-  const dx = Math.max(r.left - x, 0, x - r.right);
-  const dy = Math.max(r.top - y, 0, y - r.bottom);
-  const near = Math.hypot(dx, dy) <= 64;
-  if (near !== S.near) { S.near = near; render(); }
+  const m = mode();
+  if (isl.dataset.mode !== m) { render(); return; }
+  const hidden = tucked(m);
+  if (hidden !== logHidden) { logHidden = hidden; islandLog(hidden ? "островок скрылся (подворот)" : "островок показан"); }
+  root.classList.toggle("hidden", hidden);
+  scheduleHit();
 }
 
 function tucked(m) {
@@ -1314,7 +1320,7 @@ function tucked(m) {
   const wait=1000;
   const left = quietSince + wait - Date.now();
   if (left <= 0) { peeked = false; return true; }
-  if (!tuckTimer) tuckTimer = setTimeout(() => { tuckTimer = null; render(); }, left + 30);
+  if (!tuckTimer) tuckTimer = setTimeout(() => { tuckTimer = null; applyVisibility(); }, left + 30);
   return false;
 }
 
@@ -1323,7 +1329,7 @@ function peek() {
   S.forceTuck = false;
   S.hideRequested=false;peeked = true; S.hover = true; S.peekAt = Date.now();
   clearTimeout(leaveTimer);
-  render();
+  applyVisibility();
 }
 
 let lastMode = "";
@@ -1816,7 +1822,6 @@ export function mountIsland() {
     cursorRaf = 0;
     const x = cursorX, y = cursorY;
     fluid.setCursor(x, y);
-    updateNear(x, y);
     if (root.classList.contains("hidden") || mode() === "panel" || mode() === "bar") return;
     const r = isl.getBoundingClientRect();
     const px = Math.max(-1, Math.min(1, (x - r.left - r.width / 2) / 260)).toFixed(3);
@@ -1840,7 +1845,7 @@ export function mountIsland() {
     clearTimeout(leaveTimer);
     leaveTimer=setTimeout(()=>{
       if(S.pinned||isl.contains(document.activeElement?.closest('input,textarea,[contenteditable=true]')))return;
-      S.hover=false;S.near=false;S.stick=false;S.expanded=false;S.hideRequested=true;render();
+      S.hover=false;S.stick=false;S.expanded=false;S.hideRequested=true;applyVisibility();
     },1000);
   };
   const halo=el('div',{class:'island-halo',onclick:()=>isl.click()});root.prepend(halo);
