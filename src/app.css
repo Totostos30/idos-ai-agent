@@ -711,3 +711,5 @@ input:-webkit-autofill, textarea:-webkit-autofill { -webkit-text-fill-color: var
 .model-vision input { accent-color:var(--accent); }
 .model-tools { flex-wrap:wrap; align-items:center; }
 .model-search { max-width:220px; }
+/* Содержимое раскрытых блоков провайдеров не должно прилипать к боковым границам. */
+.provider-list, .provider-advanced { padding: 4px 18px 16px; }

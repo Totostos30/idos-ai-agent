@@ -444,8 +444,9 @@ function builtinProvidersBox(status) {
     p.no_key ? el("div", { class: "mut small" }, ("локальный провайдер, ключ не нужен")) : providerKeyBox(id, accounts)));
   return el("details", { class: "settings-fold" },
     el("summary", {}, el("h3", {}, ("Провайдеры (") + cards.length + ")")),
-    el("p", { class: "mut small" }, ("Ключи встроенных провайдеров. Роутер сам следит за их лимитами и переключает ключи.")),
-    ...cards);
+    el("div", { class: "provider-list" },
+      el("p", { class: "mut small" }, ("Ключи встроенных провайдеров. Роутер сам следит за их лимитами и переключает ключи.")),
+      ...cards));
 }
 
 // Ёмкости моделей: пользователь пишет «128», «128K» или «1M», на провод уходят токены.
@@ -709,11 +710,12 @@ function customProvidersBox(status, configs) {
     field(("Заметка"), noteInput),
     el("details", { class: "settings-fold" },
       el("summary", {}, ("Расширенные настройки провайдера")),
-      field(("Заголовок ключа"), authHeaderInput, "пусто — стандартный для выбранного endpoint"),
-      field(("Префикс ключа"), authPrefixInput, "пусто — стандартный для выбранного endpoint"),
-      field(("Заголовки (JSON)"), headersArea),
-      field(("Параметры провайдера (JSON)"), paramsArea, "уходят в тело каждого запроса"),
-      field(("Без ключа"), el("label", { class: "switch" }, noKeyBox, el("i")), "локальные серверы без авторизации")),
+      el("div", { class: "provider-advanced" },
+        field(("Заголовок ключа"), authHeaderInput, "пусто — стандартный для выбранного endpoint"),
+        field(("Префикс ключа"), authPrefixInput, "пусто — стандартный для выбранного endpoint"),
+        field(("Заголовки (JSON)"), headersArea),
+        field(("Параметры провайдера (JSON)"), paramsArea, "уходят в тело каждого запроса"),
+        field(("Без ключа"), el("label", { class: "switch" }, noKeyBox, el("i")), "локальные серверы без авторизации"))),
     network, actions);
 }
 
