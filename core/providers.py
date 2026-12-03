@@ -406,8 +406,17 @@ def custom_provider(provider_id: str, config: Any) -> dict[str, Any]:
     if any(not k or any(ch in k + v for ch in "\r\n") for k, v in headers.items()):
         raise ValueError("заголовки: некорректное имя или значение")
     auth = _json_object(config.get("auth"), "авторизация", 4)
-    header = str(auth.get("header") or ("x-api-key" if kind == "anthropic" else "Authorization")).strip()
-    prefix = str(auth.get("prefix") if "prefix" in auth else ("Bearer " if kind == "openai" else ""))
+    default_header = "x-api-key" if kind == "anthropic" else "Authorization"
+    default_prefix = "" if kind == "anthropic" else "Bearer "
+    header = str(auth.get("header") or default_header).strip()
+    raw_prefix = auth.get("prefix")
+    if raw_prefix is not None and str(raw_prefix) != "":
+        prefix = str(raw_prefix)
+    elif auth.get("header"):
+        # Свой заголовок без префикса: ключевые заголовки (x-api-key, api-key) идут без "Bearer".
+        prefix = "" if header.lower() in ("x-api-key", "api-key", "x-goog-api-key") else default_prefix
+    else:
+        prefix = default_prefix
     if not header or any(ch in header for ch in "\r\n:"):
         raise ValueError("авторизация: некорректный заголовок")
     try:

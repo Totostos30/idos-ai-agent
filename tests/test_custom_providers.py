@@ -134,6 +134,22 @@ class CustomProviderConfigTest(unittest.TestCase):
         self.assertEqual(info["model_info"]["m2"]["reasoning"], "none")
         self.assertEqual(info["model_entries"][1], {"id": "m2", "reasoning": "none"})
 
+    def test_auth_defaults_follow_endpoint(self):
+        openai = providers.custom_provider("gw", {"base": "https://gw.example/v1"})
+        self.assertEqual((openai["auth"]["header"], openai["auth"]["prefix"]), ("Authorization", "Bearer "))
+        anthropic = providers.custom_provider("gw", {"kind": "anthropic", "base": "https://gw.example/v1"})
+        self.assertEqual((anthropic["auth"]["header"], anthropic["auth"]["prefix"]), ("x-api-key", ""))
+        custom = providers.custom_provider("gw", {"base": "https://gw.example/v1", "auth": {"header": "api-key"}})
+        self.assertEqual((custom["auth"]["header"], custom["auth"]["prefix"]), ("api-key", ""))
+        prefixed = providers.custom_provider("gw", {"base": "https://gw.example/v1", "auth": {"header": "X-Custom"}})
+        self.assertEqual(prefixed["auth"]["prefix"], "Bearer ")
+        explicit = providers.custom_provider("gw", {"base": "https://gw.example/v1", "auth": {"prefix": "Token "}})
+        self.assertEqual((explicit["auth"]["header"], explicit["auth"]["prefix"]), ("Authorization", "Token "))
+
+    def test_name_falls_back_to_id(self):
+        info = providers.custom_provider("my-gateway", {"base": "https://gw.example/v1"})
+        self.assertEqual(info["name"], "my-gateway")
+
     def test_model_capacity_and_reasoning_validation(self):
         for models in ([{"id": "m", "reasoning": "extreme"}],
                        [{"id": "m", "context": 0}],

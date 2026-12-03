@@ -479,8 +479,17 @@ function customProvidersBox(status, configs) {
     el("option", { value: "anthropic" }, "Anthropic Messages"));
   const baseInput = el("input", { class: "field mono", placeholder: "https://gateway.example/v1" });
   const keyInput = el("input", { class: "field mono", type: "password", placeholder: "ключ API (хранится отдельно от настроек)" });
-  const authHeaderInput = el("input", { class: "field mono", placeholder: "заголовок ключа: по умолчанию Authorization или x-api-key" });
-  const authPrefixInput = el("input", { class: "field mono", placeholder: 'префикс: "Bearer " для OpenAI, пусто для Anthropic' });
+  const authHeaderInput = el("input", { class: "field mono" });
+  const authPrefixInput = el("input", { class: "field mono" });
+  let modelFilter = "";
+  let modelSort = "";
+  const syncAuthHints = () => {
+    const anthropic = kindSelect.value === "anthropic";
+    authHeaderInput.placeholder = ("по умолчанию: ") + (anthropic ? "x-api-key" : "Authorization");
+    authPrefixInput.placeholder = anthropic ? "по умолчанию: без префикса" : 'по умолчанию: "Bearer "';
+  };
+  kindSelect.addEventListener("change", syncAuthHints);
+  syncAuthHints();
   let modelRows = [];
   const rowsBox = el("div", { class: "model-rows" });
   const renderRows = () => {
@@ -488,10 +497,18 @@ function customProvidersBox(status, configs) {
       onchange: (e) => { row.reasoning = e.target.value; } },
       [["", "Не задано"], ["none", "Нет"], ["low", "Низкая"], ["medium", "Средняя"], ["high", "Высокая"]]
         .map(([value, label]) => el("option", { value, selected: row.reasoning === value }, label)));
+    let items = modelRows.map((row, index) => ({ row, index }));
+    if (modelFilter) items = items.filter(({ row }) => row.id.toLowerCase().includes(modelFilter));
+    if (modelSort) {
+      items = [...items].sort((left, right) => {
+        const order = left.row.id.localeCompare(right.row.id, "ru", { numeric: true, sensitivity: "base" });
+        return modelSort === "asc" ? order : -order;
+      });
+    }
     rowsBox.replaceChildren(
       el("div", { class: "model-head mut small" }, el("span", {}, "вкл"), el("span", {}, "id модели"),
         el("span", {}, "контекст"), el("span", {}, "выход"), el("span", {}, "зрение"), el("span", {}, "размышления"), el("span")),
-      ...modelRows.map((row, index) => el("div", { class: "model-row" },
+      ...items.map(({ row, index }) => el("div", { class: "model-row" },
         el("label", { class: "switch" }, el("input", { type: "checkbox", checked: row.enabled,
           onchange: (e) => { row.enabled = e.target.checked; } }), el("i")),
         el("input", { class: "field mono", value: row.id, placeholder: "model-id",
@@ -507,6 +524,13 @@ function customProvidersBox(status, configs) {
         el("button", { class: "icon del", title: "Убрать модель",
           onclick: () => { modelRows.splice(index, 1); renderRows(); } }, iconNode("close", 13)))));
   };
+  const searchInput = el("input", { class: "field model-search", type: "search", placeholder: ("Поиск по имени…") });
+  searchInput.addEventListener("input", () => { modelFilter = searchInput.value.trim().toLowerCase(); renderRows(); });
+  const sortBtn = el("button", { class: "btn ghost", onclick: () => {
+    modelSort = modelSort === "asc" ? "desc" : "asc";
+    sortBtn.textContent = modelSort === "asc" ? ("Имя ↑") : ("Имя ↓");
+    renderRows();
+  } }, ("По имени"));
   const headersArea = area(2); headersArea.placeholder = '{"X-Org": "idos"}';
   const paramsArea = area(2); paramsArea.placeholder = '{"temperature": 0.2}';
   const budgetInput = el("input", { class: "field small", type: "number", min: "1000", step: "1000", value: "24000" });
@@ -520,6 +544,7 @@ function customProvidersBox(status, configs) {
     idInput.disabled = !!editing.id;
     nameInput.value = cfg.name || "";
     kindSelect.value = cfg.kind || "openai";
+    syncAuthHints();
     baseInput.value = cfg.base || "";
     keyInput.value = "";
     authHeaderInput.value = (cfg.auth && cfg.auth.header) || "";
@@ -568,7 +593,10 @@ function customProvidersBox(status, configs) {
     const id = (editing.id || idInput.value || nameInput.value || "").trim().toLowerCase()
       .replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32);
     const authHeader = authHeaderInput.value.trim();
-    const auth = authHeader ? { header: authHeader, prefix: authPrefixInput.value } : {};
+    const auth = {};
+    if (authHeader) auth.header = authHeader;
+    const authPrefix = authPrefixInput.value.trim();
+    if (authPrefix) auth.prefix = authPrefix;
     const models = [];
     const seen = new Set();
     for (const row of modelRows) {
@@ -657,17 +685,19 @@ function customProvidersBox(status, configs) {
     el("h3", {}, ("Свои провайдеры")),
     el("p", { class: "mut small" }, ("Любая OpenAI-совместимая (Chat Completions) или Anthropic-совместимая (Messages) конечная точка: локальный сервер, шлюз или прокси. Ключ хранится в хранилище ключей; заголовки и параметры провайдера — в настройках.")),
     ...cards,
-    el("div", { class: "setrow" }, el("span", { class: "k" }, ("Редактор")), el("span", { class: "mut small" }, ("ID менять нельзя; для нового провайдера заполните название."))),
+    el("div", { class: "setrow" }, el("span", { class: "k" }, ("Редактор")), el("span", { class: "mut small" }, ("ID — постоянный ключ; название можно не заполнять, тогда подставится ID."))),
     field(("ID"), idInput, "латиница, цифры, - и _"),
-    field(("Название"), nameInput),
-    field(("Тип API"), kindSelect, "Chat Completions (OpenAI) или Messages (Anthropic)"),
+    field(("Название"), nameInput, "необязательно; пусто — будет ID"),
+    field(("Тип endpoint"), kindSelect, "Chat Completions (OpenAI) или Messages (Anthropic)"),
     field(("Базовый URL"), baseInput, "например https://host/v1"),
     field(("Ключ API"), keyInput),
-    field(("Заголовок ключа"), authHeaderInput, "только если провайдер ждёт ключ в нестандартном заголовке"),
-    field(("Префикс ключа"), authPrefixInput, 'обычно "Bearer " для OpenAI и пусто для Anthropic'),
     el("div", { class: "setrow" }, el("span", { class: "k" }, ("Модели")),
       el("div", { class: "grow" },
-        el("div", { class: "row2" },
+        el("div", { class: "row2 model-tools" },
+          searchInput, sortBtn,
+          el("button", { class: "btn ghost", onclick: () => { modelRows.forEach((row) => { row.enabled = true; }); renderRows(); } }, ("Включить все")),
+          el("button", { class: "btn ghost", onclick: () => { modelRows.forEach((row) => { row.enabled = false; }); renderRows(); } }, ("Отключить все")),
+          el("span", { class: "grow" }),
           el("button", { class: "btn ghost", onclick: () => {
             modelRows.push({ id: "", context: "", output: "", vision: false, reasoning: "", enabled: true });
             renderRows();
@@ -675,11 +705,15 @@ function customProvidersBox(status, configs) {
           el("button", { class: "btn", onclick: fetchModels }, ("Получить модели"))),
         el("div", { class: "mut small" }, ("Ёмкости — в токенах: 128, 128K или 1M. «Размышления» — глубина reasoning или «Нет».")),
         rowsBox)),
-    field(("Заголовки (JSON)"), headersArea),
-    field(("Параметры провайдера (JSON)"), paramsArea, "уходят в тело каждого запроса"),
     field(("Бюджет ввода, токенов"), budgetInput),
-    field(("Без ключа"), el("label", { class: "switch" }, noKeyBox, el("i")), "локальные серверы без авторизации"),
     field(("Заметка"), noteInput),
+    el("details", { class: "settings-fold" },
+      el("summary", {}, ("Расширенные настройки провайдера")),
+      field(("Заголовок ключа"), authHeaderInput, "пусто — стандартный для выбранного endpoint"),
+      field(("Префикс ключа"), authPrefixInput, "пусто — стандартный для выбранного endpoint"),
+      field(("Заголовки (JSON)"), headersArea),
+      field(("Параметры провайдера (JSON)"), paramsArea, "уходят в тело каждого запроса"),
+      field(("Без ключа"), el("label", { class: "switch" }, noKeyBox, el("i")), "локальные серверы без авторизации")),
     network, actions);
 }
 
