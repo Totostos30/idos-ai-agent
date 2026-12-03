@@ -261,7 +261,6 @@ def params_for(table: dict | None, spec: str) -> dict:
 # ------------------------------------------------------------------ user-defined providers
 # Stored in models.custom_providers: {"<id>": {...}}. The router merges them with PROVIDERS
 # so every existing code path (keys, chains, limits, UI) sees one provider dictionary.
-CUSTOM_KINDS = ("openai", "anthropic")
 KIND_ALIASES = {"openai": "openai", "openai-completions": "openai", "openai-chat": "openai",
                 "anthropic": "anthropic", "anthropic-messages": "anthropic"}
 CUSTOM_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")

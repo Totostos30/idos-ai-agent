@@ -35,7 +35,6 @@ const SETTING_LABELS = {
   "models.context_mode": "Режим контекста", "models.max_input_tokens_full": "Максимум токенов (полный)",
   "models.temperature": "Температура", "models.switch_before": "Переключаться заранее",
   "models.max_wait_seconds": "Максимум ожидания, с", "models.params": "Параметры моделей",
-  "models.custom_providers": "Свои провайдеры", "models.paid_default": "Платные по умолчанию",
   "voice.tts_engine": "Движок озвучки", "voice.speak_replies": "Когда говорить", "voice.silero_model": "Модель Silero",
   "voice.silero_speaker": "Голос Silero", "voice.sample_rate": "Частота сэмплов", "voice.device": "Устройство (cpu/gpu)",
   "voice.rate": "Скорость речи", "voice.volume": "Громкость речи", "voice.stt": "Распознавание речи",
@@ -241,15 +240,32 @@ function modelPicker() {
     wrap.title = sel.value ? ("Принудительно: ") + sel.value + (" — без переключения на другие модели")
       : ("Auto: основная модель, при лимитах и ошибках — резервные") + (A.modelActive ? " (сейчас " + A.modelActive + ")" : "");
   };
+  let signature = "";
   const fill = async () => {
     if (cselOpen && !cselOpen.wrap.isConnected) cselClose(); // попап от пересобранной обёртки висеть не должен
-    const r = await core.try("router.choices", {}, UI_TIMEOUT);
-    if (!r || !Array.isArray(r.choices)) return paint();
+    const r = await core.try("router.catalog", {}, UI_TIMEOUT);
+    if (!r || !Array.isArray(r.models)) return paint();
     A.modelActive = r.active || "";
-    sel.replaceChildren(el("option", { value: "" }, "Auto"),
-      ...r.choices.map((c) => el("option", { value: c.spec, disabled: !c.ready },
-        c.model.split("/").pop() + " · " + c.provider + (c.ready ? "" : (" (нет ключа)")))));
-    sel.value = r.force || "";
+    // Пересобираем список только когда он реально изменился: router.status приходит часто,
+    // и пересборка на каждый запрос закрывала бы выбор пользователя.
+    const next = JSON.stringify(r.models.map((m) => [m.spec, m.ready, m.provider]));
+    if (next !== signature) {
+      signature = next;
+      const groups = new Map();
+      for (const model of r.models) {
+        if (!groups.has(model.provider)) groups.set(model.provider, []);
+        groups.get(model.provider).push(model);
+      }
+      sel.replaceChildren(el("option", { value: "" }, "Auto"),
+        ...[...groups].map(([name, items]) => el("optgroup", { label: name },
+          items.map((m) => el("option", { value: m.spec, disabled: !m.ready },
+            m.model + (m.vision ? " · зрение" : "") + (m.ready ? "" : (" (нет ключа)")))))));
+    }
+    const force = r.force || "";
+    if (force && ![...sel.options].some((o) => o.value === force)) {
+      sel.append(el("option", { value: force }, force + (" (вне списка)")));
+    }
+    sel.value = force;
     paint();
   };
   sel.addEventListener("change", async () => {
@@ -364,6 +380,74 @@ function confirmClick(btn, action) {
 
 // Свои провайдеры: любая OpenAI-совместимая (Chat Completions) или Anthropic-совместимая
 // (Messages) конечная точка. Конфиг лежит в models.custom_providers, ключи — в хранилище ключей.
+function accountRow(a) {
+  return el("div", { class: "account" + (a.current ? " current" : "") + (a.disabled ? " off" : "") },
+    el("div", { class: "row2" },
+      el("b", {}, a.provider), el("span", { class: "mono" }, a.masked || ""), el("span", { class: "mut" }, a.label || ""),
+      a.current ? el("span", { class: "tag ok" }, ("активен")) : null,
+      a.disabled ? el("span", { class: "tag warn" }, a.disabled_reason || ("отключён")) : null,
+      el("span", { class: "grow" }),
+      el("button", { class: "btn ghost", title: ("Проверить ключ коротким запросом"), onclick: async () => {
+        const r = await core.try("router.test", { account_id: a.id });
+        r && (r.error || r.ok === false) ? toast(r.error || r.message || ("Ключ не отвечает"), "error")
+          : toast((r && r.message) || ("Ключ работает"), "ok");
+        renderModels();
+      } }, "Проверить"),
+      a.source === "env" ? el("span", { class: "tag", title: ("Ключ из .env или переменных окружения") }, ".env") : null,
+      a.source !== "local" ? [
+        el("label", { class: "switch" }, el("input", { type: "checkbox", checked: a.enabled !== false,
+          onchange: async (e) => { await core.try("keys.enable", { key_id: a.id, enabled: e.target.checked }); renderModels(); } }), el("i")),
+        el("button", { class: "icon del", title: ("Удалить ключ"), onclick: (e) => confirmClick(e.currentTarget, async () => {
+          const r = await core.try("keys.remove", { key_id: a.id });
+          if (r && r.ok) toast(r.env ? ("Ключ скрыт. Он записан в .env — уберите его оттуда, чтобы удалить совсем") : ("Ключ удалён"), "ok");
+          else toast((r && r.error) || ("Не удалось удалить ключ"), "error");
+          renderModels();
+        }) }, iconNode("close", 14))] : null),
+    Object.entries(a.buckets || {}).map(([m, b]) => bucketLine(m, b)));
+}
+
+function providerKeyBox(providerId, accounts) {
+  const mine = (accounts || []).filter((a) => a.provider === providerId);
+  const area = el("textarea", { class: "field mono", rows: 2, placeholder: ("ключи API — по одному на строку") });
+  const label = el("input", { class: "field", placeholder: ("метка (необязательно)") });
+  const add = el("button", { class: "btn", onclick: async () => {
+    const lines = area.value.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
+    if (!lines.length) return;
+    const r = lines.length > 1
+      ? await core.try("keys.add_many", { provider: providerId, text: lines.join("\n") })
+      : await core.try("keys.add", { provider: providerId, secret: lines[0], label: label.value });
+    if (r && r.error) toast(r.error, "error");
+    else { toast(("Добавлено ключей: ") + lines.length, "ok"); area.value = ""; label.value = ""; }
+    renderModels();
+  } }, "Добавить ключ");
+  return el("div", { class: "keys-block" },
+    mine.length ? mine.map(accountRow) : el("div", { class: "mut small" }, ("Ключей пока нет")),
+    el("div", { class: "row2" }, label),
+    area,
+    el("div", { class: "row2 end" }, add));
+}
+
+function builtinProvidersBox(status) {
+  const accounts = status.accounts || [];
+  const entries = Object.entries(status.providers || {})
+    .filter(([, p]) => p && !p.custom)
+    .map(([id, p]) => [id, Object.assign({ id }, p)]);
+  const cards = entries.map(([id, p]) => el("div", { class: "account" },
+    el("div", { class: "row2" },
+      el("b", {}, p.name || id), el("span", { class: "mono mut" }, id),
+      p.free ? el("span", { class: "tag ok" }, ("бесплатный")) : null,
+      p.paid ? el("span", { class: "tag" }, ("платный")) : null,
+      el("span", { class: "mut small" }, (p.models || []).length ? ((p.models || []).length + " мод.") : "модели не заданы"),
+      el("span", { class: "grow" }),
+      p.keys_url ? el("a", { class: "mut small", href: p.keys_url, target: "_blank", rel: "noopener" }, ("где взять ключ")) : null),
+    p.note ? el("div", { class: "mut small" }, p.note) : null,
+    p.no_key ? el("div", { class: "mut small" }, ("локальный провайдер, ключ не нужен")) : providerKeyBox(id, accounts)));
+  return el("details", { class: "settings-fold" },
+    el("summary", {}, el("h3", {}, ("Провайдеры (") + cards.length + ")")),
+    el("p", { class: "mut small" }, ("Ключи встроенных провайдеров. Роутер сам следит за их лимитами и переключает ключи.")),
+    ...cards);
+}
+
 function customProvidersBox(status, configs) {
   const known = (status && status.providers) || {};
   const customs = Object.entries(known).filter(([, p]) => p && p.custom);
@@ -480,7 +564,8 @@ function customProvidersBox(status, configs) {
       el("span", { class: "mut small" }, (p.models || []).length ? (p.models.length + " мод.") : "модели не заданы"),
       el("span", { class: "grow" }),
       el("button", { class: "btn ghost", onclick: () => fill(id) }, "Изменить")),
-    p.note ? el("div", { class: "mut small" }, p.note) : null))
+    p.note ? el("div", { class: "mut small" }, p.note) : null,
+    providerKeyBox(id, status.accounts || [])))
     : [el("div", { class: "empty" }, ("Своих провайдеров пока нет"))];
   return el("section", { class: "box" },
     el("h3", {}, ("Свои провайдеры")),
@@ -507,22 +592,12 @@ function customProvidersBox(status, configs) {
 }
 
 async function renderModels() {
-  const [st, keys, custom] = await Promise.all([core.try("router.status", {}, UI_TIMEOUT), core.try("keys.list", {}, UI_TIMEOUT),
+  const [st, custom] = await Promise.all([core.try("router.status", {}, UI_TIMEOUT),
     core.try("settings.get", { key: "models.custom_providers" }, UI_TIMEOUT)]);
   if (A.tab !== "models") return;
   const status = st && !st.error ? st : { accounts: [], providers: [], chain: [] };
   const configs = custom && !custom.error && typeof custom === "object" ? custom : {};
-  const pv = status.providers || [];
-  const providers = (Array.isArray(pv) ? pv.map((p) => (typeof p === "string" ? { id: p, name: p } : p)) : Object.entries(pv).map(([id, p]) => Object.assign({ id }, p))).filter((p) => !p.no_key);
-  const provSel = el("select", { class: "field" }, (providers.length ? providers : [{ id: "groq", name: "Groq" }]).map((p) => el("option", { value: p.id || p.name }, p.name || p.id)));
-  const secret = el("textarea", { class: "field mono", rows: 3, placeholder: ("Ключи API — по одному на строку (можно вставить сразу много)") });
-  const label = el("input", { class: "field", placeholder: ("Метка (необязательно)") });
   const active = el("input", { class: "field mono", value: status.active || "", placeholder: "groq:openai/gpt-oss-120b" });
-  const accounts = status.accounts || [];
-  const provNote = el("div", { class: "mut small" });
-  const showNote = () => { const p = providers.find((x) => (x.id || x.name) === provSel.value); provNote.textContent = (p && p.note) || ""; };
-  provSel.addEventListener("change", showNote);
-  showNote();
   main.replaceChildren(el("div", { class: "page" },
     grEyebrow(TABS[2]), el("h1", {}, ("Ключи и модели")),
     el("p", { class: "mut" }, ("Роутер следит за лимитами каждого ключа и заранее переключается на следующий, когда запросы подходят к концу. Модель можно сменить и голосом: «Эйдос, переключись на …».")),
@@ -535,37 +610,7 @@ async function renderModels() {
       status.current ? el("div", { class: "mut small" }, ("Последний запрос: ") + status.current.spec + " · " + (status.current.account || "")) : null),
     selftestBox(status),
     customProvidersBox(status, configs),
-    el("section", { class: "box" }, el("h3", {}, ("Добавить ключи")),
-      el("div", { class: "row2" }, provSel, label),
-      provNote,
-      secret,
-      el("div", { class: "row2 end" }, el("button", { class: "btn primary", onclick: async () => {
-        const lines = secret.value.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
-        if (!lines.length) return;
-        const r = lines.length > 1 ? await core.try("keys.add_many", { provider: provSel.value, text: lines.join("\n") })
-          : await core.try("keys.add", { provider: provSel.value, secret: lines[0], label: label.value });
-        if (r && r.error) toast(r.error, "error"); else { toast(("Добавлено ключей: ") + lines.length, "ok"); renderModels(); }
-      } }, "Добавить"))),
-    el("section", { class: "box" }, el("h3", {}, ("Ключи (") + accounts.length + ")"),
-      accounts.length ? accounts.map((a) => el("div", { class: "account" + (a.current ? " current" : "") + (a.disabled ? " off" : "") },
-        el("div", { class: "row2" },
-          el("b", {}, a.provider), el("span", { class: "mono" }, a.masked || ""), el("span", { class: "mut" }, a.label || ""),
-          a.current ? el("span", { class: "tag ok" }, ("активен")) : null,
-          a.disabled ? el("span", { class: "tag warn" }, a.disabled_reason || ("отключён")) : null,
-          el("span", { class: "grow" }),
-          el("button", { class: "btn ghost", title: ("Проверить ключ коротким запросом"), onclick: async () => { const r = await core.try("router.test", { account_id: a.id }); r && (r.error || r.ok === false) ? toast(r.error || r.message || ("Ключ не отвечает"), "error") : toast((r && r.message) || ("Ключ работает"), "ok"); renderModels(); } }, "Проверить"),
-          a.source === "env" ? el("span", { class: "tag", title: ("Ключ из .env или переменных окружения") }, ".env") : null,
-          a.source !== "local" ? [
-            el("label", { class: "switch" }, el("input", { type: "checkbox", checked: a.enabled !== false, onchange: async (e) => { await core.try("keys.enable", { key_id: a.id, enabled: e.target.checked }); renderModels(); } }), el("i")),
-            el("button", { class: "icon del", title: ("Удалить ключ"), onclick: (e) => confirmClick(e.currentTarget, async () => {
-              const r = await core.try("keys.remove", { key_id: a.id });
-              if (r && r.ok) toast(r.env ? ("Ключ скрыт. Он записан в .env — уберите его оттуда, чтобы удалить совсем") : ("Ключ удалён"), "ok");
-              else toast((r && r.error) || ("Не удалось удалить ключ"), "error");
-              renderModels();
-            }) }, iconNode("close", 14))] : null),
-        Object.entries(a.buckets || {}).map(([m, b]) => bucketLine(m, b))))
-        : el("div", { class: "empty" }, iconNode("key", 15), ("Ключей пока нет. Добавьте хотя бы один ключ Groq — console.groq.com/keys"))),
-    Array.isArray(keys) && keys.length > accounts.length ? el("div", { class: "mut small" }, ("В хранилище ключей: ") + keys.length) : null));
+    builtinProvidersBox(status)));
 }
 
 // ------------------------------------------------------------------ tools
@@ -711,7 +756,9 @@ async function renderSettings() {
   const draw = () => {
     const q = filter.value.trim().toLowerCase();
     body.replaceChildren(...Object.entries(cfg).filter(([, v]) => v && typeof v === "object" && !Array.isArray(v)).map(([sec, vals]) => {
-      const rows = Object.entries(vals).filter(([k]) => !(sec === "island" && (PARTS_KEYS.has(k) || k === "waves"))).filter(([k]) => !q || (sec + "." + k).toLowerCase().includes(q) || (SETTING_LABELS[sec + "." + k] || k).toLowerCase().includes(q) || (SETTING_LABELS[sec + "." + k] || k).toLowerCase().includes(q)).map(([k, v]) =>
+      const rows = Object.entries(vals).filter(([k]) => !(sec === "island" && (PARTS_KEYS.has(k) || k === "waves")))
+        .filter(([k]) => !(sec === "models" && ["custom_providers", "paid_default"].includes(k)))
+        .filter(([k]) => !q || (sec + "." + k).toLowerCase().includes(q) || (SETTING_LABELS[sec + "." + k] || k).toLowerCase().includes(q) || (SETTING_LABELS[sec + "." + k] || k).toLowerCase().includes(q)).map(([k, v]) =>
         el("div", { class: "setrow" + (q ? " hl" : ""), title: sec + "." + k }, el("span", { class: "k" + (SETTING_LABELS[sec + "." + k] ? "" : " mono") }, (SETTING_LABELS[sec + "." + k] || k)), field(sec + "." + k, v)));
       if (!rows.length) return el("span");
       return el("details", { class: "box settings-section", open: !!q }, el("summary", {}, (SECTION_NAMES[sec] || sec), el("span", { class: "mut small" }, "  " + sec)), rows,

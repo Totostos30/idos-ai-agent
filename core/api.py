@@ -259,6 +259,10 @@ def build_methods(app) -> dict[str, Callable[..., Any]]:
     async def router_choices() -> dict:
         return {"force": router.forced(), "active": settings.get("models.active"), "choices": router.choices()}
 
+    @method("router.catalog")
+    async def router_catalog() -> dict:
+        return {"force": router.forced(), "active": settings.get("models.active"), "models": router.catalog()}
+
     @method("router.force")
     async def router_force(spec: str = "") -> dict:
         try:

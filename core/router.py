@@ -328,6 +328,25 @@ class Router:
                             "role": role, "ready": bool(self.has_provider(provider))})
         return out
 
+    def catalog(self) -> list[dict]:
+        """All selectable text models (built-in + own providers), for the chat model picker."""
+        out: list[dict] = []
+        for provider, info in self._all().items():
+            models = info.get("models") or []
+            if not models:
+                continue
+            ready = self.has_provider(provider)
+            vision = set(info.get("vision") or [])
+            for model in models:
+                spec = f"{provider}:{model}"
+                if self.vision_only(spec):
+                    continue
+                out.append({"spec": spec, "provider_id": provider, "provider": info.get("name", provider),
+                            "model": model, "ready": ready, "vision": model in vision,
+                            "custom": bool(info.get("custom")), "kind": info.get("kind", "openai")})
+        out.sort(key=lambda item: (item["provider"].lower(), item["model"].lower()))
+        return out
+
     def chain_for(self, purpose: str = "agent", *, auto: bool = False) -> list[str]:
         get = self.settings.get
         all_providers = self._all()

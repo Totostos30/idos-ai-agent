@@ -289,6 +289,17 @@ class CustomRouterTest(unittest.TestCase):
         self.settings.set("models.active", "gateway:model-a")
         self.assertGreater(self.router.budget_tokens(), 1000)
 
+    def test_catalog_groups_models_by_provider(self):
+        catalog = {item["spec"]: item for item in self.router.catalog()}
+        self.assertIn("gateway:model-a", catalog)          # своя модель
+        self.assertIn("groq:openai/gpt-oss-120b", catalog)  # встроенная
+        gateway = catalog["gateway:model-a"]
+        self.assertEqual(gateway["provider"], "Шлюз")
+        self.assertEqual(gateway["provider_id"], "gateway")
+        self.assertTrue(gateway["ready"])
+        self.assertTrue(gateway["custom"])
+        self.assertNotIn("gateway:model-a:free", catalog)
+
 
 if __name__ == "__main__":
     unittest.main()
