@@ -713,3 +713,17 @@ input:-webkit-autofill, textarea:-webkit-autofill { -webkit-text-fill-color: var
 .model-search { max-width:220px; }
 /* Содержимое раскрытых блоков провайдеров не должно прилипать к боковым границам. */
 .provider-list, .provider-advanced { padding: 4px 18px 16px; }
+
+/* Два приоритетных списка моделей: чат слева, зрение справа. */
+.priority-lists { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:24px; margin:12px 0 6px; }
+.priority-col { min-width:0; display:flex; flex-direction:column; gap:6px; }
+.priority-head { font-weight:600; color:var(--fg); margin-bottom:2px; }
+.priority-row { display:flex; align-items:center; gap:6px; padding:6px 8px; border-radius:12px; background:var(--soft); min-width:0; }
+.priority-order { width:20px; text-align:right; color:var(--mut); font-size:11px; flex:none; }
+.priority-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; }
+.priority-row .btn { flex:none; padding:4px 8px; font-size:11px; }
+.priority-row .tag { flex:none; }
+.priority-add { margin-top:4px; }
+.priority-empty { padding:10px 0; }
+.priority-footer { margin-top:10px; }
+@media (max-width:900px) { .priority-lists { grid-template-columns:minmax(0,1fr); } }

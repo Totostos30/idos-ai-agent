@@ -342,6 +342,8 @@ def build_methods(app) -> dict[str, Callable[..., Any]]:
     async def settings_set(key: str, value: Any = None) -> dict:
         settings.set(key, value)
         settings_changed(key, value)
+        if str(key).startswith("models."):
+            keys_changed()
         return {"ok": True}
 
     @method("settings.update")
@@ -349,6 +351,8 @@ def build_methods(app) -> dict[str, Callable[..., Any]]:
         settings.update(values)
         for key, value in values.items():
             settings_changed(key, value)
+        if any(str(key).startswith("models.") for key in values):
+            keys_changed()
         return {"ok": True}
 
     @method("settings.reset")

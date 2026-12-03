@@ -229,16 +229,16 @@ async function renderChat() {
   box.focus();
 }
 
-// Выбор модели прямо в чате: Auto — активная модель с автопереключением на резервные,
+// Выбор модели прямо в чате: «Авто — по списку» идёт по приоритетному списку с автопереключением,
 // любая другая строка — принудительно только эта модель (ключи при этом всё равно чередуются).
 function modelPicker() {
-  const sel = el("select", { class: "modelpick", title: ("Модель для чата") }, el("option", { value: "" }, "Auto"));
+  const sel = el("select", { class: "modelpick", title: ("Модель для чата") }, el("option", { value: "" }, "Авто — по списку"));
   // не label: label пересылает клик скрытому select; стрелка — своя иконка, одна (csel-chev в пилюле не рисуется)
   const wrap = el("span", { class: "modelpick-wrap" }, el("span", { class: "dot" }), sel, el("span", { class: "pick-chev" }, iconNode("chev", 12)));
   const paint = () => {
     wrap.classList.toggle("forced", !!sel.value);
     wrap.title = sel.value ? ("Принудительно: ") + sel.value + (" — без переключения на другие модели")
-      : ("Auto: основная модель, при лимитах и ошибках — резервные") + (A.modelActive ? " (сейчас " + A.modelActive + ")" : "");
+      : ("Авто: иду по приоритетному списку моделей, при лимитах — к резерву") + (A.modelActive ? " (сейчас " + A.modelActive + ")" : "");
   };
   let signature = "";
   const fill = async () => {
@@ -256,7 +256,7 @@ function modelPicker() {
         if (!groups.has(model.provider)) groups.set(model.provider, []);
         groups.get(model.provider).push(model);
       }
-      sel.replaceChildren(el("option", { value: "" }, "Auto"),
+      sel.replaceChildren(el("option", { value: "" }, "Авто — по списку"),
         ...[...groups].map(([name, items]) => el("optgroup", { label: name },
           items.map((m) => el("option", { value: m.spec, disabled: !m.ready },
             (m.label || m.model) + (m.vision ? " · зрение" : "") + (m.ready ? "" : (" (нет ключа)")))))));
@@ -272,7 +272,7 @@ function modelPicker() {
     const want = sel.value;
     const r = await core.try("router.force", { spec: want }, UI_TIMEOUT);
     if (!r || r.ok === false) { toast((r && r.error) || ("не удалось выбрать модель"), "error"); await fill(); return; }
-    toast(want ? ("Модель закреплена: ") + want.split(":").pop() : ("Auto — автовыбор модели"), "ok");
+    toast(want ? ("Модель закреплена: ") + want.split(":").pop() : ("Авто — иду по приоритетному списку"), "ok");
     paint();
   });
   A.modelPickerFill = fill;
@@ -350,27 +350,6 @@ function bucketLine(model, b) {
     b.cooldown_in ? el("span", { class: "warn" }, ("пауза ") + b.cooldown_in + "с") : null);
 }
 
-function selftestBox(status) {
-  const specs = [...new Set([status.active, ...(status.chain || []), status.vision, ...(status.vision_chain || [])]
-    .map((c) => (c && typeof c === "object" ? c.spec || c.model : c)).filter(Boolean))];
-  if (!specs.length) return null;
-  const pick = el("select", { class: "field mono" }, specs.map((s) => el("option", { value: s }, s)));
-  const ultra = specs.find((s) => s.includes("nemotron-3-ultra"));
-  if (ultra) pick.value = ultra;
-  const out = el("div", { class: "mut small" });
-  const btn = el("button", { class: "btn", onclick: async () => {
-    btn.disabled = true; out.textContent = ("Проверяю — несколько коротких запросов…");
-    const r = await core.try("router.selftest", { spec: pick.value }, 120000);
-    btn.disabled = false;
-    if (!r || r.error) { out.textContent = (r && r.error) || ("нет ответа"); return; }
-    out.replaceChildren(el("div", {}, (r.ok ? "✅ " : "⚠️ ") + (r.message || r.spec)),
-      ...(r.checks || []).map((c) => el("div", {}, (c.ok ? "✓ " : "✗ ") + c.name + " · " + (c.ms / 1000).toFixed(1) + " с" + (c.detail ? " — " + c.detail : ""))));
-  } }, ("Проверить модель"));
-  return el("section", { class: "box" }, el("h3", {}, ("Проверка модели")),
-    el("p", { class: "mut small" }, ("Ответ, вызов инструмента, JSON, для моделей зрения — чтение картинки. Тратит 2–3 запроса.")),
-    el("div", { class: "row2" }, pick, btn), out);
-}
-
 /* Двойной клик вместо window.confirm: в окне Tauri системный диалог может не появиться и вернуть false. */
 function confirmClick(btn, action) {
   if (btn.dataset.armed) { delete btn.dataset.armed; clearTimeout(btn._t); btn.textContent = btn.dataset.label || "✕"; action(); return; }
@@ -443,7 +422,7 @@ function builtinProvidersBox(status) {
     p.note ? el("div", { class: "mut small" }, p.note) : null,
     p.no_key ? el("div", { class: "mut small" }, ("локальный провайдер, ключ не нужен")) : providerKeyBox(id, accounts)));
   return el("details", { class: "settings-fold" },
-    el("summary", {}, el("h3", {}, ("Провайдеры (") + cards.length + ")")),
+    el("summary", {}, ("Провайдеры (") + cards.length + ")"),
     el("div", { class: "provider-list" },
       el("p", { class: "mut small" }, ("Ключи встроенных провайдеров. Роутер сам следит за их лимитами и переключает ключи.")),
       ...cards));
@@ -719,24 +698,124 @@ function customProvidersBox(status, configs) {
     network, actions);
 }
 
+function priorityListsBox(status, cfg, catalog) {
+  const modelsCfg = (cfg && cfg.models) || {};
+  const items = Array.isArray(catalog && catalog.models) ? catalog.models : [];
+  const bySpec = new Map(items.map((item) => [item.spec, item]));
+  const unique = (list) => [...new Set(list.filter(Boolean))];
+  const left = unique([modelsCfg.active, ...(modelsCfg.chain || [])]);
+  const right = unique([modelsCfg.vision, ...(modelsCfg.vision_chain || [])])
+    .filter((spec) => !bySpec.has(spec) || bySpec.get(spec).vision);
+  let dirty = false;
+  const checks = new Map();
+  const saveBtn = el("button", { class: "btn primary", disabled: true, onclick: async () => {
+    const values = {
+      "models.active": left[0] || "",
+      "models.chain": left.slice(1),
+      "models.vision": right[0] || "",
+      "models.vision_chain": right.slice(1),
+      "models.force": "",
+    };
+    saveBtn.disabled = true;
+    const result = await core.try("settings.update", { values }, 30000);
+    if (result && result.error) { toast(result.error, "error"); saveBtn.disabled = false; return; }
+    toast(("Списки сохранены"), "ok");
+    renderModels();
+  } }, ("Сохранить списки"));
+  const rowStatus = (spec) => {
+    const item = bySpec.get(spec);
+    const check = checks.get(spec);
+    if (check && check.running) return { text: "…", cls: "" };
+    if (check) return { text: check.ok ? "✓" : "✗", cls: check.ok ? "ok" : "err", title: check.message || "" };
+    if (item && !item.ready) return { text: "нет ключа", cls: "warn" };
+    if (!item) return { text: "нет в каталоге", cls: "warn" };
+    return null;
+  };
+  const checkModel = async (spec) => {
+    checks.set(spec, { running: true });
+    refresh();
+    const result = await core.try("router.selftest", { spec }, 180000);
+    checks.set(spec, { running: false, ok: !!(result && result.ok),
+                       message: (result && (result.message || result.error)) || ("нет ответа") });
+    refresh();
+  };
+  const move = (list, index, delta) => {
+    const [item] = list.splice(index, 1);
+    list.splice(index + delta, 0, item);
+    dirty = true;
+    refresh();
+  };
+  const addSelect = (list, visionOnly) => {
+    const groups = new Map();
+    for (const item of items) {
+      if (visionOnly && !item.vision) continue;
+      if (list.includes(item.spec)) continue;
+      if (!groups.has(item.provider)) groups.set(item.provider, []);
+      groups.get(item.provider).push(item);
+    }
+    const options = [el("option", { value: "" }, groups.size ? ("добавить модель…") : ("нет доступных моделей"))];
+    for (const [provider, group] of groups) {
+      options.push(el("optgroup", { label: provider }, group.map((item) =>
+        el("option", { value: item.spec }, (item.label || item.model) + (item.ready ? "" : (" (нет ключа)"))))));
+    }
+    const select = el("select", { class: "field" }, options);
+    const button = el("button", { class: "btn ghost", disabled: !groups.size, onclick: () => {
+      if (!select.value) return;
+      list.push(select.value);
+      dirty = true;
+      refresh();
+    } }, ("Добавить"));
+    return el("div", { class: "row2 priority-add" }, select, button);
+  };
+  const renderList = (list, body, visionOnly) => {
+    body.replaceChildren(
+      el("div", { class: "priority-head mut small" }, visionOnly ? ("Зрение — приоритет") : ("Чат — приоритет")),
+      ...(list.length ? list.map((spec, index) => {
+        const item = bySpec.get(spec);
+        const statusInfo = rowStatus(spec);
+        const label = item ? (item.provider + " · " + (item.label || item.model)) : (spec + (" (нет в каталоге)"));
+        return el("div", { class: "priority-row", title: label },
+          el("span", { class: "priority-order" }, String(index + 1)),
+          el("span", { class: "priority-name" }, label),
+          statusInfo ? el("span", { class: "tag " + statusInfo.cls, title: statusInfo.title || "" }, statusInfo.text) : null,
+          el("span", { class: "grow" }),
+          el("button", { class: "btn ghost", disabled: index === 0, title: ("Выше"), onclick: () => move(list, index, -1) }, "↑"),
+          el("button", { class: "btn ghost", disabled: index === list.length - 1, title: ("Ниже"), onclick: () => move(list, index, 1) }, "↓"),
+          el("button", { class: "btn ghost", onclick: () => checkModel(spec) }, ("Проверить")),
+          el("button", { class: "icon del", title: ("Убрать"), onclick: () => { list.splice(index, 1); dirty = true; refresh(); } }, iconNode("close", 13)));
+      }) : [el("div", { class: "mut small priority-empty" }, ("Список пуст — добавьте модель ниже"))]),
+      addSelect(list, visionOnly));
+  };
+  const leftBody = el("div", { class: "priority-col" });
+  const rightBody = el("div", { class: "priority-col" });
+  function refresh() {
+    renderList(left, leftBody, false);
+    renderList(right, rightBody, true);
+    saveBtn.disabled = !dirty;
+  }
+  refresh();
+  const section = el("section", { class: "box" },
+    el("h3", {}, ("Приоритет моделей")),
+    el("p", { class: "mut small" }, ("Агент идёт по списку сверху вниз: первая модель — основная, остальные — резерв при лимитах и ошибках. Модели зрения можно добавлять и в обычный список, но в список зрения — только модели с поддержкой изображений. «Проверить» расходует 2–3 коротких запроса.")),
+    el("div", { class: "priority-lists" }, leftBody, rightBody),
+    el("div", { class: "row2 priority-footer" },
+      el("span", { class: "mut small" }, status && status.current ? ("Последний запрос: " + status.current.spec) : ("Порядок сохраняется кнопкой ниже")),
+      el("span", { class: "grow" }), saveBtn));
+  return section;
+}
+
 async function renderModels() {
-  const [st, custom] = await Promise.all([core.try("router.status", {}, UI_TIMEOUT),
-    core.try("settings.get", { key: "models.custom_providers" }, UI_TIMEOUT)]);
+  const [st, cfg, catalogData] = await Promise.all([core.try("router.status", {}, UI_TIMEOUT),
+    core.try("settings.get", {}, UI_TIMEOUT), core.try("router.catalog", {}, UI_TIMEOUT)]);
   if (A.tab !== "models") return;
   const status = st && !st.error ? st : { accounts: [], providers: [], chain: [] };
-  const configs = custom && !custom.error && typeof custom === "object" ? custom : {};
-  const active = el("input", { class: "field mono", value: status.active || "", placeholder: "groq:openai/gpt-oss-120b" });
+  const settingsCfg = cfg && !cfg.error && typeof cfg === "object" ? cfg : {};
+  const configs = (settingsCfg.models && settingsCfg.models.custom_providers) || {};
+  const catalog = catalogData && !catalogData.error ? catalogData : { models: [] };
   main.replaceChildren(el("div", { class: "page" },
     grEyebrow(TABS[2]), el("h1", {}, ("Ключи и модели")),
     el("p", { class: "mut" }, ("Роутер следит за лимитами каждого ключа и заранее переключается на следующий, когда запросы подходят к концу. Модель можно сменить и голосом: «Эйдос, переключись на …».")),
-    el("section", { class: "box" }, el("h3", {}, ("Активная модель")),
-      el("div", { class: "row2" }, active,
-        el("button", { class: "btn primary", onclick: async () => { const r = await core.try("router.set_active", { spec: active.value.trim() }); r && r.error ? toast(r.error, "error") : toast(r && r.vision_only ? ("Эта модель только для изображений — назначена моделью зрения") : ("Модель выбрана"), "ok"); renderModels(); } }, "Применить"),
-        null),
-      status.chain && status.chain.length ? el("div", { class: "mut small" }, ("Цепочка резерва: ") + status.chain.map((c) => (typeof c === "string" ? c : c.spec || c.model)).join(" → ")) : null,
-      status.vision_chain && status.vision_chain.length ? el("div", { class: "mut small" }, ("Цепочка зрения: ") + [status.vision || ""].concat(status.vision_chain).filter(Boolean).map((c) => (typeof c === "string" ? c : c.spec || c.model)).join(" → ")) : null,
-      status.current ? el("div", { class: "mut small" }, ("Последний запрос: ") + status.current.spec + " · " + (status.current.account || "")) : null),
-    selftestBox(status),
+    priorityListsBox(status, settingsCfg, catalog),
     customProvidersBox(status, configs),
     builtinProvidersBox(status)));
 }

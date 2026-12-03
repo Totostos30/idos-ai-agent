@@ -38,7 +38,7 @@
 | `core/agent.py` | 789 | The agent loop: think -> call tools -> check -> answer (text + voice). |
 | `core/agent_text.py` | 180 | Чистые функции агента: распознавание команд, очистка ответа и подготовка текста для голо |
 | `core/anthropic.py` | 357 | Anthropic Messages API: перевод запросов агента (system, картинки, tool_use/tool_result), SSE и разбор ответов. |
-| `core/api.py` | 607 | Methods the island UI calls over the core WebSocket ({id, method, params} → {id, result  |
+| `core/api.py` | 611 | Methods the island UI calls over the core WebSocket ({id, method, params} → {id, result  |
 | `core/app.py` | 220 | Wires the IDOS core together and runs it. |
 | `core/bus.py` | 109 | In-process event bus. Core modules emit events; the WebSocket server forwards them to th |
 | `core/config.py` | 579 | Paths, settings and runtime info for the IDOS core. |
@@ -117,8 +117,8 @@
 | `src-tauri/icons/tray.ico` | 0 | иконка системного трея (вшита в main.rs) |
 | `src-tauri/src/main.rs` | 892 | Эйдос (IDOS) — оболочка Tauri 2. |
 | `src-tauri/tauri.conf.json` | 29 | конфиг Tauri: окна, devUrl, CSP, бандл |
-| `src/app.css` | 715 | Главное окно: тот же визуальный язык, что и у острова: чёрный фон, скругления, мягкие пр |
-| `src/app.js` | 1587 | Главное окно Эйдоса: диалоги, память, ключи и модели, инструменты/скиллы/MCP, настройки. |
+| `src/app.css` | 729 | Главное окно: тот же визуальный язык, что и у острова: чёрный фон, скругления, мягкие пр |
+| `src/app.js` | 1666 | Главное окно Эйдоса: диалоги, память, ключи и модели, инструменты/скиллы/MCP, настройки. |
 | `src/fluid.js` | 312 | Жидкий край острова в духе Island: капсула «из феррожидкости». |
 | `src/icons.js` | 92 | Monoline SVG-иконки (гайдбук §3): сетка 24, stroke 1.7, currentColor, без эмодзи. |
 | `src/island-actions.js` | 37 | Small state transitions shared by the island and regression tests. |
@@ -157,7 +157,7 @@
 | `Selftest-IDOS.bat` | 6 | запускает самопроверку ядра |
 | `WAKE_ALARM_REPORT.md` | 120 | Будильник с пробуждением ноутбука (IDOS) |
 | `docs/ALICE_SEARCH.md` | 136 | Поиск в интернете: только Алиса |
-| `docs/CUSTOM_PROVIDERS.md` | 192 | Свои провайдеры моделей: OpenAI- и Anthropic-совместимые конечные точки, модели, параметры. |
+| `docs/CUSTOM_PROVIDERS.md` | 209 | Свои провайдеры моделей: OpenAI- и Anthropic-совместимые конечные точки, модели, параметры. |
 | `docs/ISLAND_APPEARANCE.md` | 284 | Появление островка: код, тайминги, замеры, дефекты |
 | `docs/LONG_TERM_PLANS.md` | 165 | IDOS — долгосрочные планы и улучшения |
 | `scripts/Build-Release.ps1` | 76 | сборка переносимого релиза: тесты → Vite → exe → zip |
