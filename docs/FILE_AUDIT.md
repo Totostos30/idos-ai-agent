@@ -156,7 +156,7 @@
 | `Selftest-IDOS.bat` | 6 | запускает самопроверку ядра |
 | `WAKE_ALARM_REPORT.md` | 120 | Будильник с пробуждением ноутбука (IDOS) |
 | `docs/ALICE_SEARCH.md` | 136 | Поиск в интернете: только Алиса |
-| `docs/ISLAND_APPEARANCE.md` | 283 | Появление островка: код, тайминги, замеры, дефекты |
+| `docs/ISLAND_APPEARANCE.md` | 285 | Появление островка: код, тайминги, замеры, дефекты |
 | `docs/LONG_TERM_PLANS.md` | 165 | IDOS — долгосрочные планы и улучшения |
 | `scripts/Build-Release.ps1` | 76 | сборка переносимого релиза: тесты → Vite → exe → zip |
 | `scripts/Setup.ps1` | 38 | установка окружения: venv, pip, npm, Playwright, ffmpeg |

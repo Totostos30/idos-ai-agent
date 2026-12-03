@@ -1526,13 +1526,17 @@ function scheduleHit() {
       cardsBox.style.marginTop = `${-(isl.offsetHeight + 53)}px`;
       // Регион кликов обязан накрывать и всплывшие карточки: иначе кнопки карточки
       // (Отключить/закрыть) мертвы — клики проходят сквозь окно мимо 12px-полоски.
+      // Без карточек высота остаётся ровно 12px: Rust по ней распознаёт «полоску»
+      // и требует секунду удержания курсора (main.rs:301) — островок всплывает
+      // не от случайного касания. Карточки регион расширяют и задержку снимают,
+      // чтобы их кнопки нажимались сразу.
       const lr = lip.getBoundingClientRect();
       let x1 = lr.left, x2 = lr.right, y2 = 12;
       for (const c of cardsBox.children) {
         const cr = c.getBoundingClientRect();
         x1 = Math.min(x1, cr.left); x2 = Math.max(x2, cr.right); y2 = Math.max(y2, cr.bottom);
       }
-      invoke("set_hit_region", { x: Math.round(x1) - 4, y: 0, width: Math.round(x2 - x1) + 8, height: Math.round(y2) + 8 });
+      invoke("set_hit_region", { x: Math.round(x1) - 4, y: 0, width: Math.round(x2 - x1) + 8, height: Math.round(y2) });
       return;
     }
     cardsBox.style.marginTop = "";
