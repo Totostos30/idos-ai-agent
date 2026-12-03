@@ -172,5 +172,58 @@ class ManagerTest(unittest.TestCase):
         self.assertEqual(envelope(Audio(b"x" * 6000, "mp3"), fps=20), [0.6] * 20)
 
 
+class SileroWarningTest(unittest.TestCase):
+    """torch.package (the Silero archive) wraps tensors in the deprecated TypedStorage and warns about its
+    own internals while unpickling; the model loads fine, so the engine must hide exactly that line and
+    nothing else."""
+
+    def test_hides_only_typedstorage_warning(self):
+        try:
+            import torch
+        except ImportError:
+            self.skipTest("torch не установлен")
+
+        import pathlib
+        import tempfile
+        import warnings
+        from unittest import mock
+
+        from core.tts import engines
+
+        class FakeModel:
+            def to(self, device):
+                return self
+
+        class FakeImporter:
+            def __init__(self, path):
+                self.path = str(path)
+
+            def load_pickle(self, package, name):
+                warnings.warn("TypedStorage is deprecated. It will be removed in the future.", UserWarning)
+                warnings.warn("модель загружена", UserWarning)
+                return FakeModel()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = pathlib.Path(tmp) / "v5_ru.pt"
+            archive.write_bytes(b"archive")
+
+            class Engine(engines.SileroEngine):
+                def path(self):
+                    return archive
+
+            engines._SILERO_MODELS.clear()
+            try:
+                with mock.patch.object(torch.package, "PackageImporter", FakeImporter):
+                    with warnings.catch_warnings(record=True) as caught:
+                        warnings.simplefilter("always")
+                        Engine(FakeSettings())._load()
+            finally:
+                engines._SILERO_MODELS.clear()
+
+        messages = [str(warning.message) for warning in caught]
+        self.assertFalse([message for message in messages if message.startswith("TypedStorage")])
+        self.assertIn("модель загружена", messages)
+
+
 if __name__ == "__main__":
     unittest.main()

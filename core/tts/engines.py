@@ -8,6 +8,7 @@ import os
 import pathlib
 import threading
 import urllib.request
+import warnings
 
 from .. import config
 from .player import Audio, pcm_to_wav
@@ -162,7 +163,11 @@ class SileroEngine(Engine):
         if not path.exists():
             self._download(path)
         torch.set_num_threads(max(1, (os.cpu_count() or 2) // 2))
-        model = torch.package.PackageImporter(str(path)).load_pickle("tts_models", "model")
+        # torch.package wraps storages in the deprecated TypedStorage and warns about its own
+        # internals while unpickling the Silero archive; the model loads fine, so hide just that.
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="TypedStorage is deprecated.*", category=UserWarning)
+            model = torch.package.PackageImporter(str(path)).load_pickle("tts_models", "model")
         model.to(torch.device(str(self.get("device", "cpu"))))
         _SILERO_MODELS.clear()
         _SILERO_MODELS[key] = model
