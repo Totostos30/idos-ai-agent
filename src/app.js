@@ -427,6 +427,43 @@ function customProvidersBox(status, configs) {
   const known = (status && status.providers) || {};
   const customs = Object.entries(known).filter(([, p]) => p && p.custom);
   const network = el("div", { class: "mut small" });
+  const transferStatus = el("div", { class: "mut small" });
+  const importMode = el("select", { class: "field small" },
+    el("option", { value: "copy" }, "копировать"),
+    el("option", { value: "replace" }, "заменить"),
+    el("option", { value: "skip" }, "пропустить"));
+  const importFile = el("input", { type: "file", accept: ".json,application/json", style: { display: "none" } });
+  const exportProviders = async (ids = []) => {
+    const r = await core.try("router.custom_export", { ids }, 30000);
+    if (!r || r.ok === false) { toast((r && r.error) || ("Не удалось экспортировать"), "error"); return; }
+    transferStatus.textContent = ("Файл: ") + r.path;
+    toast(("Экспортировано: ") + r.count + (" → ") + r.path, "ok");
+  };
+  const importProviders = async (event) => {
+    const file = event.target.files && event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+    let data;
+    try { data = JSON.parse(await file.text()); }
+    catch { toast(("Некорректный JSON: ") + file.name, "error"); return; }
+    transferStatus.textContent = "Импортирую…";
+    const r = await core.try("router.custom_import", { data, mode: importMode.value }, 30000);
+    if (!r || r.ok === false) {
+      transferStatus.textContent = (r && r.error) || "Импорт не удался";
+      toast(transferStatus.textContent, "error");
+      return;
+    }
+    const parts = [];
+    if (r.added && r.added.length) parts.push(("добавлено ") + r.added.length);
+    if (r.replaced && r.replaced.length) parts.push(("заменено ") + r.replaced.length);
+    if (r.skipped && r.skipped.length) parts.push(("пропущено ") + r.skipped.length);
+    if (r.errors && r.errors.length) parts.push(("ошибок ") + r.errors.length);
+    transferStatus.textContent = parts.join(", ") || "нечего импортировать";
+    toast(transferStatus.textContent, r.errors && r.errors.length ? "error" : "ok");
+    if (r.errors && r.errors.length) toast(r.errors[0].id + ": " + r.errors[0].error, "error");
+    renderModels();
+  };
+  importFile.addEventListener("change", importProviders);
   const editing = { id: "" };
   const field = (label, node, hint) => el("div", { class: "setrow" }, el("span", { class: "k" }, label), node, hint ? el("span", { class: "mut small" }, hint) : null);
   const area = (rows = 3) => el("textarea", { class: "field mono", rows });
@@ -540,6 +577,27 @@ function customProvidersBox(status, configs) {
     noteInput.value = cfg.note || "";
     network.textContent = editing.id ? ("Редактируется: " + editing.id) : "Новый провайдер";
   };
+  const presets = [
+    { label: "OpenAI", name: "OpenAI", kind: "openai", base: "https://api.openai.com/v1" },
+    { label: "Anthropic", name: "Anthropic", kind: "anthropic", base: "https://api.anthropic.com/v1" },
+    { label: "OpenRouter", name: "OpenRouter", kind: "openai", base: "https://openrouter.ai/api/v1",
+      headers: { "HTTP-Referer": "https://localhost/idos", "X-Title": "IDOS" } },
+    { label: "llama.cpp", name: "llama.cpp", kind: "openai", base: "http://127.0.0.1:8080/v1", no_key: true },
+    { label: "LM Studio", name: "LM Studio", kind: "openai", base: "http://127.0.0.1:1234/v1", no_key: true },
+  ];
+  const applyPreset = (preset) => {
+    fill("");
+    nameInput.value = preset.name;
+    kindSelect.value = preset.kind;
+    syncAuthHints();
+    baseInput.value = preset.base || "";
+    headersArea.value = JSON.stringify(preset.headers || {}, null, 2);
+    noKeyBox.checked = !!preset.no_key;
+    network.textContent = ("Заготовка: ") + preset.label + " — укажите ID и ключ";
+  };
+  const presetRow = el("div", { class: "row2 model-tools" },
+    el("span", { class: "mut small" }, ("Заготовка:")),
+    ...presets.map((preset) => el("button", { class: "btn ghost", onclick: () => applyPreset(preset) }, preset.label)));
   const parseJson = (text, what) => {
     try { const value = JSON.parse(text || "{}"); return value && typeof value === "object" && !Array.isArray(value) ? value : {}; }
     catch { toast(("Некорректный JSON: ") + what, "error"); return null; }
@@ -635,15 +693,28 @@ function customProvidersBox(status, configs) {
       el("span", { class: "tag " + (p.has_key ? "ok" : "warn") }, p.has_key ? ("ключ есть") : ("нет ключа")),
       el("span", { class: "mut small" }, (p.models || []).length ? (p.models.length + " мод.") : "модели не заданы"),
       el("span", { class: "grow" }),
+      el("button", { class: "btn ghost", onclick: () => exportProviders([id]) }, "Экспорт"),
+      el("button", { class: "btn ghost", onclick: async () => {
+        const r = await core.try("router.custom_duplicate", { provider_id: id }, 30000);
+        if (!r || r.ok === false) { toast((r && r.error) || ("Не удалось дублировать"), "error"); return; }
+        toast(("Создана копия: ") + r.id, "ok");
+        renderModels();
+      } }, "Дублировать"),
       el("button", { class: "btn ghost", onclick: () => fill(id) }, "Изменить")),
     p.note ? el("div", { class: "mut small" }, p.note) : null,
     providerKeyBox(id, status.accounts || [])))
     : [el("div", { class: "empty" }, ("Провайдеров пока нет — добавьте первого в редакторе ниже"))];
+  const transferRow = el("div", { class: "row2 model-tools" },
+    el("button", { class: "btn ghost", onclick: () => exportProviders() }, ("Экспорт всех")),
+    el("button", { class: "btn ghost", onclick: () => importFile.click() }, ("Импорт JSON")),
+    el("span", { class: "mut small" }, ("при конфликте:")), importMode, importFile, transferStatus);
   return el("section", { class: "box" },
     el("h3", {}, ("Провайдеры")),
     el("p", { class: "mut small" }, ("Любая OpenAI-совместимая (Chat Completions) или Anthropic-совместимая (Messages) конечная точка: облачный API, локальный сервер, шлюз или прокси. Встроенного набора провайдеров нет — всё, что нужно, вы добавляете сами. Ключ хранится в хранилище ключей; заголовки и параметры провайдера — в настройках.")),
+    transferRow,
     ...cards,
     el("div", { class: "setrow" }, el("span", { class: "k" }, ("Редактор")), el("span", { class: "mut small" }, ("ID — постоянный ключ; название можно не заполнять, тогда подставится ID."))),
+    presetRow,
     field(("ID"), idInput, "латиница, цифры, - и _"),
     field(("Название"), nameInput, "необязательно; пусто — будет ID"),
     field(("Тип endpoint"), kindSelect, "Chat Completions (OpenAI) или Messages (Anthropic)"),

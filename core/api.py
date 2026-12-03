@@ -10,6 +10,7 @@ import asyncio
 import json
 import base64
 import logging
+import time
 from typing import Any, Callable
 
 from . import bus, config, stt
@@ -275,14 +276,29 @@ def build_methods(app) -> dict[str, Callable[..., Any]]:
     async def models(provider: str) -> list:
         return await router.list_models(provider)
 
-    def _custom_config(data: dict) -> tuple[str, dict]:
-        raw = dict(data or {})
-        provider_id = str(raw.pop("id", "") or "").strip().lower()
-        info = provider_mod.custom_provider(provider_id, raw)
+    def _stored_provider(provider_id: str, raw: dict) -> dict:
+        """Validate one provider description and keep only what belongs in settings."""
+        data = dict(raw or {})
+        data.pop("id", None)
+        info = provider_mod.custom_provider(provider_id, data)
         stored = {key: info[key] for key in ("name", "kind", "base", "chat_path", "models_path", "headers",
                                             "auth", "params", "input_budget", "no_key", "note")}
         stored["models"] = info["model_entries"]
-        return provider_id, stored
+        return stored
+
+    def _custom_config(data: dict) -> tuple[str, dict]:
+        raw = dict(data or {})
+        provider_id = str(raw.pop("id", "") or "").strip().lower()
+        return provider_id, _stored_provider(provider_id, raw)
+
+    def _copy_id(provider_id: str, table: dict, suffix: str = "-copy") -> str:
+        base = provider_id[:max(1, 32 - len(suffix))].rstrip("-_")
+        candidate, number = f"{base}{suffix}", 1
+        while candidate in table:
+            number += 1
+            tail = f"{suffix}-{number}"
+            candidate = f"{base[:max(1, 32 - len(tail))].rstrip('-_')}{tail}"
+        return candidate
 
     @method("router.custom_probe")
     async def custom_probe(data: dict, secret: str = "") -> dict:
@@ -328,6 +344,80 @@ def build_methods(app) -> dict[str, Callable[..., Any]]:
             settings.set(key, values)
         keys_changed()
         return {"ok": True, "id": provider_id}
+
+    @method("router.custom_export")
+    async def custom_export(ids: list[str] | None = None, save: bool = True) -> dict:
+        """Provider configs without secrets; by default they are written to data/exports/*.json."""
+        table = settings.get("models.custom_providers") or {}
+        wanted = [str(item).strip().lower() for item in (ids or []) if str(item).strip()]
+        chosen = wanted or list(table)
+        providers = {pid: table[pid] for pid in chosen if isinstance(table.get(pid), dict)}
+        payload = {"version": 1, "exported_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                   "providers": providers}
+        if not save:
+            return {"ok": True, "count": len(providers), **payload}
+        folder = config.DATA / "exports"
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / ("idos-providers-" + time.strftime("%Y%m%d-%H%M%S") + ".json")
+            config.atomic_write(path, json.dumps(payload, ensure_ascii=False, indent=2))
+        except OSError as exc:
+            return {"ok": False, "error": f"не удалось сохранить файл: {exc}"}
+        return {"ok": True, "path": str(path), "count": len(providers)}
+
+    @method("router.custom_duplicate")
+    async def custom_duplicate(provider_id: str) -> dict:
+        provider_id = str(provider_id or "").strip().lower()
+        table = dict(settings.get("models.custom_providers") or {})
+        raw = table.get(provider_id)
+        if not isinstance(raw, dict):
+            return {"ok": False, "error": "свой провайдер не найден"}
+        new_id = _copy_id(provider_id, table)
+        try:
+            stored = _stored_provider(new_id, raw)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        name = str(stored.get("name") or new_id)
+        stored["name"] = (name[:52] + " (копия)") if len(name) <= 52 else name[:59] + "…"
+        table[new_id] = stored
+        settings.set("models.custom_providers", table)
+        keys_changed()
+        return {"ok": True, "id": new_id, "name": stored["name"], "provider": router.providers().get(new_id)}
+
+    @method("router.custom_import")
+    async def custom_import(data: dict, mode: str = "copy") -> dict:
+        """Import configs from an export file; keys are never present and never created."""
+        source = data if isinstance(data, dict) else {}
+        items = source.get("providers") if isinstance(source.get("providers"), dict) else source
+        if not isinstance(items, dict):
+            return {"ok": False, "error": "ожидается объект providers или словарь провайдеров"}
+        mode = str(mode or "copy").strip().lower()
+        if mode not in ("copy", "replace", "skip"):
+            return {"ok": False, "error": "режим импорта: copy, replace или skip"}
+        table = dict(settings.get("models.custom_providers") or {})
+        result = {"ok": True, "added": [], "replaced": [], "skipped": [], "errors": []}
+        for raw_id, raw in list(items.items())[:100]:
+            provider_id = str(raw_id or "").strip().lower()
+            try:
+                stored = _stored_provider(provider_id, raw if isinstance(raw, dict) else {})
+            except ValueError as exc:
+                result["errors"].append({"id": provider_id, "error": str(exc)})
+                continue
+            if provider_id in table:
+                if mode == "skip":
+                    result["skipped"].append(provider_id)
+                    continue
+                if mode == "replace":
+                    table[provider_id] = stored
+                    result["replaced"].append(provider_id)
+                    continue
+                provider_id = _copy_id(provider_id, table)
+            table[provider_id] = stored
+            result["added"].append(provider_id)
+        if result["added"] or result["replaced"]:
+            settings.set("models.custom_providers", table)
+            keys_changed()
+        return result
 
     @method("router.resolve")
     async def resolve(query: str) -> dict:

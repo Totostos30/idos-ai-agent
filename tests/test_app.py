@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
+import pathlib
 import unittest
 
 from core import bus, stt
@@ -63,6 +64,14 @@ class AppRpcTest(unittest.TestCase):
                 out["router"] = await rpc.call("router.status")
                 out["custom_keys"] = await rpc.call("keys.list", {"provider": "localgw"})
                 out["custom_router"] = await rpc.call("router.status")
+                out["export"] = await rpc.call("router.custom_export", {"save": False})
+                out["export_file"] = await rpc.call("router.custom_export", {})
+                out["dup"] = await rpc.call("router.custom_duplicate", {"provider_id": "localgw"})
+                out["conflict"] = await rpc.call("router.custom_import", {"data": {
+                    "providers": {"localgw": {"name": "Чужой", "base": "http://127.0.0.1:9/v1"}}}, "mode": "skip"})
+                out["import"] = await rpc.call("router.custom_import", {"data": {
+                    "version": 1, "providers": {"imported": {
+                        "name": "Импорт", "base": "http://127.0.0.1:9/v1", "models": ["m2"]}}}, "mode": "copy"})
                 out["catalog"] = await rpc.call("router.catalog")
                 out["custom_del"] = await rpc.call("router.custom_delete", {"provider_id": "localgw"})
                 out["custom_after"] = await rpc.call("router.status")
@@ -122,6 +131,15 @@ class AppRpcTest(unittest.TestCase):
         self.assertEqual(len(out["custom_keys"]), 3)
         self.assertTrue(out["custom_router"]["providers"]["localgw"]["custom"])
         self.assertIn("localgw:m1", {m["spec"] for m in out["catalog"]["models"]})
+        self.assertTrue(out["export"]["ok"])
+        self.assertEqual(list(out["export"]["providers"]), ["localgw"])
+        self.assertNotIn("sk-app-custom", json.dumps(out["export"], ensure_ascii=False))
+        self.assertTrue(out["export_file"]["ok"])
+        self.assertTrue(pathlib.Path(out["export_file"]["path"]).is_file())
+        self.assertTrue(out["dup"]["ok"])
+        self.assertEqual(out["dup"]["id"], "localgw-copy")
+        self.assertEqual(out["conflict"]["skipped"], ["localgw"])
+        self.assertEqual(out["import"]["added"], ["imported"])
         self.assertTrue(out["custom_del"]["ok"])
         self.assertNotIn("localgw", out["custom_after"]["providers"])
         self.assertIsInstance(out["chats"], list)
