@@ -4,6 +4,8 @@ node_modules/
 dist/
 release/
 src-tauri/target/
+# Tauri генерирует схемы capabilities/ACL при сборке — в git они не нужны
+src-tauri/gen/
 __pycache__/
 *.py[cod]
 *.egg-info/
