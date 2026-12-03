@@ -262,12 +262,19 @@ class Router:
         low = (spec or "").lower()
         return any(str(p).strip().lower() in low for p in patterns if str(p).strip())
 
-    def _timeout(self) -> float:
-        """Таймаут одного запроса к модели: models.timeout, по умолчанию 45 с."""
-        try:
-            value = float(self.settings.get("models.timeout", 45) or 45)
-        except (TypeError, ValueError):
-            value = 45.0
+    def _timeout(self, provider: str = "") -> float:
+        """Таймаут запроса: timeout_s провайдера, иначе models.timeout (45 с)."""
+        value = 0.0
+        if provider:
+            try:
+                value = float((self._info(provider) or {}).get("timeout_s") or 0)
+            except (TypeError, ValueError):
+                value = 0.0
+        if value <= 0:
+            try:
+                value = float(self.settings.get("models.timeout", 45) or 45)
+            except (TypeError, ValueError):
+                value = 45.0
         return max(5.0, min(300.0, value))
 
     def default_model(self, provider: str) -> str:
@@ -585,21 +592,33 @@ class Router:
         self.emit("router.request", {"spec": spec, "account": account.label})
         bucket = account.bucket(model)
         started = time.time()
-        try:
+        proxy = str(info.get("proxy") or "")
+        timeout = self._timeout(provider)
+
+        async def call_once():
             if native_anthropic:
                 if stream:
-                    completion, response_headers = await anthropic.stream_chat(
-                        url, headers, payload, self._timeout(), on_text, cancel)
-                else:
-                    data, response_headers = await _cancellable(
-                        llm.request_json_async(url, payload, headers, timeout=self._timeout()), cancel)
-                    completion = anthropic.parse_response(data)
-            elif stream:
-                completion, response_headers = await llm.stream_chat(url, headers, payload,
-                                                                     self._timeout(), on_text, cancel)
-            else:
-                completion, response_headers = await _cancellable(
-                    self._post(url, payload, headers, self._timeout()), cancel)
+                    return await anthropic.stream_chat(url, headers, payload, timeout, on_text, cancel, proxy=proxy)
+                data, response_headers = await _cancellable(
+                    llm.request_json_async(url, payload, headers, timeout=timeout, proxy=proxy), cancel)
+                return anthropic.parse_response(data), response_headers
+            if stream:
+                return await llm.stream_chat(url, headers, payload, timeout, on_text, cancel, proxy=proxy)
+            return await _cancellable(self._post(url, payload, headers, timeout, proxy=proxy), cancel)
+
+        # Network retries are safe only without streaming: a retried stream could duplicate text
+        # the user has already seen. HTTP errors keep their own (router-level) handling.
+        attempts = 1 if stream else 1 + max(0, int(info.get("retry") or 0))
+        delay = max(0.0, float(info.get("retry_delay_s") or 1.0))
+        try:
+            for attempt in range(attempts):
+                try:
+                    completion, response_headers = await call_once()
+                    break
+                except llm.NetworkError:
+                    if attempt + 1 >= attempts:
+                        raise
+                    await _sleep(delay, cancel)
         except llm.HTTPError as exc:
             self._apply_headers(bucket, exc.headers)
             raise
@@ -630,8 +649,9 @@ class Router:
         return completion
 
     @staticmethod
-    async def _post(url: str, payload: dict, headers: dict, timeout: float = 45.0) -> tuple[llm.Completion, dict]:
-        data, response_headers = await llm.request_json_async(url, payload, headers, timeout=timeout)
+    async def _post(url: str, payload: dict, headers: dict, timeout: float = 45.0,
+                    proxy: str = "") -> tuple[llm.Completion, dict]:
+        data, response_headers = await llm.request_json_async(url, payload, headers, timeout=timeout, proxy=proxy)
         return llm.parse_completion(data), response_headers
 
     def _switched(self, spec: str, account: Account) -> None:
@@ -789,7 +809,8 @@ class Router:
             headers = {**self._auth_headers(account), "Content-Type": content_type}
             try:
                 raw, response_headers = await asyncio.to_thread(
-                    llm.request_raw, info["base"].rstrip("/") + "/audio/transcriptions", body, headers, "POST", 60)
+                    llm.request_raw, info["base"].rstrip("/") + "/audio/transcriptions", body, headers, "POST",
+                    self._timeout(provider), str(info.get("proxy") or ""))
             except llm.HTTPError as exc:
                 self._on_http_error(spec, account, exc, 0)
                 errors.append(f"{account.label}: {exc.status}")
@@ -820,7 +841,9 @@ class Router:
 
     async def _models(self, info: dict, account: Account) -> list[str]:
         url = info["base"].rstrip("/") + info.get("models_path", "/models")
-        data, _ = await llm.request_json_async(url, None, self._auth_headers(account), "GET", 20)
+        timeout = float(info.get("timeout_s") or 0) or 20.0
+        data, _ = await llm.request_json_async(url, None, self._auth_headers(account), "GET", timeout,
+                                               proxy=str(info.get("proxy") or ""))
         if isinstance(data, dict):
             items = data.get("data") or data.get("models") or []
         else:
@@ -960,7 +983,8 @@ class Router:
 
         try:
             await llm.request_json_async(info["base"].rstrip("/") + info.get("models_path", "/models"), None,
-                                         self._auth_headers(account), "GET", 20)
+                                         self._auth_headers(account), "GET", self._timeout(account.provider),
+                                         proxy=str(info.get("proxy") or ""))
         except llm.HTTPError as exc:
             if exc.status == 401:
                 self._disable(account, YEAR, "ключ отклонён (401)")
@@ -987,7 +1011,8 @@ class Router:
             return None
         try:
             data, _ = await llm.request_json_async(info["base"].rstrip("/") + info["balance_path"], None,
-                                                   self._auth_headers(account), "GET", 20)
+                                                   self._auth_headers(account), "GET", self._timeout(account.provider),
+                                                   proxy=str(info.get("proxy") or ""))
         except (llm.HTTPError, llm.NetworkError):
             return None
         if isinstance(data, dict) and data.get("unlimited"):

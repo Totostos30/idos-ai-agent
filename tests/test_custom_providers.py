@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TMP = pathlib.Path(tempfile.mkdtemp(prefix="idos-custom-"))
@@ -17,7 +18,7 @@ os.environ["IDOS_HOME"] = str(TMP)
 os.environ["NO_PROXY"] = os.environ["no_proxy"] = "127.0.0.1,localhost"
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from core import anthropic, config, providers  # noqa: E402
+from core import anthropic, config, providers, vision  # noqa: E402
 from core import router as R  # noqa: E402
 from core.keystore import KeyStore  # noqa: E402
 
@@ -112,6 +113,17 @@ class CustomProviderConfigTest(unittest.TestCase):
         self.assertEqual(info["auth"]["header"], "Authorization")
         self.assertEqual(info["auth"]["prefix"], "Bearer ")
         self.assertTrue(info["custom"])
+
+    def test_network_and_image_settings_are_validated(self):
+        info = providers.custom_provider("gateway", {
+            "base": "https://gw.example/v1", "proxy": "http://127.0.0.1:8080", "timeout_s": 12,
+            "retry": 2, "retry_delay_s": 0.5, "image_max_side": 1024, "image_max_mb": 2.5})
+        self.assertEqual((info["proxy"], info["timeout_s"], info["retry"]), ("http://127.0.0.1:8080", 12.0, 2))
+        self.assertEqual((info["image_max_side"], info["image_max_mb"]), (1024, 2.5))
+        for bad in ({"proxy": "socks5://host:1"}, {"timeout_s": 301}, {"retry": 11},
+                    {"retry_delay_s": -1}, {"image_max_side": 9000}, {"image_max_mb": 101}):
+            with self.assertRaises(ValueError):
+                providers.custom_provider("gateway", {"base": "https://gw.example/v1", **bad})
 
     def test_prices_are_validated(self):
         info = providers.custom_provider("gateway", {
@@ -360,6 +372,42 @@ class CustomRouterTest(unittest.TestCase):
         self.assertEqual(names, ["model-a", "model-b"])
         self.assertEqual(Fake.seen[-1]["path"], "/openai/v1/models")
         self.assertEqual(Fake.seen[-1]["key"], "Bearer " + OPENAI_KEY)
+
+    def test_provider_timeout_and_network_retry(self):
+        self.settings.set("models.custom_providers", {"gateway": {
+            "name": "Шлюз", "base": f"{BASE}/openai/v1", "models": ["model-a"],
+            "timeout_s": 12, "retry": 1, "retry_delay_s": 0}})
+        self.settings.set("models.active", "gateway:model-a")
+        self.assertEqual(self.router._timeout("gateway"), 12.0)
+        self.assertEqual(self.router._timeout(), 20.0)  # models.timeout из setUp
+        calls = []
+
+        async def fake(url, payload=None, headers=None, method=None, timeout=60.0, proxy=""):
+            calls.append({"timeout": timeout, "proxy": proxy})
+            if len(calls) == 1:
+                raise R.llm.NetworkError("временный сбой")
+            return ({"model": "model-a", "choices": [{"message": {"content": "после повтора"},
+                                                       "finish_reason": "stop"}]}, {})
+
+        with unittest.mock.patch.object(R.llm, "request_json_async", fake):
+            done = asyncio.run(self.router.chat([{"role": "user", "content": "привет"}], stream=False))
+        self.assertEqual(done.text, "после повтора")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0]["timeout"], 12.0)
+
+    def test_vision_provider_image_limits(self):
+        class Limiter:
+            class Router:
+                settings = {"models.vision": "gw:model-v"}
+                @staticmethod
+                def chain_for(purpose):
+                    return ["gw:model-v"]
+                @staticmethod
+                def _info(provider):
+                    return {"image_max_side": 640, "image_max_mb": 1.5}
+            router = Router()
+
+        self.assertEqual(vision._provider_limits(Limiter()), (640, 1.5))
 
     def test_usage_cost_model_prices(self):
         self.settings.set("models.custom_providers", {"gateway": {

@@ -67,9 +67,29 @@ def rescale(text: str, scale: float, offset: tuple[int, int] = (0, 0)) -> str:
     return COORD_RE.sub(repl, text)
 
 
+def _provider_limits(app: Any) -> tuple[int, float]:
+    """Image limits of the first vision model, if the provider defines them."""
+    try:
+        chain = app.router.chain_for("vision")
+        spec = chain[0] if chain else str(app.router.settings.get("models.vision") or "")
+        info = app.router._info(spec.split(":", 1)[0]) or {}
+        return int(info.get("image_max_side") or 0), float(info.get("image_max_mb") or 0)
+    except Exception:  # noqa: BLE001 - limits are advisory
+        return 0, 0.0
+
+
 async def describe(app: Any, image: bytes, question: str = "", cancel: Any = None, max_tokens: int = 800,
                    max_side: int = MAX_SIDE, coords: bool = False, offset: tuple[int, int] = (0, 0)) -> str:
+    own_side, max_mb = _provider_limits(app)
+    if own_side:
+        max_side = min(max_side, own_side)
     data, mime, scale, size = prepare(image, max_side)
+    while max_mb and len(data) > max_mb * 1024 * 1024 and max_side > 320:
+        smaller = int(max_side * 0.8)
+        smaller_data, mime, scale, size = prepare(image, smaller)
+        if len(smaller_data) >= len(data):
+            break
+        max_side, data = smaller, smaller_data
     prompt = question.strip() or DEFAULT_QUESTION
     if coords and size[0]:
         prompt += "\n" + COORD_HINT.format(w=size[0], h=size[1])

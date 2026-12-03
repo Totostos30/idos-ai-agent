@@ -66,10 +66,14 @@ def error_message(body: str, status: int) -> str:
 
 
 def open_request(url: str, data: bytes | None = None, headers: dict | None = None, method: str | None = None,
-                 timeout: float = 60.0):
+                 timeout: float = 60.0, proxy: str = ""):
     request = urllib.request.Request(url, data=data, headers=headers or {},
                                      method=method or ("POST" if data is not None else "GET"))
     try:
+        if proxy:
+            opener = urllib.request.build_opener(
+                urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+            return opener.open(request, timeout=timeout)
         return urllib.request.urlopen(request, timeout=timeout)
     except urllib.error.HTTPError as exc:
         body = ""
@@ -84,8 +88,8 @@ def open_request(url: str, data: bytes | None = None, headers: dict | None = Non
 
 
 def request_raw(url: str, data: bytes | None = None, headers: dict | None = None, method: str | None = None,
-                timeout: float = 60.0) -> tuple[bytes, dict]:
-    response = open_request(url, data, headers, method, timeout)
+                timeout: float = 60.0, proxy: str = "") -> tuple[bytes, dict]:
+    response = open_request(url, data, headers, method, timeout, proxy=proxy)
     with response:
         try:
             return response.read(), headers_dict(response.headers)
@@ -94,13 +98,13 @@ def request_raw(url: str, data: bytes | None = None, headers: dict | None = None
 
 
 def request_json(url: str, payload: Any = None, headers: dict | None = None, method: str | None = None,
-                 timeout: float = 60.0) -> tuple[Any, dict]:
+                 timeout: float = 60.0, proxy: str = "") -> tuple[Any, dict]:
     merged = {"Accept": "application/json", **(headers or {})}
     data = None
     if payload is not None:
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         merged.setdefault("Content-Type", "application/json")
-    raw, response_headers = request_raw(url, data, merged, method, timeout)
+    raw, response_headers = request_raw(url, data, merged, method, timeout, proxy=proxy)
     try:
         return (json.loads(raw.decode("utf-8")) if raw.strip() else {}), response_headers
     except ValueError:
@@ -108,8 +112,8 @@ def request_json(url: str, payload: Any = None, headers: dict | None = None, met
 
 
 async def request_json_async(url: str, payload: Any = None, headers: dict | None = None, method: str | None = None,
-                             timeout: float = 60.0) -> tuple[Any, dict]:
-    return await asyncio.to_thread(request_json, url, payload, headers, method, timeout)
+                             timeout: float = 60.0, proxy: str = "") -> tuple[Any, dict]:
+    return await asyncio.to_thread(request_json, url, payload, headers, method, timeout, proxy)
 
 
 def multipart(fields: dict[str, Any], files: dict[str, tuple[str, bytes, str]]) -> tuple[bytes, str]:
@@ -293,7 +297,8 @@ def _is_set(cancel: Any) -> bool:
 
 
 async def stream_chat(url: str, headers: dict, payload: dict, timeout: float = 120.0,
-                      on_text: Callable[[str], Any] | None = None, cancel: Any = None) -> tuple[Completion, dict]:
+                      on_text: Callable[[str], Any] | None = None, cancel: Any = None,
+                      proxy: str = "") -> tuple[Completion, dict]:
     """POST with stream=true; text deltas go to ``on_text`` on the event loop. ``cancel``: asyncio/threading Event."""
     loop = asyncio.get_running_loop()
     holder: dict[str, Any] = {}
@@ -307,7 +312,7 @@ async def stream_chat(url: str, headers: dict, payload: dict, timeout: float = 1
 
     def work() -> tuple[Completion, dict]:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        response = open_request(url, body, {**headers, "Accept": "text/event-stream"}, "POST", timeout)
+        response = open_request(url, body, {**headers, "Accept": "text/event-stream"}, "POST", timeout, proxy=proxy)
         holder["response"] = response
         response_headers = headers_dict(response.headers)
         accumulator = StreamAccumulator()

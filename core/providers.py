@@ -359,6 +359,27 @@ def custom_provider(provider_id: str, config: Any) -> dict[str, Any]:
     except (TypeError, ValueError):
         raise ValueError("бюджет ввода: целое число токенов") from None
     budget = max(1000, min(2_000_000, budget))
+    proxy = str(config.get("proxy") or "").strip()
+    if proxy and (not re.match(r"^https?://[^\s/]+", proxy) or " " in proxy):
+        raise ValueError("прокси: http:// или https://, без пробелов")
+    try:
+        timeout_s = float(config.get("timeout_s") or 0)
+        retry = int(config.get("retry") or 0)
+        retry_delay_s = float(config.get("retry_delay_s") or 1.0)
+        image_max_side = int(config.get("image_max_side") or 0)
+        image_max_mb = float(config.get("image_max_mb") or 0)
+    except (TypeError, ValueError):
+        raise ValueError("сетевые настройки: числа (таймаут, повторы, лимиты изображений)") from None
+    if not 0 <= timeout_s <= 300:
+        raise ValueError("таймаут: от 0 до 300 секунд")
+    if not 0 <= retry <= 10:
+        raise ValueError("повторы: от 0 до 10")
+    if not 0 <= retry_delay_s <= 30:
+        raise ValueError("пауза между повторами: от 0 до 30 секунд")
+    if not 0 <= image_max_side <= 8192:
+        raise ValueError("максимальная сторона изображения: от 0 до 8192")
+    if not 0 <= image_max_mb <= 100:
+        raise ValueError("максимальный размер изображения: от 0 до 100 МБ")
     vision_legacy = _custom_models(config.get("vision"), "модели зрения")
     model_params = _json_object(config.get("model_params"), "параметры моделей", 200)
     for key, value in model_params.items():
@@ -393,6 +414,8 @@ def custom_provider(provider_id: str, config: Any) -> dict[str, Any]:
         "model_params": model_params, "model_context": model_context, "input_budget": budget,
         "price_in": _price(config.get("price_in"), "вход провайдера"),
         "price_out": _price(config.get("price_out"), "выход провайдера"),
+        "proxy": proxy, "timeout_s": timeout_s, "retry": retry, "retry_delay_s": retry_delay_s,
+        "image_max_side": image_max_side, "image_max_mb": image_max_mb,
         "max_tokens_param": "max_tokens",
         "no_key": bool(config.get("no_key")), "free": False, "paid": False, "keys_url": "",
         "note": str(config.get("note") or "")[:500], "custom": True,

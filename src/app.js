@@ -548,6 +548,12 @@ function customProvidersBox(status, configs) {
   const budgetInput = el("input", { class: "field small", type: "number", min: "1000", step: "1000", value: "24000" });
   const priceInInput = el("input", { class: "field small", type: "number", min: "0", step: "0.001", placeholder: "0.15" });
   const priceOutInput = el("input", { class: "field small", type: "number", min: "0", step: "0.001", placeholder: "0.60" });
+  const proxyInput = el("input", { class: "field mono", placeholder: "http://127.0.0.1:8080" });
+  const timeoutInput = el("input", { class: "field small", type: "number", min: "0", max: "300", step: "1", placeholder: "45" });
+  const retryInput = el("input", { class: "field small", type: "number", min: "0", max: "10", step: "1", placeholder: "0" });
+  const retryDelayInput = el("input", { class: "field small", type: "number", min: "0", max: "30", step: "0.5", placeholder: "1" });
+  const imageSideInput = el("input", { class: "field small", type: "number", min: "0", max: "8192", step: "1", placeholder: "1600" });
+  const imageMbInput = el("input", { class: "field small", type: "number", min: "0", max: "100", step: "0.5", placeholder: "4" });
   const noKeyBox = el("input", { type: "checkbox" });
   const noteInput = el("input", { class: "field", placeholder: "заметка (необязательно)" });
 
@@ -599,6 +605,12 @@ function customProvidersBox(status, configs) {
     budgetInput.value = String(cfg.input_budget || 24000);
     priceInInput.value = cfg.price_in != null ? String(cfg.price_in) : "";
     priceOutInput.value = cfg.price_out != null ? String(cfg.price_out) : "";
+    proxyInput.value = cfg.proxy || "";
+    timeoutInput.value = cfg.timeout_s ? String(cfg.timeout_s) : "";
+    retryInput.value = cfg.retry ? String(cfg.retry) : "";
+    retryDelayInput.value = cfg.retry_delay_s != null ? String(cfg.retry_delay_s) : "";
+    imageSideInput.value = cfg.image_max_side ? String(cfg.image_max_side) : "";
+    imageMbInput.value = cfg.image_max_mb ? String(cfg.image_max_mb) : "";
     noKeyBox.checked = !!cfg.no_key;
     noteInput.value = cfg.note || "";
     network.textContent = editing.id ? ("Редактируется: " + editing.id) : "Новый провайдер";
@@ -681,6 +693,12 @@ function customProvidersBox(status, configs) {
       input_budget: Number(budgetInput.value) || 24000, no_key: noKeyBox.checked, note: noteInput.value.trim(),
       ...(providerPriceIn !== undefined ? { price_in: providerPriceIn } : {}),
       ...(providerPriceOut !== undefined ? { price_out: providerPriceOut } : {}),
+      ...(proxyInput.value.trim() ? { proxy: proxyInput.value.trim() } : {}),
+      ...(timeoutInput.value ? { timeout_s: Number(timeoutInput.value) } : {}),
+      ...(retryInput.value ? { retry: Number(retryInput.value) } : {}),
+      ...(retryDelayInput.value !== "" ? { retry_delay_s: Number(retryDelayInput.value) } : {}),
+      ...(imageSideInput.value ? { image_max_side: Number(imageSideInput.value) } : {}),
+      ...(imageMbInput.value ? { image_max_mb: Number(imageMbInput.value) } : {}),
       ...(lastProbe ? { model_cache: lastProbe, models_updated_at: Date.now() / 1000 } : {}),
     };
   };
@@ -801,6 +819,12 @@ function customProvidersBox(status, configs) {
         field(("Параметры провайдера (JSON)"), paramsArea, "уходят в тело каждого запроса"),
         field(("Цена входа, $/1K"), priceInInput, "для моделей без своей цены"),
         field(("Цена выхода, $/1K"), priceOutInput, "для моделей без своей цены"),
+        field(("Прокси"), proxyInput, "http:// или https://; пусто — системный"),
+        field(("Таймаут, с"), timeoutInput, "0 — общий models.timeout"),
+        field(("Повторы сети"), retryInput, "0–10, только без стриминга"),
+        field(("Пауза повтора, с"), retryDelayInput),
+        field(("Макс. сторона изображения"), imageSideInput, "0 — по умолчанию; для скриншотов"),
+        field(("Макс. размер изображения, МБ"), imageMbInput, "0 — без ограничения"),
         field(("Без ключа"), el("label", { class: "switch" }, noKeyBox, el("i")), "локальные серверы без авторизации"))),
     network, actions);
 }

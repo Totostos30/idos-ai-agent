@@ -294,7 +294,8 @@ def parse_response(data: Any) -> llm.Completion:
 
 
 async def stream_chat(url: str, headers: dict, payload: dict, timeout: float = 120.0,
-                      on_text: Callable[[str], Any] | None = None, cancel: Any = None) -> tuple[llm.Completion, dict]:
+                      on_text: Callable[[str], Any] | None = None, cancel: Any = None,
+                      proxy: str = "") -> tuple[llm.Completion, dict]:
     """POST stream=true; text deltas are delivered on the event loop; mirrors llm.stream_chat."""
     loop = asyncio.get_running_loop()
     holder: dict[str, Any] = {}
@@ -308,7 +309,7 @@ async def stream_chat(url: str, headers: dict, payload: dict, timeout: float = 1
 
     def work() -> tuple[llm.Completion, dict]:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        response = llm.open_request(url, body, {**headers, "Accept": "text/event-stream"}, "POST", timeout)
+        response = llm.open_request(url, body, {**headers, "Accept": "text/event-stream"}, "POST", timeout, proxy=proxy)
         holder["response"] = response
         response_headers = llm.headers_dict(response.headers)
         accumulator = StreamAccumulator()
