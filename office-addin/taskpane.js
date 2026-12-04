@@ -119,37 +119,69 @@
     els.addSlide.disabled = !ready || host !== "PowerPoint";
   }
 
-  async function applyWord(mode) {
+  async function applyWord(mode, text = lastAnswer) {
     return Word.run(async (ctx) => {
       const selection = ctx.document.getSelection();
-      selection.insertText(lastAnswer, mode === "replace" ? Word.InsertLocation.replace : Word.InsertLocation.end);
+      selection.insertText(text, mode === "replace" ? Word.InsertLocation.replace : Word.InsertLocation.end);
       await ctx.sync();
     });
   }
 
-  async function applyExcel(mode) {
+  async function applyExcel(mode, text = lastAnswer) {
     return Excel.run(async (ctx) => {
       const selected = ctx.workbook.getSelectedRange();
       const cell = selected.getCell(0, 0);
       if (mode === "replace") {
-        cell.values = [[lastAnswer]];
+        cell.values = [[text]];
       } else {
         const below = cell.getOffsetRange(1, 0);
-        below.values = [[lastAnswer]];
+        below.values = [[text]];
       }
       await ctx.sync();
     });
   }
 
-  async function applyPowerPoint() {
+  async function applyPowerPoint(text = lastAnswer) {
     return PowerPoint.run(async (ctx) => {
       const slides = ctx.presentation.getSelectedSlides();
       slides.load("items");
       await ctx.sync();
       const slide = (slides.items || [])[0] || ctx.presentation.slides.getItemAt(0);
-      slide.shapes.addTextBox(lastAnswer, 40, 80, 420, 180);
+      slide.shapes.addTextBox(text, 40, 80, 420, 180);
       await ctx.sync();
     });
+  }
+
+  async function applyOperation(operation) {
+    const op = operation || {};
+    if (op.op === "replace_selection") {
+      if (host === "Word") await applyWord("replace", op.text || "");
+      else if (host === "Excel") await applyExcel("replace", op.text || "");
+      else if (host === "PowerPoint") await applyPowerPoint(op.text || "");
+      else throw new Error("неизвестный хост для replace_selection");
+      return;
+    }
+    if (op.op === "insert_after") {
+      if (host === "Word") await applyWord("insert", op.text || "");
+      else if (host === "Excel") await applyExcel("insert", op.text || "");
+      else throw new Error("insert_after поддержан в Word/Excel");
+      return;
+    }
+    if (op.op === "set_cell") {
+      if (host !== "Excel") throw new Error("set_cell доступен только в Excel");
+      await Excel.run(async (ctx) => {
+        const sheet = ctx.workbook.worksheets.getActiveWorksheet();
+        sheet.getRange(op.cell).values = [[op.value ?? ""]];
+        await ctx.sync();
+      });
+      return;
+    }
+    if (op.op === "add_slide_text") {
+      if (host !== "PowerPoint") throw new Error("add_slide_text доступен только в PowerPoint");
+      await applyPowerPoint(op.text || "");
+      return;
+    }
+    throw new Error("неизвестная операция: " + op.op);
   }
 
   async function apply(mode) {
@@ -191,7 +223,17 @@
       const answer = String(data.text || "").trim() || "Эйдос не вернул текст.";
       lastAnswer = answer;
       addMessage(answer, "assistant");
-      setStatus("Готово. Можно вставить ответ в документ.", "ok");
+      const operations = Array.isArray(data.operations) ? data.operations : [];
+      if (operations.length) {
+        setStatus("Эйдос правит документ…");
+        for (const operation of operations) await applyOperation(operation);
+        setStatus("Готово: Эйдос изменил документ (" + operations.length + " операций).", "ok");
+        lastAnswer = "";
+        updateButtons();
+        await refreshContext();
+      } else {
+        setStatus("Готово. Можно вставить ответ в документ.", "ok");
+      }
       updateButtons();
     } catch (err) {
       addMessage("Ошибка: " + err, "sys");

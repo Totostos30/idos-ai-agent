@@ -17,6 +17,8 @@ import logging
 import secrets
 import ssl
 import threading
+import uuid
+from dataclasses import dataclass, field
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -29,6 +31,14 @@ ASK_TIMEOUT = 300
 MAX_BODY = 2 * 1024 * 1024
 
 
+@dataclass
+class OfficeSession:
+    host: str
+    context: dict
+    request_id: str = field(default_factory=lambda: uuid.uuid4().hex[:10])
+    ops: list[dict] = field(default_factory=list)
+
+
 class OfficeBridge:
     def __init__(self, app: Any) -> None:
         self.app = app
@@ -39,6 +49,19 @@ class OfficeBridge:
         self.httpd: ThreadingHTTPServer | None = None
         self.thread: threading.Thread | None = None
         self.running = False
+        self._lock = threading.Lock()
+        self.active: OfficeSession | None = None
+
+    def current(self) -> OfficeSession | None:
+        with self._lock:
+            return self.active
+
+    def queue(self, operation: dict) -> None:
+        """The agent's office tool adds one operation to the current task pane session."""
+        with self._lock:
+            if self.active is None:
+                raise RuntimeError("нет активной сессии Office")
+            self.active.ops.append(dict(operation))
 
     def start(self) -> None:
         if not config.OFFICE_CERT.is_file() or not config.OFFICE_KEY.is_file():
@@ -80,19 +103,32 @@ class OfficeBridge:
         meta = str(ctx.get("meta") or "")[:300]
         selection = str(ctx.get("text") or "")[:12000]
         title = str(ctx.get("title") or kind)[:200]
-        prefix = f"[Открытый документ Office: {title}; {kind}; {meta}]\n"
+        with self._lock:
+            if self.active is not None:
+                raise RuntimeError("Эйдос уже обрабатывает другой запрос из Office")
+            session = OfficeSession(host=kind, context=dict(ctx))
+            self.active = session
+        prefix = (f"[РЕЖИМ OFFICE] Открыт документ: {title}; {kind}; {meta}.\n"
+                  "Меняй документ ТОЛЬКО инструментом office (replace_selection, insert, set_cell, "
+                  "add_slide_text). Не используй computer, windows и скриншоты для редактирования Word/Excel/"
+                  "PowerPoint. Текст ответа пользователю пиши обычным сообщением.\n")
         text = prefix + (("Выделение/контекст:\n" + selection + "\n\n") if selection else "") + prompt
-        future = asyncio.run_coroutine_threadsafe(
-            self.app.agent.ask_wait(text, source="office"), self.loop)
-        result = future.result(timeout=ASK_TIMEOUT)
-        answer = str((result or {}).get("text") or "").strip()
-        if not answer:
-            if (result or {}).get("queued"):
-                answer = "Эйдос сейчас занят другой задачей. Дождитесь ответа в основном окне и повторите."
-            else:
-                answer = "Эйдос закончил без текстового ответа."
-        return {"ok": bool((result or {}).get("ok", True)), "text": answer,
-                "run_id": (result or {}).get("run_id", "")}
+        try:
+            future = asyncio.run_coroutine_threadsafe(
+                self.app.agent.ask_wait(text, source="office"), self.loop)
+            result = future.result(timeout=ASK_TIMEOUT)
+            answer = str((result or {}).get("text") or "").strip()
+            if not answer:
+                if (result or {}).get("queued"):
+                    answer = "Эйдос сейчас занят другой задачей. Дождитесь ответа в основном окне и повторите."
+                else:
+                    answer = "Эйдос закончил без текстового ответа."
+            return {"ok": bool((result or {}).get("ok", True)), "text": answer,
+                    "operations": session.ops, "run_id": (result or {}).get("run_id", "")}
+        finally:
+            with self._lock:
+                if self.active is session:
+                    self.active = None
 
     def stop(self) -> None:
         if not self.running or self.httpd is None:
@@ -177,6 +213,8 @@ class OfficeHandler(SimpleHTTPRequestHandler):
             self._json(200, self.bridge.ask(payload))
         except TimeoutError:
             self._json(504, {"error": "Эйдос не ответил за отведённое время"})
+        except RuntimeError as exc:
+            self._json(409, {"error": str(exc)})
         except Exception as exc:  # noqa: BLE001 - the pane shows the message
             log.warning("office ask failed", exc_info=True)
             self._json(500, {"error": str(exc)})

@@ -518,7 +518,17 @@ class Agent:
         sticky = list(run.enabled) + sorted(previous - run.enabled)
         if wants_alice(run.text) and "alice" in registry.tools:
             sticky.append("alice")
-        return select(" ".join([run.text, *run.steer]), sticky, max(700, int(budget * share)))
+        if run.source == "office" and "office" in registry.tools:
+            # An Office request must always see the document-editing tool, even
+            # for a short phrase that contains no hint words.
+            sticky.append("office")
+        schemas = select(" ".join([run.text, *run.steer]), sticky, max(700, int(budget * share)))
+        if run.source == "office":
+            # The live document is edited through Office.js; screen automation
+            # only distracts the model and can type into the wrong window.
+            schemas = [s for s in schemas
+                       if s.get("function", {}).get("name") not in ("computer", "windows")]
+        return schemas
 
     def _enable_tools(self, run: Run, args: dict) -> Result:
         raw = args.get("names") or args.get("name") or []

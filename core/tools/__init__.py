@@ -21,7 +21,7 @@ from ..util import clip
 log = logging.getLogger("tools")
 
 MODULES = ["computer", "windows", "apps", "files", "shell", "browser", "alice", "memory_tool", "system", "island",
-           "model", "skill", "mcp_tool", "document", "graph", "voice_tool", "scenario", "alarm"]
+           "model", "skill", "mcp_tool", "document", "graph", "office", "voice_tool", "scenario", "alarm"]
 
 
 class ToolError(Exception):
@@ -318,7 +318,7 @@ class Registry:
 
 META_TOOL = "tools"
 PRIORITY = ["computer", "apps", "windows", "files", "system", "island", "alarm", "voice", "memory", "browser",
-            "alice", "shell", "document", "graph", "model", "skill", "mcp"]
+            "alice", "shell", "document", "graph", "office", "model", "skill", "mcp"]
 SUMMARY = {
     "computer": "мышь, клавиатура, снимок и распознавание экрана", "windows": "окна и их элементы: кнопки, поля, меню",
     "apps": "запуск и закрытие программ, открытие файлов и ссылок", "files": "файлы и папки",
@@ -329,6 +329,7 @@ SUMMARY = {
     "mcp": "внешние MCP-серверы",
     "alice": "Алиса Яндекса: спросить и получить ответ",
     "graph": "граф workspace: структура скриптов, библиотек и проектов агента",
+    "office": "открытый документ Word/Excel/PowerPoint через надстройку",
 }
 # Lower-case stems (ё written as е) that make a tool part of the step even when it does not fit the budget.
 SHORT_HINT = 4
@@ -359,6 +360,7 @@ HINTS: dict[str, tuple[str, ...]] = {
               "скопируй", "перемести", ".txt", ".docx", ".pdf", ".xlsx", "file", "folder"),
     "document": ("документ", "pdf", "docx", "xlsx", "pptx", "таблиц", "презентаци"),
     "graph": ("граф", "graphify", "зависимост", "связ", "архитектур", "graph"),
+    "office": ("word", "excel", "powerpoint", "надстройк", "выделен", "слайд", "ячейк"),
     "shell": ("команд", "powershell", "терминал", "консол", "cmd", "скрипт", "winget", "pip ", "git ", "python", "реестр"),
     "browser": ("браузер", "сайт", "страниц", "вкладк", "войди", "логин", "авториз", "ссылк", "youtube", "ютуб", "http",
                 "browser"),
