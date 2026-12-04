@@ -37,6 +37,9 @@ class OfficeSession:
     context: dict
     request_id: str = field(default_factory=lambda: uuid.uuid4().hex[:10])
     ops: list[dict] = field(default_factory=list)
+    live: bool = False
+    events: dict[str, threading.Event] = field(default_factory=dict)
+    results: dict[str, dict] = field(default_factory=dict)
 
 
 class OfficeBridge:
@@ -75,6 +78,39 @@ class OfficeBridge:
                 ops[:] = [item for item in ops if item != op]
             if op not in ops:
                 ops.append(op)
+            if not self.active.live:
+                return
+            event = threading.Event()
+            op_id = uuid.uuid4().hex[:10]
+            op["_id"] = op_id
+            self.active.events[op_id] = event
+        # The task pane polls /api/ops and applies the operation; wait so the
+        # agent's next word_read sees the updated document context.
+        event.wait(8)
+        with self._lock:
+            result = self.active.results.pop(op_id, None) if self.active else None
+        if result is None:
+            raise RuntimeError("панель Word не применила операцию вовремя")
+        if not result.get("ok", True):
+            raise RuntimeError(result.get("error") or "операция Word не выполнена")
+
+    def take_operations(self) -> list[dict]:
+        with self._lock:
+            if self.active is None:
+                return []
+            ops, self.active.ops = self.active.ops, []
+            return ops
+
+    def submit_result(self, op_id: str, payload: dict) -> None:
+        with self._lock:
+            if self.active is None:
+                return
+            self.active.results[op_id] = dict(payload)
+            if isinstance(payload.get("context"), dict):
+                self.active.context = payload["context"]
+            event = self.active.events.get(op_id)
+        if event is not None:
+            event.set()
 
     def start(self) -> None:
         if not config.OFFICE_CERT.is_file() or not config.OFFICE_KEY.is_file():
@@ -119,7 +155,7 @@ class OfficeBridge:
         with self._lock:
             if self.active is not None:
                 raise RuntimeError("Эйдос уже обрабатывает другой запрос из Office")
-            session = OfficeSession(host=kind, context=dict(ctx))
+            session = OfficeSession(host=kind, context=dict(ctx), live=bool(payload.get("live")))
             self.active = session
         data = ctx.get("data") if isinstance(ctx.get("data"), dict) else {}
         outline = json.dumps(data, ensure_ascii=False, default=str)[:18000] if data else ""
@@ -135,7 +171,8 @@ class OfficeBridge:
                   "таблицу + заполнить + оформить, вставить несколько абзацев с форматированием, собрать "
                   "титульный лист. Для одной правки он не нужен.\n"
                   "Если в Word не хватает API — используй word ooxml или честно скажи об ограничении. "
-                  "Не используй computer, windows, OCR и скриншоты для правки Office. "
+                  "После изменения можешь проверить результат через word_read, но не повторяй ту же "
+                  "операцию дважды. Не используй computer, windows, OCR и скриншоты для правки Office. "
                   "Текст ответа пользователю пиши обычным сообщением.\n")
         text = prefix + (("Выделение/контекст:\n" + selection + "\n\n") if selection else "")
         text += (("Структура документа (JSON):\n" + outline + "\n\n") if outline else "") + prompt
@@ -201,6 +238,12 @@ class OfficeHandler(SimpleHTTPRequestHandler):
         if path == "/api/health":
             self._json(200, {"ok": True, "port": self.bridge.port})
             return
+        if path == "/api/ops":
+            if not self._authorized():
+                self._json(401, {"error": "unauthorized"})
+                return
+            self._json(200, {"operations": self.bridge.take_operations()})
+            return
         if path in ("/", "/taskpane", "/taskpane.html"):
             page = config.OFFICE_DIR / "taskpane.html"
             try:
@@ -220,7 +263,8 @@ class OfficeHandler(SimpleHTTPRequestHandler):
         super().do_GET()
 
     def do_POST(self) -> None:
-        if urlsplit(self.path).path != "/api/ask":
+        path = urlsplit(self.path).path
+        if path not in ("/api/ask", "/api/ops/result"):
             self.send_error(HTTPStatus.NOT_FOUND)
             return
         if not self._authorized():
@@ -239,6 +283,14 @@ class OfficeHandler(SimpleHTTPRequestHandler):
                 raise ValueError("JSON object expected")
         except (ValueError, UnicodeDecodeError) as exc:
             self._json(400, {"error": str(exc)})
+            return
+        if path == "/api/ops/result":
+            op_id = str(payload.get("id") or "")
+            if not op_id:
+                self._json(400, {"error": "нужен id операции"})
+                return
+            self.bridge.submit_result(op_id, payload)
+            self._json(200, {"ok": True})
             return
         try:
             self._json(200, self.bridge.ask(payload))

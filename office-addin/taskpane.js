@@ -477,6 +477,43 @@
     }
   }
 
+  let pollStop = false;
+
+  async function postOperationResult(op, ok, error, freshContext) {
+    try {
+      await fetch("/api/ops/result", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-IDOS-Office-Token": token },
+        body: JSON.stringify({ id: op._id, ok, error: error || "", context: freshContext }),
+      });
+    } catch (_) { /* the bridge will time out and report the failure */ }
+  }
+
+  async function pollOperations() {
+    while (!pollStop) {
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      if (pollStop) break;
+      try {
+        const response = await fetch("/api/ops", { headers: { "X-IDOS-Office-Token": token } });
+        if (response.status === 401) break;
+        if (!response.ok) continue;
+        const data = await response.json();
+        for (const op of data.operations || []) {
+          let ok = true, error = "";
+          try {
+            await applyOperation(op);
+          } catch (err) {
+            ok = false;
+            error = String(err);
+          }
+          const fresh = await readContext();
+          if (ok) context = fresh;
+          await postOperationResult(op, ok, error, fresh);
+        }
+      } catch (_) { /* transient bridge/Office error */ }
+    }
+  }
+
   async function send() {
     const prompt = els.prompt.value.trim();
     if (!prompt) return;
@@ -490,11 +527,13 @@
     els.prompt.value = "";
     setStatus("Эйдос думает…");
     await refreshContext();
+    pollStop = false;
+    const polling = pollOperations();
     try {
       const response = await fetch("/api/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-IDOS-Office-Token": token },
-        body: JSON.stringify({ prompt, context: { ...context, text: clip(context.text, 12000) } }),
+        body: JSON.stringify({ prompt, live: true, context: { ...context, text: clip(context.text, 12000) } }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || ("HTTP " + response.status));
@@ -517,6 +556,8 @@
       addMessage("Ошибка: " + err, "sys");
       setStatus("Ошибка запроса: " + err, "err");
     } finally {
+      pollStop = true;
+      await polling;
       els.send.disabled = false;
       els.prompt.disabled = false;
       els.prompt.focus();
