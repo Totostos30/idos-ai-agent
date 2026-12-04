@@ -39,13 +39,52 @@
   async function readWord() {
     return Word.run(async (ctx) => {
       const selection = ctx.document.getSelection();
-      selection.load("text");
+      selection.load("text,start,end");
+      selection.font.load("name,size,bold,italic,underline,color,highlightColor,strikeThrough,superscript,subscript");
+      const selectedParagraph = selection.paragraphs.getFirst();
+      selectedParagraph.load("text,style,alignment,leftIndent,rightIndent,firstLineIndent,spaceBefore,spaceAfter,lineSpacing,outlineLevel");
+      const body = ctx.document.body;
+      body.paragraphs.load("items/text,items/style");
+      body.tables.load("items/values,items/rowCount,items/styleBuiltIn,items/alignment,items/width");
+      ctx.document.sections.load("items");
       await ctx.sync();
+      const paragraphs = (body.paragraphs.items || []).slice(0, 120).map((p, index) => ({
+        index, text: clip(p.text || "", 800), style: p.style || "",
+      }));
+      const tables = (body.tables.items || []).slice(0, 20).map((t, index) => ({
+        index, rows: t.rowCount || 0,
+        cols: (t.values && t.values[0] && t.values[0].length) || 0,
+        style: t.styleBuiltIn || "", alignment: t.alignment || "",
+        values: (t.values || []).slice(0, 40).map((row) => row.map((cell) => clip(cell, 200))),
+      }));
+      const font = {};
+      for (const key of ["name", "size", "bold", "italic", "underline", "color", "highlightColor",
+        "strikeThrough", "superscript", "subscript"]) {
+        try { font[key] = selection.font[key]; } catch (_) { /* unsupported property */ }
+      }
+      const paragraph = {
+        index: paragraphs.findIndex((p) => p.text === selectedParagraph.text),
+        text: selectedParagraph.text || "",
+        style: selectedParagraph.style || "",
+        alignment: selectedParagraph.alignment || "",
+        leftIndent: selectedParagraph.leftIndent,
+        rightIndent: selectedParagraph.rightIndent,
+        firstLineIndent: selectedParagraph.firstLineIndent,
+        spaceBefore: selectedParagraph.spaceBefore,
+        spaceAfter: selectedParagraph.spaceAfter,
+        lineSpacing: selectedParagraph.lineSpacing,
+        outlineLevel: selectedParagraph.outlineLevel,
+      };
       return {
         kind: "Word",
         title: "Word",
         meta: "Выделенный фрагмент",
         text: selection.text || "",
+        data: {
+          selection: { text: selection.text || "", start: selection.start, end: selection.end, font, paragraph },
+          paragraphs, tables,
+          sections: (ctx.document.sections.items || []).length,
+        },
       };
     });
   }
@@ -61,6 +100,7 @@
         title: "Excel",
         meta: range.address || "Выделенный диапазон",
         text: values.map((row) => row.map((cell) => String(cell ?? "")).join("\t")).join("\n"),
+        data: { address: range.address || "", values },
       };
     });
   }
@@ -88,6 +128,7 @@
         title: "PowerPoint",
         meta: (slides.items || []).length ? "Выбранный слайд" : "Слайды не выбраны",
         text: texts.join("\n\n"),
+        data: { slides: texts },
       };
     });
   }
@@ -152,6 +193,50 @@
     });
   }
 
+  function wordTarget(ctx, target) {
+    const text = String(target || "selection");
+    if (text === "document") return ctx.document.body;
+    if (text.startsWith("paragraph:")) return ctx.document.body.paragraphs.getItemAt(Number(text.split(":")[1]) || 0);
+    return ctx.document.getSelection();
+  }
+
+  function wordTable(ctx, target) {
+    if (String(target || "").includes("last")) return ctx.document.body.tables.getLast();
+    const match = String(target || "table:0").match(/\d+/);
+    return ctx.document.body.tables.getItemAt(match ? Number(match[0]) : 0);
+  }
+
+  function chartPng(type, labels, values, title) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 900; canvas.height = 480;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#1f2937"; ctx.font = "bold 22px Segoe UI"; ctx.fillText(title || "Диаграмма", 40, 38);
+    const max = Math.max(1, ...values.map((v) => Number(v) || 0));
+    const colors = ["#7c8cff", "#39b980", "#ffb020", "#ff6b6b", "#38bdf8", "#a78bfa"];
+    const left = 60, top = 70, width = 780, height = 340;
+    if (type === "pie") {
+      const total = values.reduce((sum, v) => sum + Math.max(0, Number(v) || 0), 0) || 1;
+      let angle = -Math.PI / 2;
+      values.forEach((value, index) => {
+        const slice = (Math.max(0, Number(value) || 0) / total) * Math.PI * 2;
+        ctx.beginPath(); ctx.moveTo(450, 250); ctx.arc(450, 250, 140, angle, angle + slice);
+        ctx.closePath(); ctx.fillStyle = colors[index % colors.length]; ctx.fill(); angle += slice;
+      });
+    } else {
+      const step = width / Math.max(1, values.length);
+      values.forEach((value, index) => {
+        const h = (Math.max(0, Number(value) || 0) / max) * height;
+        ctx.fillStyle = colors[index % colors.length];
+        ctx.fillRect(left + index * step + 12, top + height - h, Math.max(8, step - 24), h);
+        ctx.fillStyle = "#374151"; ctx.font = "12px Segoe UI";
+        ctx.fillText(String(labels[index] || ""), left + index * step + 8, top + height + 18);
+      });
+      ctx.strokeStyle = "#d1d5db"; ctx.beginPath(); ctx.moveTo(left, top + height); ctx.lineTo(left + width, top + height); ctx.stroke();
+    }
+    return canvas.toDataURL("image/png").split(",")[1];
+  }
+
   async function applyOperation(operation) {
     const op = operation || {};
     if (op.op === "replace_selection") {
@@ -179,6 +264,199 @@
     if (op.op === "add_slide_text") {
       if (host !== "PowerPoint") throw new Error("add_slide_text доступен только в PowerPoint");
       await applyPowerPoint(op.text || "");
+      return;
+    }
+    if (host !== "Word") throw new Error("операция Word в другом хосте: " + op.op);
+    if (op.op === "insert_paragraph") {
+      await Word.run(async (ctx) => {
+        wordTarget(ctx, op.target).insertParagraph(op.text || "", op.location || "End");
+        await ctx.sync();
+      });
+      return;
+    }
+    if (op.op === "select" || op.op === "highlight") {
+      await Word.run(async (ctx) => {
+        const range = wordTarget(ctx, op.target);
+        if (op.op === "select") range.select(); else range.highlight();
+        await ctx.sync();
+      });
+      return;
+    }
+    if (op.op === "delete_selection" || op.op === "clear") {
+      await Word.run(async (ctx) => {
+        const range = wordTarget(ctx, op.target);
+        if (op.op === "clear") range.clear(); else range.delete();
+        await ctx.sync();
+      });
+      return;
+    }
+    if (op.op === "format_text") {
+      await Word.run(async (ctx) => {
+        const range = wordTarget(ctx, op.target);
+        const font = range.font;
+        const attrs = op.attrs || {};
+        if (attrs.name != null) font.name = attrs.name;
+        if (attrs.size != null) font.size = Number(attrs.size);
+        if (attrs.bold != null) font.bold = !!attrs.bold;
+        if (attrs.italic != null) font.italic = !!attrs.italic;
+        if (attrs.underline != null) font.underline = attrs.underline;
+        if (attrs.color != null) font.color = attrs.color;
+        if (attrs.highlight != null) font.highlightColor = attrs.highlight;
+        if (attrs.strike != null) font.strikeThrough = !!attrs.strike;
+        if (attrs.superscript != null) font.superscript = !!attrs.superscript;
+        if (attrs.subscript != null) font.subscript = !!attrs.subscript;
+        await ctx.sync();
+      });
+      return;
+    }
+    if (op.op === "format_paragraph") {
+      await Word.run(async (ctx) => {
+        const paragraph = wordTarget(ctx, op.target).paragraphs.getFirst();
+        const attrs = op.attrs || {};
+        for (const key of ["alignment", "leftIndent", "rightIndent", "firstLineIndent",
+          "spaceBefore", "spaceAfter", "lineSpacing", "outlineLevel", "keepWithNext", "keepTogether",
+          "pageBreakBefore", "widowControl"]) {
+          if (attrs[key] != null) paragraph[key] = attrs[key];
+        }
+        await ctx.sync();
+      });
+      return;
+    }
+    if (op.op === "apply_style") {
+      await Word.run(async (ctx) => {
+        wordTarget(ctx, op.target).styleBuiltIn = op.style;
+        await ctx.sync();
+      });
+      return;
+    }
+    if (op.op === "search_select" || op.op === "search_highlight") {
+      await Word.run(async (ctx) => {
+        const results = ctx.document.body.search(op.text || "", op.options || {});
+        results.load("items");
+        await ctx.sync();
+        const first = (results.items || [])[op.index || 0];
+        if (!first) throw new Error("не найдено: " + (op.text || ""));
+        if (op.op === "search_highlight") first.highlight(); else first.select();
+        await ctx.sync();
+      });
+      return;
+    }
+    if (op.op === "create_table") {
+      await Word.run(async (ctx) => {
+        const table = ctx.document.body.insertTable(Number(op.rows) || 2, Number(op.cols) || 2,
+          "End", op.values || undefined);
+        if (op.style) table.styleBuiltIn = op.style;
+        await ctx.sync();
+      });
+      return;
+    }
+    if (op.op === "table_set_cell") {
+      await Word.run(async (ctx) => {
+        const table = wordTable(ctx, op.table);
+        table.getCell(Number(op.row) || 0, Number(op.col) || 0).body.insertText(op.text || "", "Replace");
+        await ctx.sync();
+      });
+      return;
+    }
+    if (op.op === "table_add_row") {
+      await Word.run(async (ctx) => {
+        wordTable(ctx, op.table).addRows(op.location || "End", Number(op.count) || 1, op.values || undefined);
+        await ctx.sync();
+      });
+      return;
+    }
+    if (op.op === "table_add_column") {
+      await Word.run(async (ctx) => {
+        wordTable(ctx, op.table).addColumns(op.location || "End", Number(op.count) || 1, op.values || undefined);
+        await ctx.sync();
+      });
+      return;
+    }
+    if (op.op === "table_merge") {
+      await Word.run(async (ctx) => {
+        wordTable(ctx, op.table).mergeCells(Number(op.top) || 0, Number(op.left) || 0,
+          Number(op.bottom) || 0, Number(op.right) || 0);
+        await ctx.sync();
+      });
+      return;
+    }
+    if (op.op === "table_format") {
+      await Word.run(async (ctx) => {
+        const table = wordTable(ctx, op.table);
+        if (op.style) table.styleBuiltIn = op.style;
+        if (op.shading) table.shadingColor = op.shading;
+        if (op.alignment) table.alignment = op.alignment;
+        await ctx.sync();
+      });
+      return;
+    }
+    if (op.op === "delete_table") {
+      await Word.run(async (ctx) => {
+        wordTable(ctx, op.table).delete();
+        await ctx.sync();
+      });
+      return;
+    }
+    if (op.op === "insert_image") {
+      await Word.run(async (ctx) => {
+        const data = String(op.data || "").replace(/^data:[^;]+;base64,/, "");
+        wordTarget(ctx, op.target).insertInlinePictureFromBase64(data, op.location || "End");
+        await ctx.sync();
+      });
+      return;
+    }
+    if (op.op === "insert_chart") {
+      const data = chartPng(op.type || "bar", op.labels || [], op.values || [], op.title || "");
+      await Word.run(async (ctx) => {
+        wordTarget(ctx, op.target).insertInlinePictureFromBase64(data, op.location || "End");
+        await ctx.sync();
+      });
+      return;
+    }
+    if (op.op === "insert_textbox") {
+      await Word.run(async (ctx) => {
+        wordTarget(ctx, op.target).insertTextBox(op.text || "", op.options || {});
+        await ctx.sync();
+      });
+      return;
+    }
+    if (op.op === "insert_ooxml") {
+      await Word.run(async (ctx) => {
+        wordTarget(ctx, op.target).insertOoxml(String(op.ooxml || ""), op.location || "End");
+        await ctx.sync();
+      });
+      return;
+    }
+    if (op.op === "page_break" || op.op === "section_break") {
+      await Word.run(async (ctx) => {
+        wordTarget(ctx, op.target).insertBreak(op.op === "page_break" ? "Page" : "SectionNext", "After");
+        await ctx.sync();
+      });
+      return;
+    }
+    if (op.op === "header_footer") {
+      await Word.run(async (ctx) => {
+        const section = ctx.document.sections.getFirst();
+        const body = String(op.part || "header") === "footer"
+          ? section.getFooter(op.type || "Primary") : section.getHeader(op.type || "Primary");
+        body.clear();
+        body.insertParagraph(op.text || "", "End");
+        await ctx.sync();
+      });
+      return;
+    }
+    if (op.op === "comment") {
+      await Word.run(async (ctx) => {
+        wordTarget(ctx, op.target).insertComment(op.text || "");
+        await ctx.sync();
+      });
+      return;
+    }
+    if (op.op === "track_changes") {
+      await Word.run(async (ctx) => {
+        ctx.document.changeTrackingMode = op.mode || "TrackAll";
+        await ctx.sync();
+      });
       return;
     }
     throw new Error("неизвестная операция: " + op.op);

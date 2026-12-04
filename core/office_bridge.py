@@ -121,11 +121,14 @@ class OfficeBridge:
                 raise RuntimeError("Эйдос уже обрабатывает другой запрос из Office")
             session = OfficeSession(host=kind, context=dict(ctx))
             self.active = session
+        data = ctx.get("data") if isinstance(ctx.get("data"), dict) else {}
+        outline = json.dumps(data, ensure_ascii=False, default=str)[:18000] if data else ""
         prefix = (f"[РЕЖИМ OFFICE] Открыт документ: {title}; {kind}; {meta}.\n"
-                  "Меняй документ ТОЛЬКО инструментом office (replace_selection, insert, set_cell, "
-                  "add_slide_text). Не используй computer, windows и скриншоты для редактирования Word/Excel/"
-                  "PowerPoint. Текст ответа пользователю пиши обычным сообщением.\n")
-        text = prefix + (("Выделение/контекст:\n" + selection + "\n\n") if selection else "") + prompt
+                  "В Word используй word_read для чтения и word/word_table/word_media/word_layout/"
+                  "word_review для правок; в Excel/PowerPoint — office. Не используй computer, windows, OCR "
+                  "и скриншоты для редактирования Office. Текст ответа пользователю пиши обычным сообщением.\n")
+        text = prefix + (("Выделение/контекст:\n" + selection + "\n\n") if selection else "")
+        text += (("Структура документа (JSON):\n" + outline + "\n\n") if outline else "") + prompt
         try:
             future = asyncio.run_coroutine_threadsafe(
                 self.app.agent.ask_wait(text, source="office"), self.loop)

@@ -7,6 +7,7 @@ agent must not drive Office through screenshots and clicks.
 """
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from . import A, S, Tool, ToolError, get_str, need
@@ -26,9 +27,34 @@ def _host(session: Any) -> str:
     return str(getattr(session, "host", "") or "").lower()
 
 
+def queue(ctx: Any, operation: dict) -> None:
+    bridge, _session_obj = _session(ctx)
+    bridge.queue(operation)
+
+
+def word_session(ctx: Any):
+    bridge, session = _session(ctx)
+    if _host(session) != "word":
+        raise ToolError("эта операция доступна только для Word")
+    return bridge, session
+
+
 def run_sync(action: str, args: dict, ctx: Any) -> str:
     bridge, session = _session(ctx)
     host = _host(session)
+    if action == "apply":
+        raw = get_str(args, "ops").strip()
+        try:
+            ops = json.loads(raw) if raw else []
+        except ValueError as exc:
+            raise ToolError("ops должен быть JSON-массивом операций") from exc
+        if not isinstance(ops, list):
+            raise ToolError("ops должен быть массивом")
+        for op in ops:
+            if not isinstance(op, dict) or not op.get("op"):
+                raise ToolError("каждая операция должна быть объектом с op")
+            bridge.queue(op)
+        return f"добавлено операций: {len(ops)}"
     if action == "read":
         context = getattr(session, "context", {}) or {}
         return (f"host: {getattr(session, 'host', '')}\n"
@@ -88,10 +114,11 @@ def register(reg: Any, app: Any) -> None:
         "office",
         "Открытый документ Word/Excel/PowerPoint. Для правок используй только этот инструмент: "
         "replace_selection/insert/set_cell/add_slide_text. Никаких computer/windows/скриншотов.",
-        {"read": A("Читаю контекст Office", "read"),
+        {"read": A("Читаю контекст Office", "read"), "apply": A("Применяю операции Office"),
          "replace_selection": A("Заменяю выделение в Office"),
          "insert": A("Вставляю текст в Office"),
          "set_cell": A("Пишу в ячейку {cell}"),
          "add_slide_text": A("Добавляю текст на слайд")},
-        {"text": S("текст"), "cell": S("ячейка Excel, напр. A1"), "value": S("значение ячейки")},
+        {"text": S("текст"), "cell": S("ячейка Excel, напр. A1"), "value": S("значение ячейки"),
+         "ops": S("JSON-массив операций Office")},
         handler, available=available, timeout=30))

@@ -13,7 +13,7 @@ os.environ.setdefault("IDOS_HOME", TMP)
 import asyncio  # noqa: E402
 
 from core.office_bridge import OfficeBridge  # noqa: E402
-from core.tools import office  # noqa: E402
+from core.tools import office, word, word_read  # noqa: E402
 
 
 class FakeBridge:
@@ -57,6 +57,33 @@ class OfficeToolTest(unittest.TestCase):
                             SimpleNamespace(app=SimpleNamespace(office_bridge=None)))
         with self.assertRaises(Exception):
             office.run_sync("set_cell", {"cell": "A1", "value": "x"}, self.ctx(FakeBridge("word")))
+
+
+class WordToolsTest(unittest.TestCase):
+    def bridge(self):
+        bridge = FakeBridge("word")
+        bridge.active.context["data"] = {
+            "paragraphs": [
+                {"index": 0, "text": "Первый абзац", "style": "Normal"},
+                {"index": 1, "text": "Привет мир", "style": "Normal"},
+            ],
+            "tables": [{"index": 0, "values": [["A", "B"], ["1", "2"]], "rows": 2}],
+            "selection": {"font": {"name": "Arial"}, "paragraph": {"alignment": "Left"}},
+        }
+        return bridge
+
+    def test_read_search_and_table_row(self):
+        ctx = SimpleNamespace(app=SimpleNamespace(office_bridge=self.bridge()))
+        self.assertIn("Привет", word_read.run_sync("search", {"text": "привет"}, ctx))
+        self.assertIn("1", word_read.run_sync("table_row", {"index": 0, "row": 1}, ctx))
+        self.assertIn("Arial", word_read.run_sync("formatting", {}, ctx))
+
+    def test_word_format_queues_operation(self):
+        bridge = self.bridge()
+        ctx = SimpleNamespace(app=SimpleNamespace(office_bridge=bridge))
+        word.run_sync("format_text", {"bold": True, "color": "#FF0000"}, ctx)
+        self.assertEqual(bridge.ops[0]["op"], "format_text")
+        self.assertTrue(bridge.ops[0]["attrs"]["bold"])
 
 
 class OfficeBridgeTest(unittest.IsolatedAsyncioTestCase):

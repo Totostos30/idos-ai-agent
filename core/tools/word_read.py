@@ -1,0 +1,124 @@
+"""Inspect the open Word document: selection, paragraphs, formatting, tables."""
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from . import A, I, S, Tool, ToolError, get_int, get_str
+from .office import queue, _session
+
+
+def _data(ctx: Any) -> dict:
+    _bridge, session = _session(ctx)
+    data = (getattr(session, "context", {}) or {}).get("data")
+    if not isinstance(data, dict):
+        raise ToolError("контекст Word ещё не пришёл из панели; обновите её")
+    return data
+
+
+def _dump(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, indent=2, default=str)
+
+
+def run_sync(action: str, args: dict, ctx: Any) -> str:
+    data = _data(ctx)
+    if action == "selection":
+        return _dump(data.get("selection") or {})
+    if action == "outline":
+        return _dump({"paragraphs": data.get("paragraphs") or [], "tables": data.get("tables") or [],
+                      "sections": data.get("sections", 0)})
+    if action == "paragraphs":
+        items = data.get("paragraphs") or []
+        start = max(0, get_int(args, "start", 0) or 0)
+        end = max(start + 1, get_int(args, "end", start + 20) or start + 20)
+        return _dump(items[start:end])
+    if action == "paragraph":
+        index = get_int(args, "index", 0) or 0
+        items = data.get("paragraphs") or []
+        if index < 0 or index >= len(items):
+            raise ToolError(f"абзаца {index} нет (всего {len(items)})")
+        return _dump(items[index])
+    if action == "formatting":
+        selection = data.get("selection") or {}
+        return _dump({"font": selection.get("font") or {}, "paragraph": selection.get("paragraph") or {}})
+    if action == "tables":
+        return _dump(data.get("tables") or [])
+    if action == "table":
+        index = get_int(args, "index", 0) or 0
+        tables = data.get("tables") or []
+        if index < 0 or index >= len(tables):
+            raise ToolError(f"таблицы {index} нет (всего {len(tables)})")
+        return _dump(tables[index])
+    if action in ("table_row", "table_column"):
+        index = get_int(args, "index", 0) or 0
+        tables = data.get("tables") or []
+        if index < 0 or index >= len(tables):
+            raise ToolError(f"таблицы {index} нет")
+        values = (tables[index].get("values") or [])
+        if action == "table_row":
+            row = get_int(args, "row", 0) or 0
+            if row < 0 or row >= len(values):
+                raise ToolError(f"строки {row} нет")
+            return _dump(values[row])
+        col = get_int(args, "column", 0) or 0
+        return _dump([row[col] if col < len(row) else "" for row in values])
+    if action == "search":
+        needle = get_str(args, "text").lower()
+        if not needle:
+            raise ToolError("нужен text")
+        hits = []
+        for para in data.get("paragraphs") or []:
+            low = str(para.get("text") or "").lower()
+            if needle in low:
+                pos = low.find(needle)
+                hits.append({"where": "paragraph", "index": para.get("index"), "text": para.get("text"),
+                             "before": low[max(0, pos - 60):pos], "after": low[pos + len(needle):pos + len(needle) + 60]})
+        for table in data.get("tables") or []:
+            for r, row in enumerate(table.get("values") or []):
+                for c, cell in enumerate(row):
+                    if needle in str(cell).lower():
+                        hits.append({"where": "table", "table": table.get("index"), "row": r, "column": c,
+                                     "text": cell})
+        return _dump(hits[:get_int(args, "limit", 20) or 20])
+    if action == "neighbors":
+        index = get_int(args, "index", 0) or 0
+        items = data.get("paragraphs") or []
+        return _dump({"before": items[index - 1] if 0 < index <= len(items) else None,
+                      "current": items[index] if 0 <= index < len(items) else None,
+                      "after": items[index + 1] if 0 <= index + 1 < len(items) else None})
+    if action == "select":
+        target = get_str(args, "target") or "selection"
+        queue(ctx, {"op": "select", "target": target})
+        return f"выделяю: {target}"
+    if action == "highlight":
+        target = get_str(args, "target") or "selection"
+        queue(ctx, {"op": "highlight", "target": target})
+        return f"подсвечиваю: {target}"
+    raise ToolError(f"неизвестное действие word_read: {action}")
+
+
+async def handler(action: str, args: dict, ctx: Any) -> str:
+    import asyncio
+
+    return await asyncio.to_thread(run_sync, action, args, ctx)
+
+
+def register(reg: Any, app: Any) -> None:
+    def available() -> bool:
+        bridge = getattr(app, "office_bridge", None)
+        return bool(bridge is not None and bridge.current() is not None)
+
+    reg.add(Tool(
+        "word_read",
+        "Чтение открытого Word: выделение, шрифт/абзац, outline, абзацы, таблицы, строки/столбцы, поиск, соседи.",
+        {"selection": A("Читаю выделение Word", "read"), "formatting": A("Читаю форматирование Word", "read"),
+         "outline": A("Смотрю структуру Word", "read"), "paragraphs": A("Читаю абзацы Word", "read"),
+         "paragraph": A("Читаю абзац {index}", "read"), "tables": A("Читаю таблицы Word", "read"),
+         "table": A("Читаю таблицу {index}", "read"), "table_row": A("Читаю строку таблицы", "read"),
+         "table_column": A("Читаю столбец таблицы", "read"), "search": A("Ищу в Word: {text}", "read"),
+         "neighbors": A("Смотрю соседние абзацы", "read"), "select": A("Выделяю в Word"),
+         "highlight": A("Подсвечиваю в Word")},
+        {"index": I("абзац/таблица"), "start": I("начало абзацев"), "end": I("конец абзацев"),
+         "row": I("строка"), "column": I("столбец"), "text": S("что искать"),
+         "limit": I("сколько результатов"), "target": S("locator: paragraph:3, selection")},
+        handler, available=available, timeout=30))
