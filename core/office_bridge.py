@@ -152,6 +152,11 @@ class OfficeHandler(SimpleHTTPRequestHandler):
     def log_message(self, fmt: str, *args: Any) -> None:
         log.debug("office http: " + fmt, *args)
 
+    def end_headers(self) -> None:
+        # Task-pane JS/HTML changes must be picked up without clearing the Office cache.
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
     def _json(self, status: int, data: dict) -> None:
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
