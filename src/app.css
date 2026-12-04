@@ -307,6 +307,16 @@ button:active > .gmic-wrap .gmic { transform: scale(.86); }
 .editor-resize { position:absolute; right:0; bottom:0; width:18px; height:18px; font-size:10px; color:var(--accent); cursor:nwse-resize; padding:0; touch-action:none; }
 .editor-palette { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 24px; }
 .editor-palette button { display:inline-flex; align-items:center; gap:8px; touch-action:none; cursor:grab; white-space:normal; }
+/* «Доступные элементы» в настройках: аккуратные плитки с той же геометрией,
+   что у полей и карточек рядом (--r-m), и одинаковым зазором по обеим осям. */
+.settings-page .editor-palette.ep-strip { gap:12px; row-gap:12px; align-items:flex-start; align-content:flex-start; padding:6px 2px 10px; }
+.settings-page .editor-palette .ep-card {
+  box-sizing:border-box; display:flex; flex-direction:column; align-items:center; justify-content:flex-start;
+  gap:8px; padding:8px; border:1px solid var(--line); border-radius:var(--r-m);
+  background:color-mix(in srgb,var(--surface-1) 45%,transparent);
+  transition:border-color 0.15s, background 0.15s;
+}
+.settings-page .editor-palette .ep-card:hover { border-color:color-mix(in srgb,var(--accent) 45%,var(--line)); background:var(--soft); }
 .editor-drag-ghost { position:fixed; z-index:10000; pointer-events:none; padding:8px 12px; border:1px solid var(--accent); background:var(--surface-2); color:var(--fg); border-radius:8px; }
 .island-inspector { display:flex; align-items:end; gap:12px; flex-wrap:wrap; padding:16px 0; border-top:1px solid var(--line); }
 .island-inspector > b { flex:1 1 140px; align-self:center; }
