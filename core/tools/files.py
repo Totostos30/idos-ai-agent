@@ -17,7 +17,7 @@ from typing import Any
 from .. import config, vision, win
 from ..util import human_bytes
 from . import A, B, I, S, Tool, ToolError, get_bool, get_int, get_str, need
-from .document import DOC_SUFFIXES, LIMIT, chunk, convert
+from .document import BINARY_DOCS, DOC_SUFFIXES, LIMIT, chunk, convert
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
 SECRET_WORDS = ("password", "passwd", "парол", "secret", "credential", "id_rsa", "id_ed25519", "wallet.dat")
@@ -40,7 +40,7 @@ def resolve(raw: str) -> pathlib.Path:
     if key in win.FOLDERS or key in win.FOLDER_ALIASES or key == "home":
         base = win.known_folder(key)
         return base / rest if rest else base
-    if key in ("workspace", "рабочая папка"):
+    if key in ("workspace", "рабочая папка", "agent-workspace"):
         return config.WORKSPACE / rest if rest else config.WORKSPACE
     path = pathlib.Path(text)
     return path if path.is_absolute() else config.WORKSPACE / path
@@ -227,8 +227,11 @@ def read(path: pathlib.Path, start: int = 0) -> str:
 def write(path: pathlib.Path, text: str, append: bool = False) -> str:
     if is_secret(path):
         raise ToolError("запись в файлы с секретами запрещена")
+    if path.suffix.lower() in BINARY_DOCS:
+        raise ToolError("это документ: не перезаписывайте его обычным текстом — используйте инструмент document "
+                        "(read/create/replace/append/convert)")
     if is_protected(path):
-        raise ToolError("это системный файл или файл IDOS — менять его нельзя (свободная папка: data/workspace)")
+        raise ToolError("это системный файл или файл IDOS — менять его нельзя (свободная папка: agent-workspace)")
     if path.is_dir():
         raise ToolError(f"{path} — это папка")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -402,7 +405,7 @@ def register(reg: Any, app: Any) -> None:
     reg.add(Tool(
         "files",
         "Файлы и папки. path: абсолютный, или desktop/…, documents/…, downloads/… (можно по-русски), "
-        "относительный = data/workspace. Перед удалением и перезаписью делается копия (restore).",
+        "относительный = agent-workspace. Перед удалением и перезаписью делается копия (restore).",
         {"desktop": A("Смотрю рабочий стол", "read"), "list": A("Открываю папку {path}", "read"),
          "read": A("Читаю {path}", "read"), "write": A("Записываю {path}"), "append": A("Дописываю {path}"),
          "mkdir": A("Создаю папку {path}"), "copy": A("Копирую {path}"), "move": A("Перемещаю {path}", "danger"),

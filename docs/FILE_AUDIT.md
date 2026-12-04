@@ -2,7 +2,7 @@
 
 Полный разбор **205 отслеживаемых git-файлов** (плюс локальные каталоги, которые в git не входят).
 Дата: 2026-12-03, ветка `main`, версия 2.5.6. Отчёт составлен до очистки: затем файлы раздела 4
-удалены, `src-tauri/gen/` добавлен в `.gitignore`, а агентские каталоги вычищены — в git осталось **200 файлов**
+удалены, `src-tauri/gen/` добавлен в `.gitignore`, а агентские каталоги вычищены — в git осталось **203 файла**
 (добавлена инструкция `docs/PROVIDERS_CHECK.md`, удалены OBS и курс валют).
 
 ## Как считали
@@ -10,7 +10,7 @@
 - инвентарь: `git ls-files`; для каждого файла — размер, строки, дата последнего коммита;
 - связи: импорты в Python/JS, списки `MODULES` (инструменты), `FEATURES` (фичи островка),
   ссылки на файлы в документации, батниках и коде;
-- тесты: полный Python-прогон (448 OK) и `node --test tests/frontend/*.test.js` (45 OK);
+- тесты: полный Python-прогон (459 OK) и `node --test tests/frontend/*.test.js` (45 OK);
 - для «мёртвых» файлов вручную проверено, что нет ни одной ссылки в репозитории.
 
 Внутри каждой группы файлы идут по алфавиту; группы — по важности для текущей версии.
@@ -19,8 +19,8 @@
 
 | Категория | Файлов |
 |---|---:|
-| 1. Критично — работает в текущей версии | 108 |
-| 2. Важно — тесты, инфраструктура, документация, лаунчеры | 76 |
+| 1. Критично — работает в текущей версии | 109 |
+| 2. Важно — тесты, инфраструктура, документация, лаунчеры | 78 |
 | 3. Опционально — локальные инструменты и исторические материалы | 14 |
 | 4. Не используются текущей версией (кандидаты на удаление/архив) | 9 |
 
@@ -42,7 +42,7 @@
 | `core/api.py` | 727 | Methods the island UI calls over the core WebSocket ({id, method, params} → {id, result  |
 | `core/app.py` | 220 | Wires the IDOS core together and runs it. |
 | `core/bus.py` | 109 | In-process event bus. Core modules emit events; the WebSocket server forwards them to th |
-| `core/config.py` | 640 | Paths, settings and runtime info for the IDOS core. |
+| `core/config.py` | 683 | Paths, settings and runtime info for the IDOS core. |
 | `core/db.py` | 143 | SQLite storage (WAL) for chats, memory, clipboard history, notes, reminders and the acti |
 | `core/demo.py` | 79 | Демо-сцены для проверки интерфейса без Windows и ключей: музыка, текст песни, агент, кар |
 | `core/features/__init__.py` | 70 | Island features in the core: clipboard history, notes and reminders, media with lyrics,  |
@@ -65,7 +65,7 @@
 | `core/llm.py` | 361 | HTTP plumbing for OpenAI-compatible APIs: urllib requests, SSE streaming and completion  |
 | `core/mcp.py` | 402 | Minimal MCP client: stdio servers (newline-delimited JSON-RPC 2.0) and Streamable HTTP s |
 | `core/memory.py` | 117 | Long-term memory about the user (SQLite FTS5 with a Python fallback). |
-| `core/prompts.py` | 102 | System prompt and per-turn context. |
+| `core/prompts.py` | 103 | System prompt and per-turn context. |
 | `core/providers.py` | 444 | Валидация своих провайдеров, модели, reasoning и разбор лимитов (встроенного каталога нет). |
 | `core/router.py` | 1219 | Model router: many keys per provider, live rate-limit tracking, proactive key switching  |
 | `core/scenario_driver.py` | 629 | Драйвер сценариев: UIA-элементы, окна, пипетка, подсветка и выполнение действий. |
@@ -74,14 +74,15 @@
 | `core/server.py` | 347 | HTTP + WebSocket server connecting the UI (and local hooks) to the core. |
 | `core/skills.py` | 137 | Skills: markdown playbooks the agent loads on demand. |
 | `core/stt.py` | 218 | Speech recognition in the core. |
-| `core/tools/__init__.py` | 394 | Tool registry: schemas for the model, dispatch, confirmation policy and pill labels. |
+| `core/tools/__init__.py` | 399 | Tool registry: schemas for the model, dispatch, confirmation policy and pill labels. |
 | `core/tools/alarm.py` | 157 | Будильники и сон для агента: установка по голосу («установи будильник на 7 утра»), |
 | `core/tools/alice.py` | 487 | Алиса (Яндекс) — единственный источник ответов из интернета. |
 | `core/tools/apps.py` | 305 | Apps: find and launch anything from the Start menu (classic shortcuts and Store apps) by |
 | `core/tools/browser.py` | 537 | Agent browser on Playwright: open pages or searches, a numbered snapshot of clickable el |
 | `core/tools/computer.py` | 221 | Mouse, keyboard and screen of the whole Windows desktop: screenshots described by the vi |
-| `core/tools/document.py` | 89 | Documents (PDF, Word, Excel, PowerPoint, EPUB, HTML...) as Markdown via MarkItDown. |
-| `core/tools/files.py` | 418 | Files and folders, with automatic backups before anything destructive. |
+| `core/tools/document.py` | 726 | Documents: read and edit DOCX/XLSX/PPTX/ODF, PDF merge/metadata/conversion; backups before writes. |
+| `core/tools/files.py` | 420 | Files and folders, with automatic backups before anything destructive. |
+| `core/tools/graph.py` | 140 | Graphify-граф рабочей папки агента: update/query/node/path/affected через CLI. |
 | `core/tools/island.py` | 215 | Island cards and timers: the agent shows information and countdowns on the Dynamic Islan |
 | `core/tools/mcp_tool.py` | 78 | Bridge to external MCP servers configured in settings (mcp.servers). |
 | `core/tools/memory_tool.py` | 49 | Long-term memory tool (facts about the user, preferences, agreements). |
@@ -107,7 +108,7 @@
 | `index.html` | 29 | HTML-каркас Vite для трёх окон: island / main / select |
 | `package-lock.json` | 1404 | lock-файл npm-зависимостей |
 | `package.json` | 17 | npm-манифест и скрипты dev / build / tauri |
-| `requirements.txt` | 30 | Python-зависимости ядра |
+| `requirements.txt` | 34 | Python-зависимости ядра |
 | `src-tauri/Cargo.lock` | 4937 | lock-файл Rust-зависимостей |
 | `src-tauri/Cargo.toml` | 24 | манифест Rust-зависимостей оболочки |
 | `src-tauri/build.rs` | 2 | fn main() { tauri_build::build() } |
@@ -156,6 +157,7 @@
 | `SECURITY.md` | 85 | Безопасность и приватность IDOS |
 | `Selftest-IDOS.bat` | 6 | запускает самопроверку ядра |
 | `WAKE_ALARM_REPORT.md` | 120 | Будильник с пробуждением ноутбука (IDOS) |
+| `docs/AGENT_WORKSPACE.md` | 50 | Рабочая папка агента: структура, graphify-граф и инструмент document. |
 | `docs/ALICE_SEARCH.md` | 136 | Поиск в интернете: только Алиса |
 | `docs/CUSTOM_PROVIDERS.md` | 288 | Свои провайдеры моделей: OpenAI- и Anthropic-совместимые конечные точки, модели, параметры. |
 | `docs/PROVIDERS_CHECK.md` | 207 | Инструкция по ручной проверке провайдеров: сценарии, визуальный/UX-чеклист, ограничения. |
@@ -182,6 +184,7 @@
 | `tests/frontend/island-regressions.test.js` | 36 | JS-тест фронтенда (node --test) |
 | `tests/frontend/weather-navigation.test.js` | 11 | JS-тест фронтенда (node --test) |
 | `tests/test_agent.py` | 446 | Agent loop tests with a scripted fake router (no network). |
+| `tests/test_agent_workspace.py` | 134 | Workspace paths/migration, document editing and graph tool tests. |
 | `tests/test_alarm.py` | 653 | Полная переработка тестов будильника: базовая логика + регрессии на прошлые баги. |
 | `tests/test_alarm_hibernate.py` | 62 | Гибернация из связки «будильник + гибернация» + отмена хода. |
 | `tests/test_alice.py` | 488 | Инструмент alice: вход, селекторы, капча и постоянный чат на поддельной странице. |

@@ -5,6 +5,7 @@ import copy
 import json
 import os
 import pathlib
+import shutil
 import tempfile
 import threading
 from typing import Any, Callable
@@ -30,7 +31,10 @@ TOOLS_DIR = ROOT / "tools"
 SKILLS_DIR = CODE_ROOT / "skills"
 RUNTIME = DATA / "runtime"
 BACKUPS = TEMP / "backups"
-WORKSPACE = DATA / "workspace"
+AGENT_WORKSPACE = ROOT / "agent-workspace"
+LEGACY_WORKSPACE = DATA / "workspace"
+WORKSPACE = AGENT_WORKSPACE  # public alias used by tools and tests
+WORKSPACE_DIRS = ("libs", "scripts", "projects", "notes", "cache", "graphify-out")
 SETTINGS_FILE = DATA / "settings.json"
 RUNTIME_FILE = RUNTIME / "core.json"
 ENV_FILE = ROOT / ".env"
@@ -39,6 +43,45 @@ ENV_FILE = ROOT / ".env"
 def ensure_dirs() -> None:
     for d in (DATA, TEMP, LOGS, MODELS, RUNTIME, BACKUPS, WORKSPACE, DATA / "clipboard", DATA / "captures", DATA / "skills", DATA / "notes"):
         d.mkdir(parents=True, exist_ok=True)
+    for name in WORKSPACE_DIRS:
+        (WORKSPACE / name).mkdir(parents=True, exist_ok=True)
+    _ensure_workspace_docs()
+    _migrate_legacy_workspace()
+
+
+def _ensure_workspace_docs() -> None:
+    """Give a fresh workspace one text file so the graph can be built immediately."""
+    readme = WORKSPACE / "README.md"
+    if readme.exists():
+        return
+    try:
+        readme.write_text(
+            "# Agent workspace\n\n"
+            "- `libs/` — сторонние библиотеки и архивы;\n"
+            "- `scripts/` — переиспользуемые скрипты;\n"
+            "- `projects/` — файлы текущих задач;\n"
+            "- `notes/` — заметки и выдержки;\n"
+            "- `cache/` — временное, можно удалять;\n"
+            "- `graphify-out/` — граф (`graph update` / `graph query`).\n",
+            encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _migrate_legacy_workspace() -> None:
+    """One-time copy of the old data/workspace into the new visible workspace."""
+    marker = WORKSPACE / ".migrated-from-data-workspace"
+    if marker.exists() or not LEGACY_WORKSPACE.is_dir():
+        return
+    try:
+        shutil.copytree(LEGACY_WORKSPACE, WORKSPACE, dirs_exist_ok=True)
+    except OSError:
+        # A locked file must not prevent the core from starting; retry next time.
+        return
+    try:
+        marker.write_text("migrated", encoding="utf-8")
+    except OSError:
+        pass
 
 
 DEFAULTS: dict[str, Any] = {

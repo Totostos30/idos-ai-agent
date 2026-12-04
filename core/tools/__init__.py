@@ -21,7 +21,7 @@ from ..util import clip
 log = logging.getLogger("tools")
 
 MODULES = ["computer", "windows", "apps", "files", "shell", "browser", "alice", "memory_tool", "system", "island",
-           "model", "skill", "mcp_tool", "document", "voice_tool", "scenario", "alarm"]
+           "model", "skill", "mcp_tool", "document", "graph", "voice_tool", "scenario", "alarm"]
 
 
 class ToolError(Exception):
@@ -95,6 +95,7 @@ class Tool:
     available: Callable[[], bool] = lambda: True
     timeout: float = 120.0
     thread: Any = None  # util.Worker for sync handlers that need one dedicated thread (COM/UIA)
+    default_action: str = ""  # backwards-compatible action when the model omitted "action"
 
     def schema(self) -> dict:
         props: dict[str, Any] = {"action": {"type": "string", "enum": list(self.actions)}}
@@ -269,7 +270,9 @@ class Registry:
             return Result(f"Ошибка: нет инструмента «{name}». Доступны: {', '.join(self.tools)}", ok=False)
         action = get_str(args, "action").strip().lower()
         if action not in tool.actions:
-            if not action and len(tool.actions) == 1:
+            if not action and tool.default_action in tool.actions:
+                action = tool.default_action
+            elif not action and len(tool.actions) == 1:
                 action = next(iter(tool.actions))
             else:
                 return Result(f"Ошибка: у {name} нет действия «{action}». Доступны: {', '.join(tool.actions)}",
@@ -315,16 +318,17 @@ class Registry:
 
 META_TOOL = "tools"
 PRIORITY = ["computer", "apps", "windows", "files", "system", "island", "alarm", "voice", "memory", "browser",
-            "alice", "shell", "document", "model", "skill", "mcp"]
+            "alice", "shell", "document", "graph", "model", "skill", "mcp"]
 SUMMARY = {
     "computer": "мышь, клавиатура, снимок и распознавание экрана", "windows": "окна и их элементы: кнопки, поля, меню",
     "apps": "запуск и закрытие программ, открытие файлов и ссылок", "files": "файлы и папки",
-    "document": "чтение PDF, DOCX, XLSX, PPTX", "shell": "команды PowerShell", "browser": "свой браузер: сайты, формы, вход",
+    "document": "чтение и правка PDF/DOCX/XLSX/PPTX/ODF, конвертация PDF↔DOCX", "shell": "команды PowerShell", "browser": "свой браузер: сайты, формы, вход",
     "memory": "долговременная память о пользователе",
     "system": "громкость, яркость, питание, буфер обмена, Wi-Fi, Bluetooth, параметры Windows",
     "island": "карточки и таймеры на острове", "alarm": "будильники с пробуждением компьютера, перевод в сон и гибернацию", "voice": "голос Эйдоса: выбор голоса и скорости речи", "model": "модели, ключи и лимиты API", "skill": "навыки-инструкции",
     "mcp": "внешние MCP-серверы",
     "alice": "Алиса Яндекса: спросить и получить ответ",
+    "graph": "граф workspace: структура скриптов, библиотек и проектов агента",
 }
 # Lower-case stems (ё written as е) that make a tool part of the step even when it does not fit the budget.
 SHORT_HINT = 4
@@ -354,6 +358,7 @@ HINTS: dict[str, tuple[str, ...]] = {
     "files": ("файл", "папк", "рабочий стол", "рабочем столе", "загрузки", "сохрани", "переименуй", "удали",
               "скопируй", "перемести", ".txt", ".docx", ".pdf", ".xlsx", "file", "folder"),
     "document": ("документ", "pdf", "docx", "xlsx", "pptx", "таблиц", "презентаци"),
+    "graph": ("граф", "graphify", "зависимост", "связ", "архитектур", "graph"),
     "shell": ("команд", "powershell", "терминал", "консол", "cmd", "скрипт", "winget", "pip ", "git ", "python", "реестр"),
     "browser": ("браузер", "сайт", "страниц", "вкладк", "войди", "логин", "авториз", "ссылк", "youtube", "ютуб", "http",
                 "browser"),

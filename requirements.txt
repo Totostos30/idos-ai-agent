@@ -20,6 +20,11 @@ playwright>=1.45
 # документы, QR, OCR
 pypdf>=4
 python-docx>=1.1
+openpyxl>=3.1
+python-pptx>=1.0
+odfpy>=1.4
+reportlab>=4.2
+pdf2docx>=0.5.8
 markitdown>=0.0.1
 pyzbar>=0.1.9
 opencv-python-headless>=4.9
