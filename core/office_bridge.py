@@ -24,7 +24,8 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import config
+from . import bus, config
+from .office_log import OfficeTestLog
 
 log = logging.getLogger("idos.office")
 ASK_TIMEOUT = 300
@@ -54,6 +55,8 @@ class OfficeBridge:
         self.running = False
         self._lock = threading.Lock()
         self.active: OfficeSession | None = None
+        self.test_log = OfficeTestLog()
+        self._unsubscribe: list[Any] = []
 
     def current(self) -> OfficeSession | None:
         with self._lock:
@@ -78,6 +81,7 @@ class OfficeBridge:
                 ops[:] = [item for item in ops if item != op]
             if op not in ops:
                 ops.append(op)
+                self.test_log.write("office.queue", op)
             if not self.active.live:
                 return
             event = threading.Event()
@@ -109,6 +113,8 @@ class OfficeBridge:
             if isinstance(payload.get("context"), dict):
                 self.active.context = payload["context"]
             event = self.active.events.get(op_id)
+            self.test_log.write("office.result", {"id": op_id, "ok": payload.get("ok", True),
+                                                  "error": payload.get("error", "")})
         if event is not None:
             event.set()
 
@@ -139,7 +145,10 @@ class OfficeBridge:
         self.thread = threading.Thread(target=self.httpd.serve_forever, name="office-bridge", daemon=True)
         self.thread.start()
         self.running = True
-        log.info("Office add-in bridge on https://localhost:%s", self.port)
+        # Test log: only events emitted while an Office ask is in flight.
+        for name in ("agent.step", "agent.message", "agent.tool_result"):
+            self._unsubscribe.append(bus.on(name, lambda data, name=name: self.test_log.write(name, data)))
+        log.info("Office add-in bridge on https://localhost:%s (test log: %s)", self.port, self.test_log.path)
 
     def ask(self, payload: dict) -> dict:
         prompt = str((payload or {}).get("prompt") or "").strip()
@@ -176,6 +185,7 @@ class OfficeBridge:
                   "Текст ответа пользователю пиши обычным сообщением.\n")
         text = prefix + (("Выделение/контекст:\n" + selection + "\n\n") if selection else "")
         text += (("Структура документа (JSON):\n" + outline + "\n\n") if outline else "") + prompt
+        self.test_log.start(prompt, dict(ctx), kind)
         try:
             future = asyncio.run_coroutine_threadsafe(
                 self.app.agent.ask_wait(text, source="office"), self.loop)
@@ -186,14 +196,26 @@ class OfficeBridge:
                     answer = "Эйдос сейчас занят другой задачей. Дождитесь ответа в основном окне и повторите."
                 else:
                     answer = "Эйдос закончил без текстового ответа."
-            return {"ok": bool((result or {}).get("ok", True)), "text": answer,
-                    "operations": session.ops, "run_id": (result or {}).get("run_id", "")}
+            ok = bool((result or {}).get("ok", True))
+            self.test_log.finish(answer, session.ops, ok)
+            return {"ok": ok, "text": answer, "operations": session.ops,
+                    "run_id": (result or {}).get("run_id", "")}
+        except Exception as exc:
+            self.test_log.write("run_error", {"error": str(exc)})
+            self.test_log.finish("", session.ops, False)
+            raise
         finally:
             with self._lock:
                 if self.active is session:
                     self.active = None
 
     def stop(self) -> None:
+        for unsubscribe in self._unsubscribe:
+            try:
+                unsubscribe()
+            except Exception:  # noqa: BLE001
+                pass
+        self._unsubscribe.clear()
         if not self.running or self.httpd is None:
             return
         self.running = False

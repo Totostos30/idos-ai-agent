@@ -612,6 +612,8 @@ class Agent:
                 text += "\n" + seen
         bus.emit("agent.step", {**step, "status": "ok" if result.ok else "error", "preview": clip(result.text, 280),
                                 "image": result.image, "ms": took})
+        bus.emit("agent.tool_result", {"run": run.id, "name": name, "action": acted,
+                                       "ok": result.ok, "text": result.text, "data": result.data})
         run.actions.append(f"{name}.{action} {short_args(args, 60)} → {'ok' if result.ok else 'ошибка'}".replace("  ", " "))
         try:
             self.db.log_action(run.chat_id, f"{name}.{action}", args, result.text, result.ok)
