@@ -32,7 +32,9 @@ def register(reg: Any, app: Any) -> None:
 
     reg.add(Tool(
         "word_review",
-        "Word: добавить комментарий, включить/выключить режим правок.",
+        "Рецензирование Word. comment — добавить комментарий к выделению (текст комментария в text); "
+        "track_changes — включить/выключить режим правок (mode=TrackAll/Off). Это не изменение текста: "
+        "для текста используй word.",
         {"comment": A("Добавляю комментарий Word"), "track_changes": A("Меняю режим правок Word")},
         {"text": S("текст комментария"), "target": S("locator"), "mode": S("TrackAll/Off")},
         handler, available=available, timeout=30))

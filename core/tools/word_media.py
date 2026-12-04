@@ -71,7 +71,10 @@ def register(reg: Any, app: Any) -> None:
 
     reg.add(Tool(
         "word_media",
-        "Word: вставить изображение из agent-workspace/base64, диаграмму-картинку bar/line/pie, текстовый блок.",
+        "Медиа в открытом Word. image — вставить PNG/JPG из agent-workspace (path) или base64; "
+        "chart — диаграмма-картинка bar/line/pie по labels/values (это изображение, не нативный объект "
+        "Word); textbox — плавающий текстовый блок (desktop Word; на других платформах может быть "
+        "недоступен). Для обычного абзаца с подписью используй word paragraph.",
         {"image": A("Вставляю изображение в Word"), "chart": A("Вставляю диаграмму в Word"),
          "textbox": A("Вставляю текстовый блок Word")},
         {"path": S("путь в agent-workspace"), "data": S("base64"), "target": S("locator"),

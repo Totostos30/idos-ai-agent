@@ -34,7 +34,9 @@ def register(reg: Any, app: Any) -> None:
 
     reg.add(Tool(
         "word_layout",
-        "Word: колонтитул, разрыв страницы, разрыв секции.",
+        "Структура страницы Word. header_footer — заменить текст основного/первого/чётного колонтитула; "
+        "page_break — начать новую страницу; section_break — новый раздел (для разных колонтитулов/полей). "
+        "Не используй для простого абзаца — это word paragraph.",
         {"header_footer": A("Меняю колонтитул Word"), "page_break": A("Вставляю разрыв страницы"),
          "section_break": A("Вставляю разрыв секции")},
         {"part": S("header/footer"), "type": S("Primary/FirstPage/EvenPages"), "text": S("текст"),

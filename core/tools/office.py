@@ -112,13 +112,18 @@ def register(reg: Any, app: Any) -> None:
 
     reg.add(Tool(
         "office",
-        "Открытый документ Word/Excel/PowerPoint. Для правок используй только этот инструмент: "
-        "replace_selection/insert/set_cell/add_slide_text. Никаких computer/windows/скриншотов.",
-        {"read": A("Читаю контекст Office", "read"), "apply": A("Применяю операции Office"),
+        "Открытый документ Office через боковую панель. read — вернуть контекст панели; "
+        "apply — выполнить пакет операций (нужен для нескольких зависимых действий: создать таблицу, "
+        "заполнить её и оформить в одном Word.run; для одной правки используй word/word_table); "
+        "replace_selection/insert — текст, set_cell — Excel, add_slide_text — PowerPoint. "
+        "Не используй computer, windows, OCR или скриншоты для правки Office.",
+        {"read": A("Читаю контекст Office", "read"), "apply": A("Применяю пакет операций Office"),
          "replace_selection": A("Заменяю выделение в Office"),
          "insert": A("Вставляю текст в Office"),
          "set_cell": A("Пишу в ячейку {cell}"),
          "add_slide_text": A("Добавляю текст на слайд")},
         {"text": S("текст"), "cell": S("ячейка Excel, напр. A1"), "value": S("значение ячейки"),
-         "ops": S("JSON-массив операций Office")},
+         "ops": S("JSON-массив операций. Пример: [{\"op\":\"create_table\",\"rows\":2,\"cols\":2},"
+                 "{\"op\":\"table_set_cell\",\"table\":\"last_table\",\"row\":0,\"col\":0,\"text\":\"A\"}]. "
+                 "Порядок операций сохраняется.")},
         handler, available=available, timeout=30))

@@ -69,7 +69,11 @@ def register(reg: Any, app: Any) -> None:
 
     reg.add(Tool(
         "word",
-        "Правка открытого Word: текст, абзацы, шрифт, выравнивание, стиль, поиск/выделение, OOXML.",
+        "Изменение текста и оформления открытого Word. replace/insert/paragraph/delete/clear — текст; "
+        "format_text — шрифт, размер, цвет, bold/italic/underline, highlight; format_paragraph — "
+        "выравнивание, отступы, интервалы, keepTogether; style — встроенный стиль; search_select/"
+        "search_highlight — найти и перейти; ooxml — только fallback для того, чего нет в Word API "
+        "(сложные поля, границы, фигуры). Для таблиц используй word_table, для картинок — word_media.",
         {"replace": A("Заменяю текст Word"), "insert": A("Вставляю текст Word"),
          "paragraph": A("Вставляю абзац Word"), "delete": A("Удаляю выделение Word"),
          "clear": A("Очищаю выделение Word"), "format_text": A("Форматирую текст Word"),

@@ -110,7 +110,12 @@ def register(reg: Any, app: Any) -> None:
 
     reg.add(Tool(
         "word_read",
-        "Чтение открытого Word: выделение, шрифт/абзац, outline, абзацы, таблицы, строки/столбцы, поиск, соседи.",
+        "Только чтение открытого Word, без изменения документа. Используй ПЕРЕД правкой, если нужно "
+        "понять выделение, формат, структуру или таблицу: selection — текст/шрифт/абзац; formatting — "
+        "цвет, размер, bold/italic, отступы; outline/paragraphs — абзацы и стили; tables/table/table_row/"
+        "table_column — значения таблиц; search — найти текст с контекстом; neighbors — соседние абзацы; "
+        "select/highlight — перейти к диапазону. Для правки используй word, word_table, word_media, "
+        "word_layout или word_review.",
         {"selection": A("Читаю выделение Word", "read"), "formatting": A("Читаю форматирование Word", "read"),
          "outline": A("Смотрю структуру Word", "read"), "paragraphs": A("Читаю абзацы Word", "read"),
          "paragraph": A("Читаю абзац {index}", "read"), "tables": A("Читаю таблицы Word", "read"),
