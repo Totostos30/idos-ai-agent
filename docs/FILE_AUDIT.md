@@ -165,7 +165,7 @@
 | `docs/LONG_TERM_PLANS.md` | 165 | IDOS — долгосрочные планы и улучшения |
 | `scripts/Build-Release.ps1` | 76 | сборка переносимого релиза: тесты → Vite → exe → zip |
 | `scripts/Setup.ps1` | 38 | установка окружения: venv, pip, npm, Playwright, ffmpeg |
-| `scripts/Start-IDOS.ps1` | 15 | запуск локального STT и оболочки Tauri |
+| `scripts/Start-IDOS.ps1` | 22 | запуск локального STT и оболочки Tauri |
 | `scripts/Start-STT.ps1` | 10 | запуск локального GigaSTT на 127.0.0.1:9876 |
 | `scripts/Update-IDOS.ps1` | 59 | обновление из скачанного архива без ручной распаковки |
 | `scripts/verify_alice_live.py` | 111 | Живая проверка Алисы — единственного поиска IDOS (без сети, кроме самой Алисы). |
