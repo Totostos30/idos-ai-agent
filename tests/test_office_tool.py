@@ -77,6 +77,22 @@ class OfficeBridgeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["operations"], [{"op": "replace_selection", "text": "Привет"}])
         self.assertIsNone(bridge.current())
 
+    async def test_insert_then_replace_does_not_duplicate_text(self):
+        class Agent:
+            async def ask_wait(self, text, **kwargs):
+                bridge.queue({"op": "insert_after", "text": "Привет"})
+                bridge.queue({"op": "replace_selection", "text": "Привет"})
+                return {"ok": True, "text": "Готово", "run_id": "r2"}
+
+        app = SimpleNamespace(agent=Agent())
+        bridge = OfficeBridge(app)
+        app.office_bridge = bridge
+        result = await asyncio.to_thread(bridge.ask, {
+            "prompt": "Напиши Привет",
+            "context": {"kind": "Word", "text": ""},
+        })
+        self.assertEqual(result["operations"], [{"op": "replace_selection", "text": "Привет"}])
+
 
 if __name__ == "__main__":
     unittest.main()

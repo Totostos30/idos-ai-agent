@@ -61,7 +61,20 @@ class OfficeBridge:
         with self._lock:
             if self.active is None:
                 raise RuntimeError("нет активной сессии Office")
-            self.active.ops.append(dict(operation))
+            op = dict(operation)
+            ops = self.active.ops
+            # The model sometimes asks to insert and then replace the same
+            # selection in one run; applying both produced "ПриветПривет".
+            # A later replace wins over earlier selection edits.
+            if op.get("op") == "replace_selection":
+                ops[:] = [item for item in ops if item.get("op") not in ("replace_selection", "insert_after")]
+            elif op.get("op") == "set_cell":
+                ops[:] = [item for item in ops
+                          if not (item.get("op") == "set_cell" and item.get("cell") == op.get("cell"))]
+            elif op.get("op") == "add_slide_text":
+                ops[:] = [item for item in ops if item != op]
+            if op not in ops:
+                ops.append(op)
 
     def start(self) -> None:
         if not config.OFFICE_CERT.is_file() or not config.OFFICE_KEY.is_file():
