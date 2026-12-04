@@ -1387,7 +1387,6 @@ function render() {
   const themeAccent = cssColor(getComputedStyle(document.documentElement).getPropertyValue("--accent"))
     || cssColor(S.media.active ? S.media.accent : "");
   root.style.setProperty("--accent", mediaAccent || themeAccent || "#7c8cff");
-  root.style.setProperty("--lip-width", `${Math.max(1, isl.offsetWidth)}px`);
   root.classList.toggle("through", !!S.cfg.island.through_mode && (m === "idle" || m === "music" || m === "timer" || m === "rec"));
   const focusedValue = m === "bar" ? null : undefined;
   let content = (VIEWS[m] || VIEWS.idle)().filter(Boolean);
@@ -1464,6 +1463,9 @@ function render() {
     isl.style.transition = prevTransition;
     root.style.setProperty("--lip-width", total + "px");
   } else if (m!=="panel"&&isl.style.width) isl.style.width = "";
+  // Ширина полоски — только после сброса ширины панели: иначе Esc оставлял
+  // полоску шириной раскрытого островка (560px) и она накрывала titlebar окна.
+  root.style.setProperty("--lip-width", `${Math.max(1, isl.offsetWidth)}px`);
   renderCards();
   scheduleHit();
   if (S.quietUntil && Date.now() < S.quietUntil) S.quietDone = true;
@@ -1480,6 +1482,9 @@ function scheduleHit() {
     const r = isl.getBoundingClientRect();
     if (root.classList.contains("through")) { invoke("set_hit_region", { x: 0, y: 0, width: 0, height: 0 }); return; }
     if (root.classList.contains("hidden")) {
+      // После Esc ширина уже сброшена, но transition панели может ещё отдавать
+      // старую ширину первому кадру. Фиксируем полоску по фактическому островку.
+      root.style.setProperty("--lip-width", `${Math.max(1, isl.offsetWidth)}px`);
       // Карточки при скрытом острове всплывают рядом с полоской, а не там, где стояли
       // бы под раскрытой капсулой: до .cards в потоке 6(margin)+H(остров)-3+64(canvas),
       // целевая высота 14px — сразу под 12px-полоской. Возврат на место — по CSS-переходу.
@@ -1731,7 +1736,10 @@ export function mountIsland() {
     },1000);
   };
   const halo=el('div',{class:'island-halo',onclick:()=>isl.click()});root.prepend(halo);
-  for(const node of [isl,halo,lip]){node.addEventListener('mouseenter',enter);node.addEventListener('mouseleave',leave);}
+  // В Tauri наведением/уходом управляет Rust hit-loop (dwell 1 с, клик по полоске).
+  // Если окно принимает мышь на полоске ради клика, DOM mouseenter не должен
+  // раскрывать островок раньше dwell — иначе полоска «прыгает» от простого наведения.
+  if (!inTauri) for(const node of [isl,halo,lip]){node.addEventListener('mouseenter',enter);node.addEventListener('mouseleave',leave);}
   document.body.append(root);
   new ResizeObserver(scheduleHit).observe(isl);
   new ResizeObserver(scheduleHit).observe(cardsBox);

@@ -280,7 +280,8 @@ fn release_input(app: &AppHandle, window: &WebviewWindow) {
 
 /// Следим за курсором: над формой острова окно принимает мышь, вне её — пропускает клики насквозь.
 fn hit_loop(app: AppHandle) {
-    let mut previous: Option<bool> = None;
+    let mut previous_inside: Option<bool> = None;
+    let mut previous_accept: Option<bool> = None;
     let mut last_cursor = (f64::NAN, f64::NAN);
     let mut strip_hover_started: Option<Instant> = None;
     let mut strip_click_revealed = false;
@@ -331,10 +332,17 @@ fn hit_loop(app: AppHandle) {
                 }
             }
         }
-        if previous != Some(inside) {
-            let _ = window.set_ignore_cursor_events(!inside);
+        // Полоска должна принимать мышь ДО клика, иначе mouse-down успевает уйти
+        // в окно Эйдоса под ней (titlebar с data-tauri-drag-region) и начинается
+        // перетаскивание окна. Раскрытие по dwell/клику считаем отдельно.
+        let accept = inside || (strip && raw_inside);
+        if previous_accept != Some(accept) {
+            let _ = window.set_ignore_cursor_events(!accept);
+            previous_accept = Some(accept);
+        }
+        if previous_inside != Some(inside) {
             let _ = window.emit("island-hover", inside);
-            previous = Some(inside);
+            previous_inside = Some(inside);
         }
         // Для хука колеса: текущее состояние «курсор в регионе» без вызовов в его колбэке.
         with_state(&app, |s| s.inside = inside);
