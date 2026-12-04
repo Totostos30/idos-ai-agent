@@ -211,7 +211,7 @@ class Router:
                     continue
                 counters[provider] = counters.get(provider, 0) + 1
                 account_id = f"{provider}:{entry['id']}"
-                label = entry.get("label") or f"{all_providers[provider]['name']} · ключ {counters[provider]}"
+                label = f"{all_providers[provider]['name']} · ключ {counters[provider]}"
                 built[account_id] = Account(account_id, provider, entry["secret"], label, KeyStore.mask(entry["secret"]),
                                             entry.get("source", "file"), bool(entry.get("enabled", True)))
             for provider, info in all_providers.items():

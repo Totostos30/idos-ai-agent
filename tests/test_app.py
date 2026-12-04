@@ -56,8 +56,7 @@ class AppRpcTest(unittest.TestCase):
                 out["custom"] = await rpc.call("router.custom_save", {"data": {
                     "id": "localgw", "name": "Локальный шлюз", "kind": "openai",
                     "base": "http://127.0.0.1:9/v1", "models": ["m1"]}})
-                out["added"] = await rpc.call("keys.add", {"provider": "localgw", "secret": "sk-app-custom-0001",
-                                                          "label": "основной"})
+                out["added"] = await rpc.call("keys.add", {"provider": "localgw", "secret": "sk-app-custom-0001"})
                 out["many"] = await rpc.call("keys.add_many", {"provider": "localgw",
                                                               "text": "sk-app-custom-0002\nsk-app-custom-0003"})
                 out["keys"] = await rpc.call("keys.list", {"provider": "localgw"})

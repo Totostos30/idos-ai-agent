@@ -39,7 +39,7 @@
 | `core/agent.py` | 789 | The agent loop: think -> call tools -> check -> answer (text + voice). |
 | `core/agent_text.py` | 178 | Чистые функции агента: распознавание команд, очистка ответа и подготовка текста для голо |
 | `core/anthropic.py` | 358 | Anthropic Messages API: перевод запросов агента (system, картинки, tool_use/tool_result), SSE и разбор ответов. |
-| `core/api.py` | 733 | Methods the island UI calls over the core WebSocket ({id, method, params} → {id, result  |
+| `core/api.py` | 727 | Methods the island UI calls over the core WebSocket ({id, method, params} → {id, result  |
 | `core/app.py` | 220 | Wires the IDOS core together and runs it. |
 | `core/bus.py` | 109 | In-process event bus. Core modules emit events; the WebSocket server forwards them to th |
 | `core/config.py` | 594 | Paths, settings and runtime info for the IDOS core. |
@@ -63,7 +63,7 @@
 | `core/features/ticker.py` | 80 | Currency ticker for the island: USD/EUR rates from the Central Bank of Russia (cbr-xml-d |
 | `core/features/weather.py` | 458 | Weather for the island with services that work in Russia: Open-Meteo (default, no key),  |
 | `core/hook.py` | 46 | Entry point for coding-agent hooks: `python -m core.hook <source> <event> [--home DIR]`. |
-| `core/keystore.py` | 344 | API keys: data/keys.json (managed from the UI, encrypted at rest with Windows DPAPI) plu |
+| `core/keystore.py` | 341 | API keys: data/keys.json (managed from the UI, encrypted at rest with Windows DPAPI) plu |
 | `core/llm.py` | 361 | HTTP plumbing for OpenAI-compatible APIs: urllib requests, SSE streaming and completion  |
 | `core/mcp.py` | 402 | Minimal MCP client: stdio servers (newline-delimited JSON-RPC 2.0) and Streamable HTTP s |
 | `core/memory.py` | 117 | Long-term memory about the user (SQLite FTS5 with a Python fallback). |
@@ -120,7 +120,7 @@
 | `src-tauri/src/main.rs` | 892 | Эйдос (IDOS) — оболочка Tauri 2. |
 | `src-tauri/tauri.conf.json` | 29 | конфиг Tauri: окна, devUrl, CSP, бандл |
 | `src/app.css` | 729 | Главное окно: тот же визуальный язык, что и у острова: чёрный фон, скругления, мягкие пр |
-| `src/app.js` | 1836 | Главное окно Эйдоса: диалоги, память, ключи и модели, инструменты/скиллы/MCP, настройки. |
+| `src/app.js` | 1834 | Главное окно Эйдоса: диалоги, память, ключи и модели, инструменты/скиллы/MCP, настройки. |
 | `src/fluid.js` | 312 | Жидкий край острова в духе Island: капсула «из феррожидкости». |
 | `src/icons.js` | 92 | Monoline SVG-иконки (гайдбук §3): сетка 24, stroke 1.7, currentColor, без эмодзи. |
 | `src/island-actions.js` | 37 | Small state transitions shared by the island and regression tests. |
@@ -187,7 +187,7 @@
 | `tests/test_alarm.py` | 653 | Полная переработка тестов будильника: базовая логика + регрессии на прошлые баги. |
 | `tests/test_alarm_hibernate.py` | 62 | Гибернация из связки «будильник + гибернация» + отмена хода. |
 | `tests/test_alice.py` | 488 | Инструмент alice: вход, селекторы, капча и постоянный чат на поддельной странице. |
-| `tests/test_app.py` | 162 | The whole core over its real WebSocket: App(demo) + CoreServer + api methods, including  |
+| `tests/test_app.py` | 161 | The whole core over its real WebSocket: App(demo) + CoreServer + api methods, including  |
 | `tests/test_asyncio_noise.py` | 44 | Шум сброшенных соединений: Proactor на Windows не должен засорять лог трассировками. |
 | `tests/test_browser.py` | 215 | Browser tool: helper unit tests plus a full flow in headless Chromium against local page |
 | `tests/test_color_pick.py` | 60 | — |

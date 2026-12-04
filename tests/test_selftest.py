@@ -37,7 +37,7 @@ class SelftestTest(unittest.TestCase):
             app = App(demo=True)
             app.settings.set("models.custom_providers", {
                 "gw": {"name": "Шлюз", "base": "http://127.0.0.1:9/v1", "models": ["m1"]}})
-            entry = app.keystore.add("gw", "sk_test_key_self_0001", "тест", extra=("gw",))
+            entry = app.keystore.add("gw", "sk_test_key_self_0001", extra=("gw",))
             app.router.invalidate()
             calls = []
 

@@ -39,7 +39,7 @@ class KeyEncryptionTest(unittest.TestCase):
         self.assertEqual(unprotect_secret(ENC_PREFIX + "not-base64"), "")
 
     def test_file_has_no_plaintext_and_entries_decrypt(self) -> None:
-        item = self.store.add("groq", SECRET, label="тест", extra=("groq",))
+        item = self.store.add("groq", SECRET, extra=("groq",))
         raw = self.path.read_text(encoding="utf-8")
         self.assertNotIn(SECRET, raw)
         self.assertIn(ENC_PREFIX, raw)

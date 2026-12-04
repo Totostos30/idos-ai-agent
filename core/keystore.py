@@ -224,7 +224,7 @@ class KeyStore:
             return len(plain)
 
     def entries(self, provider: str | None = None, extra: tuple[str, ...] = ()) -> list[dict[str, Any]]:
-        """All keys in a stable order: [{id, provider, secret, label, source, enabled}].
+        """All keys in a stable order: [{id, provider, secret, source, enabled}].
 
         ``extra`` lists the user's provider ids (models.custom_providers). Only they are shown:
         there is no built-in provider catalogue, so an unknown id must not leak into the router.
@@ -257,7 +257,7 @@ class KeyStore:
                 if over.get("removed"):
                     seen.discard(secret)  # тот же ключ, добавленный вручную, должен показываться
                     continue
-                out.append({"id": key_id, "provider": name, "secret": secret, "label": over.get("label", ""),
+                out.append({"id": key_id, "provider": name, "secret": secret,
                             "source": "env", "enabled": bool(over.get("enabled", True))})
         for item in data.get("keys", []):
             secret = str(item.get("secret", ""))
@@ -265,12 +265,12 @@ class KeyStore:
                 continue
             seen.add(secret)
             out.append({"id": item.get("id") or "k" + hashlib.sha1(secret.encode()).hexdigest()[:6],
-                        "provider": str(item["provider"]).lower(), "secret": secret, "label": item.get("label", ""),
+                        "provider": str(item["provider"]).lower(), "secret": secret,
                         "source": "file", "enabled": bool(item.get("enabled", True))})
         out.sort(key=lambda e: ordered.index(e["provider"]))
         return [e for e in out if provider is None or e["provider"] == provider]
 
-    def add(self, provider: str, secret: str, label: str = "", extra: tuple[str, ...] = ()) -> dict[str, Any]:
+    def add(self, provider: str, secret: str, extra: tuple[str, ...] = ()) -> dict[str, Any]:
         provider, secret = provider.strip().lower(), secret.strip().strip("'\"")
         known = {str(item).strip().lower() for item in extra if str(item).strip()}
         if provider not in known:
@@ -281,7 +281,7 @@ class KeyStore:
             if any(e["secret"] == secret for e in self.entries(extra=tuple(known))):
                 raise ValueError("такой ключ уже добавлен")
             data = self._load()
-            item = {"id": "k" + uuid.uuid4().hex[:6], "provider": provider, "secret": secret, "label": label.strip(),
+            item = {"id": "k" + uuid.uuid4().hex[:6], "provider": provider, "secret": secret,
                     "enabled": True, "added": time.time()}
             data["keys"].append(item)
             self._save(data)
@@ -339,6 +339,3 @@ class KeyStore:
 
     def set_enabled(self, key_id: str, enabled: bool) -> bool:
         return self._patch(key_id, enabled=bool(enabled))
-
-    def set_label(self, key_id: str, label: str) -> bool:
-        return self._patch(key_id, label=label.strip())

@@ -399,20 +399,18 @@ function accountRow(a, provider) {
 function providerKeyBox(providerId, accounts, provider) {
   const mine = (accounts || []).filter((a) => a.provider === providerId);
   const area = el("textarea", { class: "field mono", rows: 2, placeholder: ("ключи API — по одному на строку") });
-  const label = el("input", { class: "field", placeholder: ("метка (необязательно)") });
   const add = el("button", { class: "btn", onclick: async () => {
     const lines = area.value.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
     if (!lines.length) return;
     const r = lines.length > 1
       ? await core.try("keys.add_many", { provider: providerId, text: lines.join("\n") })
-      : await core.try("keys.add", { provider: providerId, secret: lines[0], label: label.value });
+      : await core.try("keys.add", { provider: providerId, secret: lines[0] });
     if (r && r.error) toast(r.error, "error");
-    else { toast(("Добавлено ключей: ") + lines.length, "ok"); area.value = ""; label.value = ""; }
+    else { toast(("Добавлено ключей: ") + lines.length, "ok"); area.value = ""; }
     renderModels();
   } }, "Добавить ключ");
   return el("div", { class: "keys-block" },
     mine.length ? mine.map((a) => accountRow(a, provider)) : el("div", { class: "mut small" }, ("Ключей пока нет")),
-    el("div", { class: "row2" }, label),
     area,
     el("div", { class: "row2 end" }, add));
 }

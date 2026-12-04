@@ -134,8 +134,8 @@ def build_methods(app) -> dict[str, Callable[..., Any]]:
         return [public_key(e) for e in keys.entries(provider, extra=tuple(router.custom_ids()))]
 
     @method("keys.add")
-    async def keys_add(provider: str, secret: str, label: str = "") -> dict:
-        item = keys.add(provider, secret, label, extra=tuple(router.custom_ids()))
+    async def keys_add(provider: str, secret: str) -> dict:
+        item = keys.add(provider, secret, extra=tuple(router.custom_ids()))
         keys_changed()
         return {**public_key(item), "masked": KeyStore.mask(str(secret).strip())}
 
@@ -156,12 +156,6 @@ def build_methods(app) -> dict[str, Callable[..., Any]]:
     @method("keys.enable")
     async def keys_enable(key_id: str, enabled: bool = True) -> dict:
         ok = keys.set_enabled(key_id, bool(enabled))
-        keys_changed()
-        return {"ok": ok}
-
-    @method("keys.label")
-    async def keys_label(key_id: str, label: str = "") -> dict:
-        ok = keys.set_label(key_id, label)
         keys_changed()
         return {"ok": ok}
 
