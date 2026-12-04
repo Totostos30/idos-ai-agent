@@ -10,6 +10,7 @@ import asyncio
 import logging
 import os
 import signal
+from typing import Any
 
 from . import bus, config
 from .agent import Agent
@@ -105,6 +106,7 @@ class App:
         self.features = load_features(self, features)
         self.agent = Agent(self)
         self.server: CoreServer | None = None
+        self.office_bridge: Any = None
         self.stopping = asyncio.Event()
         self._tasks: set[asyncio.Task] = set()
         self._close_lock = asyncio.Lock()
@@ -131,6 +133,14 @@ class App:
         self.server = CoreServer(host, port, write_runtime=write_runtime)
         self.server.add_methods(build_methods(self))
         await self.server.start()
+        if not self.demo:
+            try:
+                from .office_bridge import OfficeBridge
+
+                self.office_bridge = OfficeBridge(self)
+                self.office_bridge.start()
+            except Exception:  # noqa: BLE001 - the add-in bridge is optional
+                log.warning("Office add-in bridge failed to start", exc_info=True)
         if not self.demo:
             for feature in self.features:
                 try:
@@ -183,6 +193,8 @@ class App:
             steps = [("agent", self.agent.stop), ("tts", self.tts.close), ("stt", self.stt.stop),
                      ("browser", self.browser.close), ("mcp", self.mcp.close)]
             steps += [(type(f).__name__, f.close) for f in self.features if hasattr(f, "close")]
+            if self.office_bridge is not None:
+                steps.append(("office_bridge", self.office_bridge.stop))
             if self.server is not None:
                 steps.append(("server", self.server.stop))
             steps.append(("db", self.db.close))

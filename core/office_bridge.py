@@ -1,0 +1,182 @@
+"""Local HTTPS bridge for the Word/Excel/PowerPoint task pane.
+
+The add-in is a web page, so it cannot call the Python core directly. This
+small server serves the pane and a single token-protected endpoint, then runs
+the request through the normal IDOS agent. It binds to loopback only.
+
+Enable it by running ``scripts/Setup-OfficeAddin.ps1`` once (it creates a
+trusted localhost certificate). Without the certificate the bridge stays off
+and the rest of IDOS works as before.
+"""
+from __future__ import annotations
+
+import asyncio
+import hmac
+import json
+import logging
+import secrets
+import ssl
+import threading
+from http import HTTPStatus
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+from urllib.parse import urlsplit
+
+from . import config
+
+log = logging.getLogger("idos.office")
+ASK_TIMEOUT = 300
+MAX_BODY = 2 * 1024 * 1024
+
+
+class OfficeBridge:
+    def __init__(self, app: Any) -> None:
+        self.app = app
+        self.host = "127.0.0.1"
+        self.port = int(config.OFFICE_PORT)
+        self.token = secrets.token_urlsafe(24)
+        self.loop = asyncio.get_running_loop()
+        self.httpd: ThreadingHTTPServer | None = None
+        self.thread: threading.Thread | None = None
+        self.running = False
+
+    def start(self) -> None:
+        if not config.OFFICE_CERT.is_file() or not config.OFFICE_KEY.is_file():
+            log.info("Office add-in bridge skipped: run scripts/Setup-OfficeAddin.ps1 first")
+            return
+        if not (config.OFFICE_DIR / "taskpane.html").is_file():
+            log.warning("Office add-in bridge: taskpane.html not found")
+            return
+        try:
+            handler = type("Handler", (OfficeHandler,), {"bridge": self})
+            self.httpd = ThreadingHTTPServer((self.host, self.port), lambda *a, **kw: handler(*a,
+                                                                                           directory=str(config.OFFICE_DIR),
+                                                                                           **kw))
+            self.httpd.daemon_threads = True
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(str(config.OFFICE_CERT), str(config.OFFICE_KEY))
+            self.httpd.socket = context.wrap_socket(self.httpd.socket, server_side=True)
+        except OSError as exc:
+            log.warning("Office add-in bridge port %s unavailable: %s", self.port, exc)
+            self.httpd = None
+            return
+        except ssl.SSLError as exc:
+            log.warning("Office add-in certificate failed: %s", exc)
+            self.httpd = None
+            return
+        self.thread = threading.Thread(target=self.httpd.serve_forever, name="office-bridge", daemon=True)
+        self.thread.start()
+        self.running = True
+        log.info("Office add-in bridge on https://localhost:%s", self.port)
+
+    def ask(self, payload: dict) -> dict:
+        prompt = str((payload or {}).get("prompt") or "").strip()
+        if not prompt:
+            raise ValueError("пустой запрос")
+        ctx = (payload or {}).get("context") or {}
+        if not isinstance(ctx, dict):
+            ctx = {}
+        kind = str(ctx.get("kind") or "Office")
+        meta = str(ctx.get("meta") or "")[:300]
+        selection = str(ctx.get("text") or "")[:12000]
+        title = str(ctx.get("title") or kind)[:200]
+        prefix = f"[Открытый документ Office: {title}; {kind}; {meta}]\n"
+        text = prefix + (("Выделение/контекст:\n" + selection + "\n\n") if selection else "") + prompt
+        future = asyncio.run_coroutine_threadsafe(
+            self.app.agent.ask_wait(text, source="office"), self.loop)
+        result = future.result(timeout=ASK_TIMEOUT)
+        answer = str((result or {}).get("text") or "").strip()
+        if not answer:
+            if (result or {}).get("queued"):
+                answer = "Эйдос сейчас занят другой задачей. Дождитесь ответа в основном окне и повторите."
+            else:
+                answer = "Эйдос закончил без текстового ответа."
+        return {"ok": bool((result or {}).get("ok", True)), "text": answer,
+                "run_id": (result or {}).get("run_id", "")}
+
+    def stop(self) -> None:
+        if not self.running or self.httpd is None:
+            return
+        self.running = False
+        try:
+            self.httpd.shutdown()
+            self.httpd.server_close()
+        except Exception:  # noqa: BLE001
+            pass
+        if self.thread is not None:
+            self.thread.join(timeout=3)
+
+
+class OfficeHandler(SimpleHTTPRequestHandler):
+    bridge: OfficeBridge
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+
+    def log_message(self, fmt: str, *args: Any) -> None:
+        log.debug("office http: " + fmt, *args)
+
+    def _json(self, status: int, data: dict) -> None:
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _authorized(self) -> bool:
+        token = self.headers.get("X-IDOS-Office-Token", "")
+        return bool(token) and hmac.compare_digest(token.encode(), self.bridge.token.encode())
+
+    def do_GET(self) -> None:
+        path = urlsplit(self.path).path
+        if path == "/api/health":
+            self._json(200, {"ok": True, "port": self.bridge.port})
+            return
+        if path in ("/", "/taskpane", "/taskpane.html"):
+            page = config.OFFICE_DIR / "taskpane.html"
+            try:
+                html = page.read_text(encoding="utf-8")
+            except OSError:
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            html = html.replace("__IDOS_OFFICE_TOKEN__", self.bridge.token)
+            body = html.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        super().do_GET()
+
+    def do_POST(self) -> None:
+        if urlsplit(self.path).path != "/api/ask":
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        if not self._authorized():
+            self._json(401, {"error": "unauthorized"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0") or "0")
+        except ValueError:
+            length = 0
+        if length <= 0 or length > MAX_BODY:
+            self._json(413, {"error": "bad body size"})
+            return
+        try:
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("JSON object expected")
+        except (ValueError, UnicodeDecodeError) as exc:
+            self._json(400, {"error": str(exc)})
+            return
+        try:
+            self._json(200, self.bridge.ask(payload))
+        except TimeoutError:
+            self._json(504, {"error": "Эйдос не ответил за отведённое время"})
+        except Exception as exc:  # noqa: BLE001 - the pane shows the message
+            log.warning("office ask failed", exc_info=True)
+            self._json(500, {"error": str(exc)})

@@ -13,6 +13,10 @@ __pycache__/
 # Рабочая папка агента: библиотеки, скрипты, проекты, заметки и graphify-граф
 /agent-workspace/
 
+# Локальный сертификат и зависимости надстройки Office
+/office-addin/certs/
+/office-addin/node_modules/
+
 # Пользовательские данные и секреты
 data/
 logs/

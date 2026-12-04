@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="idos-office-token" content="__IDOS_OFFICE_TOKEN__">
+  <title>Эйдос в Office</title>
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <style>
+    :root { color-scheme: light dark; --bg:#11151f; --fg:#eef2ff; --mut:#98a2b3; --line:#2a3342;
+      --soft:#1a2130; --accent:#7c8cff; --ok:#39b980; --err:#ff6b6b; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 "Segoe UI", system-ui, sans-serif; }
+    .head { display:flex; gap:10px; align-items:center; padding:12px 14px; border-bottom:1px solid var(--line);
+      position:sticky; top:0; background:var(--bg); z-index:2; }
+    .head img { width:28px; height:28px; border-radius:8px; }
+    .head b { font-size:14px; }
+    .head .host { margin-left:auto; color:var(--mut); font-size:11px; border:1px solid var(--line);
+      border-radius:100px; padding:2px 8px; }
+    .wrap { padding:12px 14px 20px; display:flex; flex-direction:column; gap:10px; }
+    .ctx { border:1px solid var(--line); border-radius:12px; background:var(--soft); padding:10px; }
+    .ctx .row { display:flex; align-items:center; gap:8px; }
+    .grow { flex:1; }
+    .ctx .title { font-weight:600; font-size:12px; }
+    .ctx .meta { color:var(--mut); font-size:11px; }
+    .ctx .preview { margin-top:6px; color:var(--mut); font-size:11px; white-space:pre-wrap; max-height:90px;
+      overflow:auto; }
+    button { font:inherit; border:1px solid var(--line); background:var(--soft); color:var(--fg);
+      border-radius:9px; padding:6px 10px; cursor:pointer; }
+    button.primary { background:var(--accent); border-color:var(--accent); color:#081020; font-weight:600; }
+    button:disabled { opacity:.45; cursor:default; }
+    .messages { display:flex; flex-direction:column; gap:8px; }
+    .msg { padding:8px 10px; border-radius:11px; white-space:pre-wrap; overflow-wrap:anywhere; }
+    .msg.user { background:var(--soft); align-self:flex-end; max-width:92%; }
+    .msg.assistant { background:#20283a; align-self:flex-start; max-width:100%; }
+    .msg.sys { color:var(--mut); font-size:11px; padding:2px 0; }
+    .composer { display:flex; gap:8px; align-items:flex-end; }
+    textarea { flex:1; resize:vertical; min-height:58px; max-height:150px; background:var(--soft);
+      color:var(--fg); border:1px solid var(--line); border-radius:10px; padding:8px; font:inherit; }
+    .actions { display:flex; flex-wrap:wrap; gap:6px; }
+    .status { color:var(--mut); font-size:11px; min-height:16px; }
+    .status.err { color:var(--err); }
+    .status.ok { color:var(--ok); }
+  </style>
+</head>
+<body>
+  <div class="head">
+    <img src="assets/icon-32.png" alt="">
+    <b>Эйдос</b>
+    <span class="host" id="host">Office</span>
+  </div>
+  <div class="wrap">
+    <div class="ctx">
+      <div class="row">
+        <span class="title" id="ctxTitle">Контекст документа</span>
+        <span class="grow"></span>
+        <button id="refresh" title="Перечитать выделение">Обновить</button>
+      </div>
+      <div class="meta" id="ctxMeta">Читаю выделение…</div>
+      <div class="preview" id="ctxPreview"></div>
+    </div>
+    <div class="messages" id="messages">
+      <div class="msg sys">Выделите текст/ячейки/слайд и спросите Эйдоса. Ответ можно вставить в документ.</div>
+    </div>
+    <div class="composer">
+      <textarea id="prompt" placeholder="Что сделать с документом?"></textarea>
+      <button class="primary" id="send">Спросить</button>
+    </div>
+    <div class="actions">
+      <button id="replace" disabled>Заменить выделение</button>
+      <button id="insert" disabled>Вставить после</button>
+      <button id="addSlide" disabled>Добавить на слайд</button>
+    </div>
+    <div class="status" id="status"></div>
+  </div>
+  <script src="taskpane.js"></script>
+</body>
+</html>
