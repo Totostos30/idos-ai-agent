@@ -1830,6 +1830,14 @@ export function mountIsland() {
     if (m !== "panel" && m !== "bar") return;
     e.preventDefault();
     S.forceTuck = true; S.expanded = false; S.pinned = false;
+    // Esc — действие пользователя, его нельзя глотать 520-мс окном «тишины»
+    // после раскрытия панели: иначе render возвращается раньше, островок
+    // остаётся большим, а Rust продолжает держать want_input — и следующий
+    // клик по titlebar окна Эйдоса превращается в залипший drag.
+    S.quietUntil = 0; S.quietDone = false; S.expandQueued = false;
+    clearTimeout(render.quietFlush);
+    render.wantInput = false;
+    invoke("island_input", { want: false });
     root.classList.add("no-anim");
     render();
     setTimeout(() => root.classList.remove("no-anim"), 150);
