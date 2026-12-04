@@ -124,9 +124,17 @@ class OfficeBridge:
         data = ctx.get("data") if isinstance(ctx.get("data"), dict) else {}
         outline = json.dumps(data, ensure_ascii=False, default=str)[:18000] if data else ""
         prefix = (f"[РЕЖИМ OFFICE] Открыт документ: {title}; {kind}; {meta}.\n"
-                  "В Word используй word_read для чтения и word/word_table/word_media/word_layout/"
-                  "word_review для правок; в Excel/PowerPoint — office. Не используй computer, windows, OCR "
-                  "и скриншоты для редактирования Office. Текст ответа пользователю пиши обычным сообщением.\n")
+                  "Маршрутизация Word:\n"
+                  "- word_read — сначала посмотреть выделение, формат, абзацы, таблицы, найти текст;\n"
+                  "- word — текст, шрифт, цвет, абзацы, стили, поиск/выделение, OOXML;\n"
+                  "- word_table — таблицы: создать, ячейки, строки/столбцы, объединить, стиль;\n"
+                  "- word_media — изображения, диаграммы-картинки, текстовые блоки;\n"
+                  "- word_layout — колонтитулы, разрывы страниц/секций;\n"
+                  "- word_review — комментарии и режим правок;\n"
+                  "- office.apply — только для сложной пачки операций.\n"
+                  "Если в Word не хватает API — используй word ooxml или честно скажи об ограничении. "
+                  "Не используй computer, windows, OCR и скриншоты для правки Office. "
+                  "Текст ответа пользователю пиши обычным сообщением.\n")
         text = prefix + (("Выделение/контекст:\n" + selection + "\n\n") if selection else "")
         text += (("Структура документа (JSON):\n" + outline + "\n\n") if outline else "") + prompt
         try:
