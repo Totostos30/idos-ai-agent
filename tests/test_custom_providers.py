@@ -185,6 +185,10 @@ class CustomProviderConfigTest(unittest.TestCase):
         self.assertEqual(prefixed["auth"]["prefix"], "Bearer ")
         explicit = providers.custom_provider("gw", {"base": "https://gw.example/v1", "auth": {"prefix": "Token "}})
         self.assertEqual((explicit["auth"]["header"], explicit["auth"]["prefix"]), ("Authorization", "Token "))
+        # Регрессия: форма когда-то срезала хвостовой пробел и сохраняла "Bearer",
+        # из-за чего ключ уходил как "Bearer<key>" и провайдер отвечал 401.
+        repaired = providers.custom_provider("gw", {"base": "https://gw.example/v1", "auth": {"prefix": "Bearer"}})
+        self.assertEqual(repaired["auth"]["prefix"], "Bearer ")
 
     def test_name_falls_back_to_id(self):
         info = providers.custom_provider("my-gateway", {"base": "https://gw.example/v1"})

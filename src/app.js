@@ -674,8 +674,10 @@ function customProvidersBox(status, configs) {
     const authHeader = authHeaderInput.value.trim();
     const auth = {};
     if (authHeader) auth.header = authHeader;
-    const authPrefix = authPrefixInput.value.trim();
-    if (authPrefix) auth.prefix = authPrefix;
+    // Не trim(): хвостовой пробел — часть схемы ("Bearer "); иначе ключ
+    // уходил как "Bearer<key>" и провайдер отвечал 401.
+    const authPrefix = authPrefixInput.value.replace(/^\s+/, "");
+    if (authPrefix.trim()) auth.prefix = authPrefix;
     const models = [];
     const seen = new Set();
     for (const row of modelRows) {

@@ -352,6 +352,10 @@ def custom_provider(provider_id: str, config: Any) -> dict[str, Any]:
         prefix = "" if header.lower() in ("x-api-key", "api-key", "x-goog-api-key") else default_prefix
     else:
         prefix = default_prefix
+    # Старые версии формы обрезали хвостовой пробел и сохраняли "Bearer":
+    # заголовок получался "Bearer<key>", провайдер отвечал 401. Чиним при загрузке.
+    if prefix.strip().lower() == "bearer":
+        prefix = "Bearer "
     if not header or any(ch in header for ch in "\r\n:"):
         raise ValueError("авторизация: некорректный заголовок")
     try:

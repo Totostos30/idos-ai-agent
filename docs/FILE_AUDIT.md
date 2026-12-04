@@ -66,7 +66,7 @@
 | `core/mcp.py` | 402 | Minimal MCP client: stdio servers (newline-delimited JSON-RPC 2.0) and Streamable HTTP s |
 | `core/memory.py` | 117 | Long-term memory about the user (SQLite FTS5 with a Python fallback). |
 | `core/prompts.py` | 102 | System prompt and per-turn context. |
-| `core/providers.py` | 440 | Валидация своих провайдеров, модели, reasoning и разбор лимитов (встроенного каталога нет). |
+| `core/providers.py` | 444 | Валидация своих провайдеров, модели, reasoning и разбор лимитов (встроенного каталога нет). |
 | `core/router.py` | 1219 | Model router: many keys per provider, live rate-limit tracking, proactive key switching  |
 | `core/scenario_driver.py` | 629 | Драйвер сценариев: UIA-элементы, окна, пипетка, подсветка и выполнение действий. |
 | `core/scenarios.py` | 1037 | Сценарии: блок-схемы действий, которые Эйдос выполняет сам; обычные шаги не требуют язык |
@@ -118,7 +118,7 @@
 | `src-tauri/src/main.rs` | 899 | Эйдос (IDOS) — оболочка Tauri 2. |
 | `src-tauri/tauri.conf.json` | 29 | конфиг Tauri: окна, devUrl, CSP, бандл |
 | `src/app.css` | 748 | Главное окно: тот же визуальный язык, что и у острова: чёрный фон, скругления, мягкие пр |
-| `src/app.js` | 1837 | Главное окно Эйдоса: диалоги, память, ключи и модели, инструменты/скиллы/MCP, настройки. |
+| `src/app.js` | 1839 | Главное окно Эйдоса: диалоги, память, ключи и модели, инструменты/скиллы/MCP, настройки. |
 | `src/fluid.js` | 312 | Жидкий край острова в духе Island: капсула «из феррожидкости». |
 | `src/icons.js` | 90 | Monoline SVG-иконки (гайдбук §3): сетка 24, stroke 1.7, currentColor, без эмодзи. |
 | `src/island-actions.js` | 37 | Small state transitions shared by the island and regression tests. |
@@ -204,7 +204,7 @@
 | `tests/test_mcp.py` | 151 | MCP client: stdio fake server, Streamable HTTP fake server, the mcp tool. |
 | `tests/test_media_target.py` | 77 | Media commands go to the player the user named, never to whatever Windows considers curr |
 | `tests/test_pages.py` | 50 | Читалка HTML (core/tools/pages.py): заголовок, article/main, списки и описание. |
-| `tests/test_custom_providers.py` | 513 | Свои провайдеры: валидация, Anthropic-адаптер, реестр и ключи (локальный фейк, без сети). |
+| `tests/test_custom_providers.py` | 517 | Свои провайдеры: валидация, Anthropic-адаптер, реестр и ключи (локальный фейк, без сети). |
 | `tests/test_router.py` | 562 | Router tests against a local fake OpenAI-compatible server (no network needed). |
 | `tests/test_scenario_ask.py` | 181 | Блоки «Спросить пользователя» и «Свернуть / закрыть программу», роутинг ответа через аге |
 | `tests/test_scenario_json.py` | 67 | Извлечение JSON из ответа модели для переменных сценария: пояснения и ```-блоки не ломаю |
