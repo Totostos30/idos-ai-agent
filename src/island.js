@@ -1827,7 +1827,9 @@ export function mountIsland() {
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || S.bar.open) return;
     const m = mode();
-    if (m !== "panel" && m !== "bar") return;
+    // Esc закрывает и раскрытую панель, и обычный мини-островок. Командную
+    // строку не трогаем: у её поля ввода свой обработчик Escape.
+    if (m === "bar") return;
     e.preventDefault();
     S.forceTuck = true; S.expanded = false; S.pinned = false;
     // Esc — действие пользователя, его нельзя глотать 520-мс окном «тишины»
