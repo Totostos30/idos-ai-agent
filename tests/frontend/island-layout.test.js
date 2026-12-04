@@ -84,6 +84,4 @@ test('compact now widgets keep readable bounds and omit the separate battery per
  assert.ok(!entries('capsule').some(i=>i.key==='battery_percent'));
  const pos=placements({},'now',['w_clock','w_weather','w_battery']);
  for(const p of Object.values(pos)){assert.equal(p.w,4);assert.equal(p.h,2);assert.equal(p.y,0);}
- const health=placements({visual_layout:{now:{w_health:{w:1,h:1}}}},'now',['w_health']);
- assert.equal(health.w_health.w,6);assert.equal(health.w_health.h,3);
 });

@@ -67,7 +67,6 @@ const S = {
   ticker: {},
   mixer: {},
   notes: [],
-  focus: null,
   sleep: null,
   editMode: "parts",
   capsuleDetail: null,
@@ -76,7 +75,7 @@ const S = {
 const panelScroll=new Map();
 let root, isl, cardsBox, fluid, lip, leaveTimer = null, barTimer = null;
 let clipLoadRequest = 0, clipOpenRequest = 0, barRequest = 0;
-try { S.focus = JSON.parse(localStorage.getItem("idos.focus") || "null"); } catch (e) { /* пусто */ }
+try { localStorage.removeItem("idos.focus"); } catch (e) { /* старый ключ удалённой фокус-сессии */ }
 // автоскрытие: полоска → (навели) капсула → (держишь курсор) большая панель
 let quietSince = Date.now(), tuckTimer = null, peeked = false;
 const mic = new Mic((st) => { S.mic = st; document.querySelectorAll("button.mic").forEach((b) => setMicState(b, st)); if (st.state === "error") pushCard({ title: ("Микрофон"), text: st.text, kind: "error" }); render(); });
@@ -258,17 +257,6 @@ function loadBlock() {
     iconNode("gauge", 13), el("b", {}, st.cpu + "%"), el("i", { class: "sep" }, "·"), el("b", {}, (st.ram ?? "—") + "%"));
 }
 
-function focusBlock() {
-  const f = S.focus;
-  if (!f) return el("button", {class:"cblk",title:("Начать фокус-сессию"),onclick:e=>{e.stopPropagation();toggleFocus();}},iconNode("ring",13),"25:00");
-  const left = f.endsAt ? Math.max(0, f.endsAt - Date.now() / 1000) : (f.left || 0);
-  if (!f.endsAt && !f.left) return null;
-  return el("button", { class: "cblk mono focus " + f.phase,
-    title: (f.phase === "break" ? ("Перерыв") : ("Фокус-сессия")) + " — " + ("пауза/продолжить"),
-    onclick: (e) => { e.stopPropagation(); toggleFocus(); } },
-    iconNode("ring", 13), el("b", {}, fmtTime(left)), el("i", { class: "sub-t" }, f.phase === "break" ? ("перерыв") : ("фокус")));
-}
-
 function eventBlock() {
   const evs = (S.calendar && S.calendar.events) || [];
   const now = Date.now() / 1000;
@@ -338,7 +326,6 @@ const CAPS_BLOCKS = {
   weather: weatherBlock,
   core_status: () => el("span", { class: "chip" + (S.online ? "" : " warn"), title:("Статус ядра") }, S.online ? ("Готов") : ("ядро…")),
   load: loadBlock,
-  focus: focusBlock,
   event: eventBlock,
   downloads: dlBlock,
   ticker: tickerBlock,
@@ -407,7 +394,7 @@ function visualCapsule() {
   };
   return gridRegion(S.cfg.island, "capsule", entries("capsule").filter(item => shown(S.cfg.island, item)).map(({key,label}) => {
     const node=key==="orb"?orb():key==="clock"?clockNode():idleIndicators[key]?.()||CAPS_BLOCKS[key]?.();
-    if(!node||["focus","sleep"].includes(key))return [key,node];
+    if(!node||key==="sleep")return [key,node];
     // Existing buttons keep their direct actions; passive blocks open their controls inside the island.
     // Чипы без содержательного виджета (раскладка, Caps Lock, VPN, статус ядра) просто раскрывают
     // островок — окна-заглушки с одной строкой текста больше нет.
@@ -720,7 +707,7 @@ function savePanelLayout(patch) {
 
 const LAYOUT_LABELS = () => ({
   dots: ("Микрофон · камера · VPN"), battery: ("Значок батареи"),
-  weather: ("Погода"), core_status: ("Статус ядра"), load: ("Загрузка ЦП и ОЗУ"), focus: ("Фокус-сессия"),
+  weather: ("Погода"), core_status: ("Статус ядра"), load: ("Загрузка ЦП и ОЗУ"),
   event: ("Ближайшее событие"), downloads: ("Скачивания"), ticker: ("Курс валют"), sleep: ("Таймер сна"),
   coreinfo: ("Статус модели"),
 });
@@ -957,22 +944,6 @@ function noteWidget() {
     last ? el("div", { class: "sub note-last" }, String(last.text || "")) : null);
 }
 
-function healthWidget() {
-  const H = (S.cfg.island && S.cfg.island.health) || {};
-  const enabled = !!H.enabled;
-  const setHealth = (patch) => saveValues({ "island.health": Object.assign({}, H, patch) });
-  const left = enabled && S.healthAt
-    ? Math.max(0, Math.ceil(((H.interval || 45) * 60000 - (Date.now() - S.healthAt)) / 1000)) : 0;
-  return el("div", { class: "widget health" }, wHead("eye", "Перерывы"),
-    el("div", { class: "row" },
-      el("button", { class: "btn" + (enabled ? " primary" : " ghost"), onclick: () => setHealth({ enabled: !enabled }) },
-        enabled ? ("Включены") : ("Выключены")),
-      el('select',{class:'field health-interval','aria-label':('Интервал перерывов'),onchange:e=>setHealth({interval:Number(e.target.value)})},[20,30,45,60].map(m=>el('option',{value:m,selected:(H.interval||45)===m},m+' '+('мин'))))),
-    el("div", { class: "sub" }, enabled
-      ? (left > 0 ? `Перерыв через ${fmtTime(left)}` : ("Перерыв идёт…"))
-      : ("Островок напомнит встать и размяться")));
-}
-
 // Дескрипторы виджетов панели: ключ, ширина по умолчанию (колонки сетки), построитель.
 function widgetDescriptors() {
   return [
@@ -983,7 +954,6 @@ function widgetDescriptors() {
     { key: "w_downloads", span: 2, make: dlWidget },
     { key: "w_mixer", span: 2, make: mixerWidget },
     { key: "w_note", span: 2, make: noteWidget },
-    { key: "w_health", span: 1, make: healthWidget },
     { key: "w_clock", span: 1, make: () => el("div", { class: "widget" }, el("div", { class: "big mono" }, clockNode()),
       el("div", { class: "sub", "data-tick": "date" }, new Date().toLocaleDateString("ru-RU", { weekday: "long", day: "numeric", month: "long" }))) },
     { key: "w_battery", span: 1, make: () => batInfo() ? el("div", { class: "widget" },
@@ -1678,54 +1648,7 @@ async function reportResult(title, promise, quiet = false) {
   render();
 }
 
-// ------------------------------------------------------------------ фокус-сессия, таймер сна, здоровье
-
-const FOCUS_KEY = "idos.focus";
-function saveFocus() {
-  try { localStorage.setItem(FOCUS_KEY, JSON.stringify(S.focus)); } catch (e) { /* приватный режим */ }
-}
-
-function focusStart(phase) {
-  const mins = phase === "break" ? (S.focus && S.focus.breakMin) || 5 : (S.focus && S.focus.focusMin) || 25;
-  S.focus = Object.assign(S.focus || { focusMin: 25, breakMin: 5 }, { phase, endsAt: Date.now() / 1000 + mins * 60, left: 0 });
-  saveFocus();
-}
-
-// клик по блоку: нет сессии — старт (25 минут), идёт — пауза/продолжить
-function toggleFocus() {
-  const f = S.focus;
-  if (!f) {
-    focusStart("focus");
-    pushCard({ title: ("Фокус-сессия"), text: ("25 минут работы — затем перерыв"), kind: "info", icon: "ring", timeout: 4 });
-    render();
-    return;
-  }
-  if (f.endsAt) { f.left = Math.max(0, f.endsAt - Date.now() / 1000); f.endsAt = 0; }
-  else { f.endsAt = Date.now() / 1000 + (f.left || (f.phase === "break" ? 5 : 25) * 60); f.left = 0; }
-  saveFocus();
-  render();
-}
-
-function focusTick() {
-  const f = S.focus;
-  if (!f || !f.endsAt || f.endsAt - Date.now() / 1000 > 0) return;
-  // карточки смены фаз — те же «напоминания о перерывах»: выключены по умолчанию,
-  // включаются настройкой «Здоровье и фокус» в общих настройках
-  const notify = !!(S.cfg.island && S.cfg.island.health && S.cfg.island.health.enabled);
-  if (f.phase === "focus") {
-    f.phase = "break";
-    f.endsAt = Date.now() / 1000 + (f.breakMin || 5) * 60;
-    if (notify) {
-      pushCard({ title: ("Перерыв"), text: `Фокус-сессия завершена — ${f.breakMin || 5} минут перерыва`, kind: "ok", icon: "ring", timeout: 6 });
-      if (fluid) fluid.bead();
-    }
-  } else {
-    f.phase = "focus";
-    f.endsAt = Date.now() / 1000 + (f.focusMin || 25) * 60;
-    if (notify) pushCard({ title: ("Фокус-сессия"), text: ("Перерыв закончен — за работу"), kind: "info", icon: "ring", timeout: 5 });
-  }
-  saveFocus();
-}
+// ------------------------------------------------------------------ таймер сна
 
 function sleepTick() {
   const sl = S.sleep;
@@ -1733,20 +1656,6 @@ function sleepTick() {
   S.sleep = null;
   core.try("system.power", { action: "sleep" });
   pushCard({ title: ("Таймер сна"), text: ("Перевожу компьютер в сон"), kind: "info", icon: "hourglass", timeout: 5 });
-}
-
-// Здоровье: раз в заданный интервал карточка «перерыв»; островок сам всплывает, если включено.
-function healthTick() {
-  const H = (S.cfg.island && S.cfg.island.health) || {};
-  if (!H.enabled || S.cards.some((c) => c.id === "health-break")) return;
-  if (Date.now() - (S.healthAt || 0) >= (H.interval || 45) * 60000) {
-    S.healthAt = Date.now();
-    pushCard({ id: "health-break", title: ("Пора сделать перерыв"), text: ("Встань и пройдись — глаза отдохнут. 20 секунд смотри вдаль."), kind: "info", icon: "eye", timeout: 30,
-      actions: [{ id: "done", label: ("Готово"), primary: true }] });
-    // Островок НЕ всплывает: карточка живёт под полоской до своего таймаута
-    // или действия «Готово», островок скрывается как обычно.
-    render();
-  }
 }
 
 async function applyConfig(cfg) {
@@ -1785,7 +1694,6 @@ async function applyConfig(cfg) {
 
 export function mountIsland() {
   document.body.classList.add("view-island");
-  S.healthAt = Date.now();
   root = el("div", { class: "stage" });
   isl = el("div", { class: "island", "data-mode": "idle" });
   cardsBox = el("div", { class: "cards" });
@@ -1979,7 +1887,6 @@ export function mountIsland() {
     // будильник мог зазвонить, пока островок был отключён (сон/пробуждение) —
     // разовое событие потеряно, поэтому состояние «звонит» тянем при подключении
     if (astate && !astate.error && astate.firing) alarmCard(astate.firing);
-    S.healthAt = Date.now();
     const indicators=await core.try("status.indicators");if(indicators&&!indicators.error){S.kbd=indicators.keyboard||{};S.privacy=indicators.privacy||{};}
     await applyConfig(cfg && !cfg.error ? cfg : {});
     if (S.coreStarting) {
@@ -2129,16 +2036,14 @@ export function mountIsland() {
   // Часы, таймеры и счётчик записи тикают раз в секунду без лишних перерисовок сложных режимов.
   setInterval(() => {
     const m = mode();
-    const ticking = (S.focus && S.focus.endsAt) || (S.sleep && S.sleep.endsAt);
+    const ticking = S.sleep && S.sleep.endsAt;
     if (m === "idle" || m === "timer" || m === "rec" || m === "agent" || (m === "panel" && S.tab === "now") || ticking) {
-      focusTick();
       sleepTick();
       // Панель «Сейчас» и шаги агента обновляются тиками (tickNow): DOM не пересобирается,
       // и живой элемент скролла не сносится под колесом.
       // idle тоже тикает (часы/дата), а не перерисовывается: полный render() сносил DOM
-      // капсулы каждую секунду и :hover на островке мигал. render() нужен только когда
-      // идёт фокус-сессия (обратный отсчёт в капсуле).
-      if ((m === "panel" && S.tab === "now") || m === "agent" || (m === "idle" && !S.focus)) tickNow();
+      // капсулы каждую секунду и :hover на островке мигал.
+      if ((m === "panel" && S.tab === "now") || m === "agent" || m === "idle") tickNow();
       else render();
       // Раскладка/приватность: страховочный опрос раз в секунду на случай пропущенных
       // событий (обрыв WS, рестарт ядра) — иначе чип раскладки застывает на старом значении.
@@ -2151,7 +2056,6 @@ export function mountIsland() {
         if (changed) render();
       }).catch(() => {});
     }
-    healthTick();
   }, 1000);
   window.addEventListener("focus", render);
   window.addEventListener("resize",render);

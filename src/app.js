@@ -1121,7 +1121,7 @@ async function renderSettings() {
   if (settingsMode === "basic") {
     main.replaceChildren(el("div", { class: "page settings-page" }, header,
       el("div", { class: "settings-overview" },
-        themeBox(cfg), weatherCityBox(cfg), healthBox(cfg)),
+        themeBox(cfg), weatherCityBox(cfg)),
       alarmBox(cfg),
       voiceBox(), islandPartsBox(cfg)));
     return;
@@ -1429,24 +1429,6 @@ function alarmBox(cfg) {
         el("span", { class: "mut small" }, ("0 — играть, пока не остановите"))));
   })();
   return box;
-}
-
-function healthBox(cfg) {
-  const H = (cfg.island && cfg.island.health) || {};
-  const setHealth = async (patch) => {
-    const r = await core.try("settings.update", { values: { "island.health": Object.assign({}, H, patch) } });
-    if (r && r.error) toast(r.error, "error"); else toast(("Сохранено"), "ok");
-  };
-  const sw = el("label", { class: "switch" },
-    el("input", { type: "checkbox", checked: !!H.enabled, onchange: (e) => setHealth({ enabled: e.target.checked }) }), el("i"));
-  const select = el("select", { class: "field", "aria-label": ("Интервал перерывов"), onchange: (e) => setHealth({ interval: Number(e.target.value) }) },
-    [20, 30, 45, 60].map((m) => el("option", { value: m, selected: (H.interval || 45) === m }, m + " " + ("мин"))));
-  return el("section", { class: "box healthbox" },
-    el("h3", {}, el("span", { class: "gr", title: "Ὑγίεια - здоровье" }, "Ὑγίεια ·"), (" Здоровье и фокус")),
-    el("div", { class: "settings-overview" },
-      el("label", { class: "row" }, ("Напоминания о перерывах и фокус-сессиях"), sw),
-      H.enabled ? el("label", { class: "row" }, ("Интервал перерывов"), select) : null,
-      el("div", { class: "mut small" }, ("Выключено по умолчанию"))));
 }
 
 function voiceBox(advanced = false) {

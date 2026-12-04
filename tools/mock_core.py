@@ -26,7 +26,7 @@ def cfg() -> dict:
         "theme": {"preset": "dark", "accent": ""},
         "island": {"parts": {"load": True, "ticker": True, "event": True, "downloads": True, "sleep": True,
                             "w_days": True, "w_agenda": True, "w_sysmon": True, "w_downloads": True,
-                            "w_mixer": True, "w_note": True, "w_health": True},
+                            "w_mixer": True, "w_note": True},
                    "hidden_tabs": [], "hidden_tools": [], "music_pill": "wide",
                    "monitor": 0, "offset_x": 0, "offset_y": 0, "scale": 1,
                    "opacity_collapsed": 1, "opacity_open": 1, "show_in_capture": True,

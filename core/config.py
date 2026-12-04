@@ -105,7 +105,6 @@ DEFAULTS: dict[str, Any] = {
         "opacity_collapsed": 1.0,
         "opacity_open": 0.97,
         "character": "liquid",
-        "health": {"enabled": False, "interval": 45},  # напоминания о перерывах и фокус-сессиях: выключены по умолчанию
         "auto_hide": True,  # если ничего не происходит — уезжает вверх, остаётся полоска
         "auto_hide_delay": 1,  # idle скрывается через 1 секунду; музыка управляется отдельным таймером 3 секунды
         "auto_hide_music": True,  # сохраняется для совместимости; музыка теперь скрывается всегда через 3 секунды
@@ -430,8 +429,44 @@ class Settings:
                 except OSError:
                     pass
                 self._user = {}
+            self._drop_removed_features()
             self._migrate()
             self.data = deep_merge(DEFAULTS, self._user)
+
+    def _drop_removed_features(self) -> None:
+        """Remove settings of deleted island features (health reminders and focus sessions)."""
+        island = self._user.get("island")
+        if not isinstance(island, dict):
+            return
+        changed = "health" in island
+        island.pop("health", None)
+        parts = island.get("parts")
+        if isinstance(parts, dict):
+            for key in ("focus", "w_health"):
+                if key in parts:
+                    parts.pop(key, None)
+                    changed = True
+        panel = island.get("panel_layout")
+        if isinstance(panel, dict):
+            for region in panel.values():
+                if isinstance(region, dict):
+                    for key in ("focus", "w_health"):
+                        if key in region:
+                            region.pop(key, None)
+                            changed = True
+        layout = island.get("visual_layout")
+        if isinstance(layout, dict):
+            for region in layout.values():
+                if isinstance(region, dict):
+                    for key in ("focus", "w_health"):
+                        if key in region:
+                            region.pop(key, None)
+                            changed = True
+        if changed:
+            try:
+                self.save()
+            except OSError:
+                pass
 
     def _migrate(self) -> None:
         """Drop obsolete automatic chains, then remove references to the deleted built-in providers."""

@@ -153,6 +153,28 @@ class SettingsSetTest(unittest.TestCase):
         store.reset("user_name")
         self.assertEqual(store.get("user_name"), config.DEFAULTS["user_name"])
 
+    def test_removed_island_health_and_focus_are_dropped(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = pathlib.Path(tmp.name) / "settings.json"
+        path.write_text(json.dumps({"island": {
+            "health": {"enabled": True, "interval": 20},
+            "parts": {"clock": True, "focus": False, "w_health": True},
+            "panel_layout": {"now": {"w_note": {"x": 0}, "w_health": {"x": 1}}},
+            "visual_layout": {"capsule": {"clock": {"x": 0}, "focus": {"x": 1}},
+                              "now": {"w_note": {"x": 0}, "w_health": {"x": 1}}}}}, ensure_ascii=False),
+            encoding="utf-8")
+        store = config.Settings(path)
+        self.assertIsNone(store.get("island.health"))
+        self.assertEqual(store.get("island.parts"), {"clock": True})
+        self.assertEqual(store.get("island.visual_layout"), {
+            "capsule": {"clock": {"x": 0}}, "now": {"w_note": {"x": 0}}})
+        self.assertEqual(store.get("island.panel_layout"), {"now": {"w_note": {"x": 0}}})
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        self.assertNotIn("health", raw["island"])
+        self.assertNotIn("focus", json.dumps(raw["island"]))
+        self.assertNotIn("w_health", json.dumps(raw["island"]))
+
 
 if __name__ == "__main__":
     unittest.main()

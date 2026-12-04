@@ -42,7 +42,7 @@
 | `core/api.py` | 727 | Methods the island UI calls over the core WebSocket ({id, method, params} → {id, result  |
 | `core/app.py` | 220 | Wires the IDOS core together and runs it. |
 | `core/bus.py` | 109 | In-process event bus. Core modules emit events; the WebSocket server forwards them to th |
-| `core/config.py` | 594 | Paths, settings and runtime info for the IDOS core. |
+| `core/config.py` | 629 | Paths, settings and runtime info for the IDOS core. |
 | `core/db.py` | 143 | SQLite storage (WAL) for chats, memory, clipboard history, notes, reminders and the acti |
 | `core/demo.py` | 79 | Демо-сцены для проверки интерфейса без Windows и ключей: музыка, текст песни, агент, кар |
 | `core/features/__init__.py` | 71 | Island features in the core: clipboard history, notes and reminders, media with lyrics,  |
@@ -120,20 +120,20 @@
 | `src-tauri/src/main.rs` | 892 | Эйдос (IDOS) — оболочка Tauri 2. |
 | `src-tauri/tauri.conf.json` | 29 | конфиг Tauri: окна, devUrl, CSP, бандл |
 | `src/app.css` | 732 | Главное окно: тот же визуальный язык, что и у острова: чёрный фон, скругления, мягкие пр |
-| `src/app.js` | 1835 | Главное окно Эйдоса: диалоги, память, ключи и модели, инструменты/скиллы/MCP, настройки. |
+| `src/app.js` | 1817 | Главное окно Эйдоса: диалоги, память, ключи и модели, инструменты/скиллы/MCP, настройки. |
 | `src/fluid.js` | 312 | Жидкий край острова в духе Island: капсула «из феррожидкости». |
 | `src/icons.js` | 92 | Monoline SVG-иконки (гайдбук §3): сетка 24, stroke 1.7, currentColor, без эмодзи. |
 | `src/island-actions.js` | 37 | Small state transitions shared by the island and regression tests. |
 | `src/island-design.js` | 37 | Only presentation settings travel with a shared design. |
 | `src/island-editor.js` | 366 | визуальный редактор островка (сетка, перетаскивание блоков) |
-| `src/island-layout.js` | 121 | Общая сетка редактора и настоящего островка. Координаты — целые ячейки, зазор всегда 8px |
+| `src/island-layout.js` | 118 | Общая сетка редактора и настоящего островка. Координаты — целые ячейки, зазор всегда 8px |
 | `src/island-motion.js` | 7 | Timer events use epoch milliseconds; persisted snapshots use epoch seconds. |
 | `src/island-panel.js` | 31 | размеры и ресайз раскрытой панели островка |
-| `src/island.css` | 731 | Остров Эйдоса: чёрная «жидкая» капсула в стиле Dynamic Island с пружинными переходами. |
-| `src/island.js` | 2183 | Остров Эйдоса: «живая» капсула сверху экрана, которая перетекает между состояниями: |
+| `src/island.css` | 724 | Остров Эйдоса: чёрная «жидкая» капсула в стиле Dynamic Island с пружинными переходами. |
+| `src/island.js` | 2087 | Остров Эйдоса: «живая» капсула сверху экрана, которая перетекает между состояниями: |
 | `src/main.js` | 16 | Точка входа: один фронтенд на три окна — остров (island), главное окно (main / app) и вы |
 | `src/nous.js` | 247 | Знак Νοῦς (гайдбук §12): морфинг-движок состояний агента. |
-| `src/parts.js` | 126 | Каталог настраиваемых частей островка. Общий для островка (режим «✎ Настроить») и окна н |
+| `src/parts.js` | 123 | Каталог настраиваемых частей островка. Общий для островка (режим «✎ Настроить») и окна н |
 | `src/rpc.js` | 176 | WebSocket-клиент ядра Эйдоса: запросы {id, method, params}, ответы {id, result|error}, с |
 | `src/scenarios.js` | 919 | Конструктор сценариев: блок-схема действий и таблицы входных/runtime-переменных. |
 | `src/select.css` | 6 | body.view-select { margin: 0; height: 100vh; overflow: hidden; background: transparent;  |
@@ -161,7 +161,7 @@
 | `docs/ALICE_SEARCH.md` | 136 | Поиск в интернете: только Алиса |
 | `docs/CUSTOM_PROVIDERS.md` | 288 | Свои провайдеры моделей: OpenAI- и Anthropic-совместимые конечные точки, модели, параметры. |
 | `docs/PROVIDERS_CHECK.md` | 207 | Инструкция по ручной проверке провайдеров: сценарии, визуальный/UX-чеклист, ограничения. |
-| `docs/ISLAND_APPEARANCE.md` | 284 | Появление островка: код, тайминги, замеры, дефекты |
+| `docs/ISLAND_APPEARANCE.md` | 283 | Появление островка: код, тайминги, замеры, дефекты |
 | `docs/LONG_TERM_PLANS.md` | 165 | IDOS — долгосрочные планы и улучшения |
 | `scripts/Build-Release.ps1` | 76 | сборка переносимого релиза: тесты → Vite → exe → zip |
 | `scripts/Setup.ps1` | 38 | установка окружения: venv, pip, npm, Playwright, ffmpeg |
@@ -177,8 +177,8 @@
 | `tests/fake_mcp_server.py` | 51 | Tiny stdio MCP server used by tests/test_mcp.py. |
 | `tests/frontend/fluid.test.js` | 27 | JS-тест фронтенда (node --test) |
 | `tests/frontend/island-actions.test.js` | 101 | JS-тест фронтенда (node --test) |
-| `tests/frontend/island-design.test.js` | 16 | JS-тест фронтенда (node --test) |
-| `tests/frontend/island-layout.test.js` | 90 | JS-тест фронтенда (node --test) |
+| `tests/frontend/island-design.test.js` | 15 | JS-тест фронтенда (node --test) |
+| `tests/frontend/island-layout.test.js` | 87 | JS-тест фронтенда (node --test) |
 | `tests/frontend/island-motion.test.js` | 11 | JS-тест фронтенда (node --test) |
 | `tests/frontend/island-panel.test.js` | 196 | JS-тест фронтенда (node --test) |
 | `tests/frontend/island-regressions.test.js` | 36 | JS-тест фронтенда (node --test) |
@@ -214,7 +214,7 @@
 | `tests/test_scenarios.py` | 384 | Сценарии: хранилище, движок блок-схем, триггеры, быстрый путь агента без модели. |
 | `tests/test_selftest.py` | 75 | Self-test report: environment, keys, voices, GigaSTT and tools — without network. |
 | `tests/test_server_auth.py` | 159 | Authentication and hardening of the local HTTP/WebSocket server. |
-| `tests/test_settings_validation.py` | 159 | Settings write validation and redaction. |
+| `tests/test_settings_validation.py` | 180 | Settings write validation and redaction. |
 | `tests/test_silero_speed.py` | 70 | — |
 | `tests/test_speech_lexicon.py` | 110 | Произношение Silero: единицы, сокращения, аббревиатуры, английские слова, порядковые, сл |
 | `tests/test_stt.py` | 193 | Speech recognition: GigaSTT probe/start (fake server), foreign port detection and the Gr |

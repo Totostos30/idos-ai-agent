@@ -15,7 +15,6 @@ export const PARTS = [
   ["volume_osd", "Индикатор громкости", "Капсула"],
   // дополнительные блоки капсулы — по умолчанию выключены
   ["load", "Загрузка ЦП и ОЗУ", "Капсула"],
-  ["focus", "Фокус-сессия", "Капсула"],
   ["event", "Ближайшее событие", "Капсула"],
   ["downloads", "Скачивания", "Капсула"],
   ["ticker", "Курс валют", "Капсула"],
@@ -48,7 +47,6 @@ export const PARTS = [
   ["w_downloads", "Менеджер загрузок", "Панель: «Сейчас»"],
   ["w_mixer", "Микшер громкости", "Панель: «Сейчас»"],
   ["w_note", "Заметка на лету", "Панель: «Сейчас»"],
-  ["w_health", "Здоровье и перерывы", "Панель: «Сейчас»"],
 
   ["obs", "Управление OBS", "Панель: «Инструменты»"],
 
@@ -74,8 +72,8 @@ export const TOOL_LIST = [
 const LEGACY = { battery: "show_battery", weather: "show_weather", lyrics: "lyrics" };
 
 // новые блоки по умолчанию выключены («По умолчанию все иконки и дополнительные панели отключены»)
-export const DEFAULT_OFF = new Set(["load", "focus", "event", "downloads", "ticker", "sleep", "coreinfo",
-  "w_days", "w_agenda", "w_sysmon", "w_downloads", "w_mixer", "w_note", "w_health", "obs"]);
+export const DEFAULT_OFF = new Set(["load", "event", "downloads", "ticker", "sleep", "coreinfo",
+  "w_days", "w_agenda", "w_sysmon", "w_downloads", "w_mixer", "w_note", "obs"]);
 
 export function partOn(island, key) {
   const I = island || {};
