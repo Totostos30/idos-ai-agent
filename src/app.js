@@ -366,7 +366,9 @@ function confirmClick(btn, action) {
 function accountRow(a, provider) {
   return el("div", { class: "account" + (a.current ? " current" : "") + (a.disabled ? " off" : "") },
     el("div", { class: "row2" },
-      el("b", {}, a.provider), el("span", { class: "mono" }, a.masked || ""), el("span", { class: "mut" }, a.label || ""),
+      el("div", { class: "account-id" },
+        el("b", {}, a.provider), " ", el("span", { class: "mono" }, a.masked || ""), " ",
+        el("span", { class: "mut" }, a.label || "")),
       a.current ? el("span", { class: "tag ok" }, ("активен")) : null,
       a.disabled ? el("span", { class: "tag warn" }, a.disabled_reason || ("отключён")) : null,
       el("span", { class: "mut small", title: a.last_used_at ? new Date(a.last_used_at * 1000).toLocaleString("ru-RU") : "" },

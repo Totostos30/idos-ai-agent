@@ -66,6 +66,11 @@ body.view-app .empty { color: var(--mut); text-align: center; padding: 26px; }
 .item .t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .item .meta { color: var(--mut); font-size: 12px; white-space: nowrap; }
 .account { padding: 8px 10px; border-radius: 14px; margin: 6px 0; background: var(--soft); }
+/* Имя, маска и подпись ключа — один текстовый поток: общая базовая линия,
+   а не три flex-элемента с разными метриками шрифта. */
+.account-id { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Подпись ключа не должна «проваливаться» рядом с жирным именем: тот же оптический вес. */
+.account-id .mut { font-weight: 500; color: color-mix(in srgb, var(--mut) 70%, var(--fg)); }
 .account.current { box-shadow: inset 0 0 0 1px rgba(53, 208, 127, 0.5); }
 .account.off { opacity: 0.6; }
 .bucket { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(72px, .9fr) minmax(120px, 1.5fr) auto; gap: 10px; align-items: center; font-size: 12px; color: var(--mut); padding: 2px 4px; }
