@@ -508,7 +508,27 @@ function customProvidersBox(status, configs) {
     el("option", { value: "openai" }, "OpenAI Chat Completions"),
     el("option", { value: "anthropic" }, "Anthropic Messages"));
   const baseInput = el("input", { class: "field mono", placeholder: "https://gateway.example/v1" });
-  const keyInput = el("input", { class: "field mono", type: "password", placeholder: "ключ API (хранится отдельно от настроек)" });
+  const keyInput = el("input", { class: "field mono", type: "password", autocomplete: "new-password",
+    placeholder: "ключ API (хранится отдельно от настроек)" });
+  const KEY_MASK = "********";
+  let keyStored = false;  // у провайдера уже есть сохранённый ключ
+  let keyMasked = false;  // в поле сейчас декоративная маска, а не новый ключ
+  const keySecret = () => (keyMasked || keyInput.value === KEY_MASK ? "" : keyInput.value.trim());
+  keyInput.addEventListener("focus", () => {
+    if (!keyMasked) return;
+    keyMasked = false;
+    keyInput.value = "";
+    keyInput.type = "password";
+  });
+  keyInput.addEventListener("input", () => { keyMasked = false; });
+  keyInput.addEventListener("blur", () => {
+    // Ничего не ввели — оставляем прежний ключ и снова показываем маску.
+    if (keyStored && !keyInput.value.trim()) {
+      keyMasked = true;
+      keyInput.value = KEY_MASK;
+      keyInput.type = "text";
+    }
+  });
   const authHeaderInput = el("input", { class: "field mono" });
   const authPrefixInput = el("input", { class: "field mono" });
   let modelFilter = "";
@@ -591,7 +611,11 @@ function customProvidersBox(status, configs) {
     kindSelect.value = cfg.kind || "openai";
     syncAuthHints();
     baseInput.value = cfg.base || "";
-    keyInput.value = "";
+    keyStored = !!(editing.id && (known[editing.id]?.has_key ?? cfg.has_key));
+    keyMasked = keyStored;
+    keyInput.value = keyStored ? KEY_MASK : "";
+    keyInput.type = keyStored ? "text" : "password";
+    keyInput.title = keyStored ? ("Ключ уже сохранён. Начните вводить, чтобы заменить, или сохраните без изменений.") : "";
     authHeaderInput.value = (cfg.auth && cfg.auth.header) || "";
     authPrefixInput.value = (cfg.auth && "prefix" in cfg.auth) ? cfg.auth.prefix : "";
     const legacyVision = new Set(Array.isArray(cfg.vision) ? cfg.vision : []);
@@ -736,7 +760,7 @@ function customProvidersBox(status, configs) {
     if (!data.id) { toast(("Укажите id или название провайдера"), "error"); return; }
     const r = await core.try("router.custom_save", { data }, 30000);
     if (!r || r.ok === false) { toast((r && r.error) || ("Не удалось сохранить провайдера"), "error"); return; }
-    const secret = keyInput.value.trim();
+    const secret = keySecret();
     if (secret) {
       const k = await core.try("keys.add_many", { provider: data.id, text: secret }, 30000);
       if (k && k.error) toast(k.error, "error");
@@ -748,7 +772,7 @@ function customProvidersBox(status, configs) {
     const data = collect();
     if (!data || !data.id) { toast(("Укажите id провайдера"), "error"); return; }
     network.textContent = "Запрашиваю список моделей…";
-    const r = await core.try("router.custom_probe", { data, secret: keyInput.value.trim() }, 60000);
+    const r = await core.try("router.custom_probe", { data, secret: keySecret() }, 60000);
     if (!r || r.ok === false) { network.textContent = (r && r.error) || "Не удалось получить модели"; return; }
     const names = Array.isArray(r.models) ? r.models : [];
     const details = Array.isArray(r.details) ? r.details : [];
