@@ -1,5 +1,5 @@
 """System monitor for the island: CPU / RAM / disk percentages, once every couple of seconds (psutil).
-Also exposes system.power for the island's sleep timer (the same action the agent's tool uses)."""
+Also exposes system.power (the same action the agent's tool uses)."""
 from __future__ import annotations
 
 import asyncio

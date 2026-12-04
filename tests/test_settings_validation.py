@@ -38,8 +38,8 @@ class ValidateSettingTest(unittest.TestCase):
         self.assert_rejected("agent.nope", 1)
 
     def test_credential_groups_are_rejected(self):
-        self.assert_rejected("integrations", {"obs": {}})
-        self.assert_rejected("integrations.obs.password", "secret")
+        self.assert_rejected("integrations", {"vpn_ip_lookup": True})
+        self.assert_rejected("integrations.vpn_ip_lookup", "yes")
         self.assert_rejected("keys", [])
 
     # ---------------------------------------------------------------- types
@@ -87,19 +87,15 @@ class ValidateSettingTest(unittest.TestCase):
 
 class RedactTest(unittest.TestCase):
     def test_credential_leaves_are_masked(self):
-        out = config.redact({"weather": {"yandex_key": "sk-real", "city": "Казань"},
-                             "integrations": {"obs": {"password": "pw", "port": 4455}}})
+        out = config.redact({"weather": {"yandex_key": "sk-real", "city": "Казань"}})
         self.assertEqual(out["weather"]["yandex_key"], "•••")
         self.assertEqual(out["weather"]["city"], "Казань")
-        self.assertEqual(out["integrations"]["obs"]["password"], "•••")
-        self.assertEqual(out["integrations"]["obs"]["port"], 4455)
 
     def test_empty_values_are_left_alone(self):
         self.assertEqual(config.redact({"weather": {"yandex_key": ""}})["weather"]["yandex_key"], "")
 
     def test_redact_value_uses_the_key_path(self):
         self.assertEqual(config.redact_value("weather.yandex_key", "sk-real"), "•••")
-        self.assertEqual(config.redact_value("integrations.obs.password", "pw"), "•••")
         self.assertEqual(config.redact_value("user_name", "ru"), "ru")
         self.assertEqual(config.redact_value("weather", {"yandex_key": "yk", "city": "Казань"}),
                          {"yandex_key": "•••", "city": "Казань"})
@@ -159,21 +155,29 @@ class SettingsSetTest(unittest.TestCase):
         path = pathlib.Path(tmp.name) / "settings.json"
         path.write_text(json.dumps({"island": {
             "health": {"enabled": True, "interval": 20},
-            "parts": {"clock": True, "focus": False, "w_health": True},
+            "parts": {"clock": True, "focus": False, "w_health": True, "caps": True, "sleep": True,
+                      "ticker": True, "obs": True, "battery_percent": True, "p_eq": True},
+            "layout": {"left": ["clock", "focus"], "right": ["sleep", "ticker"]},
             "panel_layout": {"now": {"w_note": {"x": 0}, "w_health": {"x": 1}}},
-            "visual_layout": {"capsule": {"clock": {"x": 0}, "focus": {"x": 1}},
-                              "now": {"w_note": {"x": 0}, "w_health": {"x": 1}}}}}, ensure_ascii=False),
-            encoding="utf-8")
+            "visual_layout": {"capsule": {"clock": {"x": 0}, "focus": {"x": 1}, "caps": {"x": 2}},
+                              "now": {"w_note": {"x": 0}, "w_health": {"x": 1}, "p_eq": {"x": 2}}}},
+            "integrations": {"obs": {"port": 4455, "password": "x"}, "downloads": True}},
+            ensure_ascii=False), encoding="utf-8")
         store = config.Settings(path)
         self.assertIsNone(store.get("island.health"))
         self.assertEqual(store.get("island.parts"), {"clock": True})
         self.assertEqual(store.get("island.visual_layout"), {
             "capsule": {"clock": {"x": 0}}, "now": {"w_note": {"x": 0}}})
         self.assertEqual(store.get("island.panel_layout"), {"now": {"w_note": {"x": 0}}})
+        self.assertEqual(store.get("island.layout"), {"left": ["clock"], "right": []})
         raw = json.loads(path.read_text(encoding="utf-8"))
         self.assertNotIn("health", raw["island"])
-        self.assertNotIn("focus", json.dumps(raw["island"]))
-        self.assertNotIn("w_health", json.dumps(raw["island"]))
+        self.assertNotIn("caps", raw["island"]["parts"])
+        self.assertNotIn("caps", raw["island"]["visual_layout"]["capsule"])
+        blob = json.dumps(raw, ensure_ascii=False)
+        for gone in ("focus", "w_health", "sleep", "ticker", "obs", "battery_percent", "p_eq"):
+            self.assertNotIn(gone, blob)
+        self.assertNotIn("obs", raw.get("integrations", {}))
 
 
 if __name__ == "__main__":

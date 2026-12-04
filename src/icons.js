@@ -71,7 +71,6 @@ const P = {
   gauge: '<path d="M4.5 14a7.5 7.5 0 0 1 15 0"/><path d="M12 14l3.5-4.5"/><path d="M4.5 14h3M16.5 14h3M12 14h.01"/>',
   chipic: '<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 7V4.5M14 7V4.5M10 19.5V17M14 19.5V17M7 10H4.5M7 14H4.5M19.5 10H17M19.5 14H17"/><rect x="10" y="10" width="4" height="4" rx="1" fill="currentColor" stroke="none"/>',
   calendar: '<rect x="4" y="5" width="16" height="15" rx="2.5"/><path d="M4 9.5h16M8.5 3v4M15.5 3v4"/><circle cx="9" cy="14" r="1.1" fill="currentColor" stroke="none"/><circle cx="13" cy="14" r="1.1" fill="currentColor" stroke="none"/>',
-  dollar: '<path d="M12 3.5v17"/><path d="M15.7 7.1c0-1.7-1.7-2.8-3.7-2.8s-3.7 1-3.7 2.7c0 4.1 7.4 2.3 7.4 6.5 0 1.8-1.7 2.9-3.7 2.9s-3.7-1.1-3.7-2.9"/>',
   mixer: '<path d="M6 17V9M12 17V5.5M18 17v-4"/><path d="M3.5 19.5h17"/><circle cx="6" cy="9" r="1.8" fill="currentColor" stroke="none"/><circle cx="12" cy="5.5" r="1.8" fill="currentColor" stroke="none"/><circle cx="18" cy="13" r="1.8" fill="currentColor" stroke="none"/>',
   eye: '<path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/>',
 };

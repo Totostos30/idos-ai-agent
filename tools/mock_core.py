@@ -24,7 +24,7 @@ NOW = time.time()
 def cfg() -> dict:
     return {
         "theme": {"preset": "dark", "accent": ""},
-        "island": {"parts": {"load": True, "ticker": True, "event": True, "downloads": True, "sleep": True,
+        "island": {"parts": {"load": True, "event": True, "downloads": True,
                             "w_days": True, "w_agenda": True, "w_sysmon": True, "w_downloads": True,
                             "w_mixer": True, "w_note": True},
                    "hidden_tabs": [], "hidden_tools": [], "music_pill": "wide",
@@ -40,7 +40,6 @@ def cfg() -> dict:
         "weather": {"city": "Казань", "units": "metric"},
         "clipboard": {"max_items": 20},
         "memory": {"auto_save": True},
-        "obs": {"host": "localhost", "port": 4455},
         "media": {},
         "security": {"allow_mic": True},
         "browser": {"default": "edge"},
@@ -144,7 +143,7 @@ CLIP_TEXT = {
     "c2": "Казань, ул. Баумана, 44, офис 307 — вход со двора, третий этаж, домофон 44К",
 }
 
-# Новые источники островка: монитор, календарь, загрузки, курс, микшер, заметки.
+# Новые источники островка: монитор, календарь, загрузки, микшер, заметки.
 SYSMON = {"cpu": 37, "ram": 62, "disk": 8, "updated": 0.0}
 CALENDAR = {"configured": True, "events": [
     {"start": NOW + 1500, "end": NOW + 3300, "title": "Планёрка"},
@@ -153,8 +152,6 @@ DOWNLOADS = {"active": [
     {"name": "update.zip", "size": 734003200, "total": 1073741824, "progress": 0.683, "speed": 5242880, "eta": 103, "updated": NOW},
     {"name": "design.fig", "size": 15728640, "total": 0, "progress": None, "speed": 262144, "eta": None, "updated": NOW}],
     "recent": []}
-TICKER = {"rates": {"usd": {"value": 92.4, "prev": 92.1, "diff": 0.3}, "eur": {"value": 99.8, "prev": 100.1, "diff": -0.3}},
-          "updated": NOW, "error": ""}
 MIXER = {"master": 62, "apps": [
     {"pid": 4012, "name": "Yandex.Music.exe", "volume": 40, "mute": False},
     {"pid": 9184, "name": "Discord.exe", "volume": 85, "mute": False},
@@ -304,8 +301,6 @@ def handle(method: str, params: dict):
         return CALENDAR
     if method == "downloads.state":
         return DOWNLOADS
-    if method == "ticker.state":
-        return TICKER
     if method == "mixer.state":
         return MIXER
     if method == "mixer.set":
@@ -333,8 +328,6 @@ def handle(method: str, params: dict):
         return [{"icon": "app", "title": "Блокнот", "subtitle": "запуск"},
                 {"icon": "app", "title": "Калькулятор", "subtitle": "запуск"}]
     if method == "commandbar.run" or method == "capture.color" or method == "capture.screenshot":
-        return {"ok": True}
-    if method == "obs.record" or method == "obs.stream" or method == "obs.set_scene":
         return {"ok": True}
     if method == "voice.stop" or method == "agent.ask" or method == "agent.stop" or method == "agent.confirm":
         return {"ok": True}

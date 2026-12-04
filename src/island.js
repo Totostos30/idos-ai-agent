@@ -14,8 +14,7 @@ import { Fluid } from "./fluid.js";
 import { PARTS, TAB_LIST, TOOL_LIST, partOn, listOn, weatherDestination, partValues, RESET_VALUES, applyValues } from "./parts.js";
 
 // видна ли часть интерфейса (настраивается в панели кнопкой ✎ или в настройках)
-const AUTOMATIC_PARTS = new Set(["music_cover","music_title","music_progress","music_controls","lyrics","agent_steps","agent_stop","reply_text","mic_meter"]);
-const on = (key) => key!=='battery_percent' && (AUTOMATIC_PARTS.has(key) || partOn(S.cfg.island, key));
+const on = (key) => partOn(S.cfg.island, key);
 
 const icon = (name, size = 15) => iconNode(name, size);
 
@@ -41,7 +40,6 @@ const S = {
   timers: new Map(),
   alarms: [],
   rec: { recording: false },
-  obs: {},
   cards: [],
   mic: { state: "idle", level: 0 },
   bar: { open: false, text: "", items: [], sel: 0 },
@@ -64,10 +62,8 @@ const S = {
   sysmon: {},
   calendar: {},
   downloads: {},
-  ticker: {},
   mixer: {},
   notes: [],
-  sleep: null,
   editMode: "parts",
   capsuleDetail: null,
 };
@@ -280,34 +276,6 @@ function dlBlock() {
     el("span", { class: "thin c" }, el("i", { style: { width: Math.round((d.progress || 0) * 100) + "%" } })));
 }
 
-function tickerBlock() {
-  const rates = (S.ticker && S.ticker.rates) || {};
-  const usd = rates.usd, eur = rates.eur;
-  if (!usd && !eur) return el("span",{class:"cblk",title:S.ticker.error||("Курсы пока недоступны")},"$ — · € —");
-  const cell = (r, sym) => el("span", { class: "tk mono" }, sym + " " + (r.value < 1000 ? r.value.toFixed(1) : Math.round(r.value))
-    + (r.diff > 0 ? " ↑" : r.diff < 0 ? " ↓" : ""));
-  return el("span", { class: "cblk", title: `Курс ЦБ на ${new Date((S.ticker.updated || Date.now() / 1000) * 1000).toLocaleDateString("ru-RU")}` },
-    usd ? cell(usd, "$") : null, eur ? cell(eur, "€") : null);
-}
-
-function sleepStart() {
-  S.sleep = { endsAt: Date.now() / 1000 + 30 * 60 };
-  pushCard({ title: ("Таймер сна"), text: ("Компьютер уснёт через 30 минут. Повторный клик по значку отменит."), kind: "info", icon: "hourglass", timeout: 5 });
-  render();
-}
-
-function sleepBlock() {
-  const sl = S.sleep;
-  if (!sl || !sl.endsAt) {
-    return el("button", { class: "cblk dim", title: ("Таймер сна: уснуть через 30 минут"),
-      onclick: (e) => { e.stopPropagation(); sleepStart(); } }, iconNode("hourglass", 13));
-  }
-  const left = Math.max(0, sl.endsAt - Date.now() / 1000);
-  return el("button", { class: "cblk mono", title: ("Отменить сон"),
-    onclick: (e) => { e.stopPropagation(); S.sleep = null; render(); } },
-    iconNode("hourglass", 13), el("b", {}, fmtTime(left)), el("i", { class: "sub-t" }, ("сон")));
-}
-
 function coreinfoBlock() {
   const st = S.status || {};
   const ms = st.model_status || st.model;
@@ -328,8 +296,6 @@ const CAPS_BLOCKS = {
   load: loadBlock,
   event: eventBlock,
   downloads: dlBlock,
-  ticker: tickerBlock,
-  sleep: sleepBlock,
   coreinfo: coreinfoBlock,
 };
 const CAPS_ALL = Object.keys(CAPS_BLOCKS);
@@ -378,8 +344,17 @@ function capsuleDetail() {
   else if(key==="volume_osd")content=[mixerWidget()];
   else if(key==="battery")content=[text(batInfo()?`${batInfo().percent}% · ${(batInfo().charging?"Заряжается":"Работа от батареи")}`:(S.status.battery?.no_battery?"Питание от сети · батарея не обнаружена":"Данные питания пока недоступны")),setting("Вид питания","island-settings")];
   else if(key==="privacy")content=[text([S.privacy.mic?("Микрофон")+": "+(S.privacy.mic_app||("Занят")):("Микрофон свободен"),S.privacy.camera?("Камера")+": "+(S.privacy.camera_app||("Занята")):("Камера свободна")].join(" · ")),el("button",{class:"btn ghost",onclick:()=>core.try("status.mic_mute",{})},("Включить / выключить микрофон"))];
+  else if(key==="vpn"){
+    const vpn=S.status.vpn||{}, ip=S.status.ip||{};
+    content=[text(vpn.on?("VPN: "+(vpn.name||"подключён")):("VPN не подключён")),
+      ip.ip?text("IP: "+ip.ip+(ip.country?(" · "+ip.country):"")):null,
+      el("button",{class:"btn ghost",onclick:async()=>{const r=await core.try("status.refresh");if(r&&!r.error){S.status=r;render();}}},("Обновить")),
+      setting("Настройки","settings")];
+  }
+  else if(key==="core_status")content=[text(S.online?("Ядро подключено"):("Ядро не подключено")),
+    el("button",{class:"btn ghost",onclick:async()=>{const r=await core.try("core.selftest",{full:false},60000);if(r&&!r.error)toastCard("Самопроверка",(r.ok?"Ошибок нет":"Есть ошибки")+` · предупреждений ${r.warnings ?? 0}`);else toastCard("Самопроверка",(r&&r.error)||"Нет ответа");}},("Самопроверка")),
+    setting("Настройки")];
   else if(key==="coreinfo")content=[text(S.router||("Модель пока не выбрана")),setting("Ключи и модели","models")];
-  else if(key==="ticker")content=[text(S.ticker.error||("Курс ЦБ")),tickerBlock(),el("button",{class:"btn ghost",onclick:async e=>{const button=e.currentTarget;button.disabled=true;const r=await core.try("ticker.refresh",{},30000);if(r&&!r.error)S.ticker=r;else toastCard(("Курс валют"),r?.error||("Не удалось обновить"));render();}},("Обновить"))];
   else content=[text(S.online?("Ядро подключено"):("Ядро не подключено")),setting("Настройки")];
   return [el("div",{class:"row"},el("b",{class:"grow"},(title)),el("button",{class:"btn ghost",onclick:()=>{S.capsuleDetail=null;S.pinned=false;S.expanded=false;render();}},("Назад"))),el("div",{class:"panel-body capsule-detail"},...content)];
 }
@@ -387,19 +362,18 @@ function capsuleDetail() {
 function visualCapsule() {
   const idleIndicators={
     privacy:()=>el("span",{class:"cblk",title:S.privacy.mic_app||S.privacy.camera_app||("Микрофон и камера свободны")},iconNode(S.privacy.camera?"eye":"mic",13),S.privacy.mic||S.privacy.camera?("Занят"):null),
-    caps:()=>el("span",{class:"chip caps",title:"Caps Lock"},S.kbd.caps?"⇪":"⇪ —"),
     layout:()=>el("span",{class:"chip lay"},S.kbd.layout||"—"),
     vpn:()=>el("span",{class:"cblk",title:S.status.vpn?.name||("VPN не подключён")},iconNode("shield",14),S.status.vpn?.on?null:"—"),
     volume_osd:()=>el("span",{class:"cblk",title:("Микшер громкости")},iconNode("volume",14),String(S.vol&&Date.now()-S.vol.at<1200?S.vol.v:S.mixer.master??"—"))
   };
   return gridRegion(S.cfg.island, "capsule", entries("capsule").filter(item => shown(S.cfg.island, item)).map(({key,label}) => {
     const node=key==="orb"?orb():key==="clock"?clockNode():idleIndicators[key]?.()||CAPS_BLOCKS[key]?.();
-    if(!node||key==="sleep")return [key,node];
+    if(!node)return [key,node];
     // Existing buttons keep their direct actions; passive blocks open their controls inside the island.
-    // Чипы без содержательного виджета (раскладка, Caps Lock, VPN, статус ядра) просто раскрывают
+    // Чипы без содержательного виджета (раскладка, VPN, статус ядра) просто раскрывают
     // островок — окна-заглушки с одной строкой текста больше нет.
     if(node.tagName==="BUTTON")return [key,node];
-    return [key,el("button",{class:"capsule-action",title:(label),"aria-label":(label),onclick:e=>{e.stopPropagation();if(key==="orb")invoke("show_main",{tab:"chat"});else if(["clock","layout","caps","vpn","core_status"].includes(key))openExpandedIsland();else openCapsuleDetail(key);}},node)];
+    return [key,el("button",{class:"capsule-action",title:(label),"aria-label":(label),onclick:e=>{e.stopPropagation();if(key==="orb")invoke("show_main",{tab:"chat"});else if(["clock","layout"].includes(key))openExpandedIsland();else openCapsuleDetail(key);}},node)];
   }));
 }
 
@@ -535,14 +509,13 @@ function lyricPill() {
   return el("div", { class: "lyric-pill" }, el("span", { class: "sung", key: S.lyric, style: { "--dur": dur + "s" } }, S.lyric));
 }
 
-// Точки микрофона и камеры (клик по микрофону — выключить звук), раскладка, Caps Lock, VPN.
+// Точки микрофона и камеры (клик по микрофону — выключить звук), раскладка, VPN.
 function dots() {
   const out = [];
   const p = S.privacy || {};
   if (on("privacy") && p.mic) out.push(el("button", { class: "dot mic" + (p.mic_muted ? " muted" : ""), title: p.mic_app ? "Микрофон: " + p.mic_app : "Микрофон включён",
     onclick: (e) => { e.stopPropagation(); core.try("status.mic_mute", {}); } }));
   if (on("privacy") && p.camera) out.push(el("span", { class: "dot cam", title: p.camera_app ? "Камера: " + p.camera_app : "Камера включена" }));
-  if (on("caps") && S.kbd.caps) out.push(el("span", { class: "chip caps" }, "⇪"));
   // Чип раскладки виден постоянно и обновляется событием status.keyboard (оно
   // приходит только при реальной смене — ядро сравнивает значения само).
   if (on("layout") && S.kbd.layout) out.push(el("span", { class: "chip lay" }, S.kbd.layout));
@@ -708,7 +681,7 @@ function savePanelLayout(patch) {
 const LAYOUT_LABELS = () => ({
   dots: ("Микрофон · камера · VPN"), battery: ("Значок батареи"),
   weather: ("Погода"), core_status: ("Статус ядра"), load: ("Загрузка ЦП и ОЗУ"),
-  event: ("Ближайшее событие"), downloads: ("Скачивания"), ticker: ("Курс валют"), sleep: ("Таймер сна"),
+  event: ("Ближайшее событие"), downloads: ("Скачивания"),
   coreinfo: ("Статус модели"),
 });
 
@@ -889,9 +862,13 @@ function sysmonWidget() {
 
 function dlWidget() {
   const act = (S.downloads && S.downloads.active) || [];
+  const recent = (S.downloads && S.downloads.recent) || [];
   if (!act.length) {
     return el("div", { class: "widget span2" }, wHead("download", "Загрузки"),
-      el("div", { class: "sub" }, ("Активных загрузок нет")));
+      el("div", { class: "sub" }, ("Активных загрузок нет")),
+      ...recent.slice(0, 3).map((d) => el("div", { class: "dl-row done" },
+        el("span", { class: "t", title: d.name }, d.name),
+        el("span", { class: "mono s" }, d.size_text || ""))));
   }
   return el("div", { class: "widget span2 dl" }, wHead("download", "Загрузки"),
     act.slice(0, 3).map((d) => el("div", { class: "dl-row" },
@@ -912,11 +889,19 @@ function mixerWidget() {
     i.addEventListener("pointerdown", (e) => e.stopPropagation());
     return i;
   };
+  const muteButton = (pid, muted) => el("button", { class: "icon", type: "button",
+    title: muted ? ("Включить звук") : ("Выключить звук"), "aria-label": muted ? ("Включить звук") : ("Выключить звук"),
+    onclick: async () => {
+      const r = await core.try("mixer.set", { pid, mute: !muted });
+      if (r && !r.error && r.state) S.mixer = r.state;
+      render();
+    } }, iconNode(muted ? "volume-x" : "volume", 14));
   const rows = [el("div", { class: "mx-row master" }, iconNode("volume", 14),
-    el("b", { class: "t" }, ("Общая громкость")), slider(st.master ?? 0, (v) => core.try("mixer.set", { pid: 0, volume: v })))];
+    el("b", { class: "t" }, ("Общая громкость")), slider(st.master ?? 0, (v) => core.try("mixer.set", { pid: 0, volume: v })),
+    muteButton(0, st.master_mute))];
   for (const a of (st.apps || []).slice(0, 6)) {
     rows.push(el("div", { class: "mx-row" }, el("span", { class: "t" }, String(a.name || "").replace(/\.exe$/i, "")),
-      slider(a.volume, (v) => core.try("mixer.set", { pid: a.pid, volume: v }))));
+      slider(a.volume, (v) => core.try("mixer.set", { pid: a.pid, volume: v })), muteButton(a.pid, a.mute)));
   }
   return el("div", { class: "widget span2 mixer" }, wHead("mixer", "Микшер громкости"), ...rows);
 }
@@ -1060,9 +1045,9 @@ function panelNow() {
           el("div", { class: "title" }, m.title || ("Без названия")),
           el("div", { class: "artist" }, [m.artist, m.app].filter(Boolean).join(" · "))),
         on("p_lyrics") && S.lyric ? el("div", { class: "lyric", "data-tick": "lyric" }, S.lyric) : null,
-        dur ? el("div", { class: "progress", onclick: (e) => { if (!m.can_seek) return; const r = e.currentTarget.getBoundingClientRect(); core.try("media.control", { action: "seek", position: ((e.clientX - r.left) / r.width) * dur }); } },
+        on("p_progress") && dur ? el("div", { class: "progress", onclick: (e) => { if (!m.can_seek) return; const r = e.currentTarget.getBoundingClientRect(); core.try("media.control", { action: "seek", position: ((e.clientX - r.left) / r.width) * dur }); } },
           el("i", { "data-tick": "prog", style: { width: Math.min(100, (pos / dur) * 100).toFixed(1) + "%" } })) : null,
-        dur ? el("div", { class: "times mono" }, el("span", { "data-tick": "pos" }, fmtTime(pos)), el("span", {}, fmtTime(dur))) : null),
+        on("p_progress") && dur ? el("div", { class: "times mono" }, el("span", { "data-tick": "pos" }, fmtTime(pos)), el("span", {}, fmtTime(dur))) : null),
       el("div", { class: "controls" },
         el("button", { class: "icon", disabled: !m.can_prev, onclick: () => core.try("media.control", { action: "previous" }) }, iconNode("prev", 14)),
         el("button", { class: "icon big", onclick: () => core.try("media.control", { action: "play_pause" }) }, iconNode(m.playing ? "pause" : "play", 16)),
@@ -1098,6 +1083,12 @@ function panelNow() {
     return [gridRegion(S.cfg.island,"now",nodes)];
   }
   if (widgets.children.length) blocks.push(widgets);
+  if (on("p_player") && !S.media.active) blocks.push(el("div", { class: "widget" },
+    wHead("music", "Плеер"), el("div", { class: "sub" }, ("Запустите музыку в любом плеере"))));
+  if (on("p_lyrics") && !S.media.active) blocks.push(el("div", { class: "widget" },
+    wHead("note", "Текст песни"), el("div", { class: "sub" }, ("Текст песни пока недоступен"))));
+  if (on("p_lyrics") && S.media.active && !S.lyric) blocks.push(el("div", { class: "widget" },
+    wHead("note", "Текст песни"), el("div", { class: "sub" }, ("Текст песни пока недоступен"))));
   if (on("p_alarm")) blocks.push(alarmPlaque());
   if (on("p_alarm_days")) blocks.push(alarmDaysPlaque());
   if (!blocks.length) blocks.push(el("div", { class: "empty" }, ("Здесь всё скрыто — нажмите ✎, чтобы вернуть элементы")));
@@ -1122,15 +1113,8 @@ function panelTools() {
   const grid = el("div", { class: "grid" }, TOOL_BUTTONS.filter(([id]) => listOn(S.cfg.island, "tools", id)).map(([, ic, name, fn]) =>
     el("button", { class: "tile", onclick: (e) => { e.stopPropagation(); S.expanded = false; S.pinned = false; render(); fn(); } }, el("span", { class: "ic" }, iconNode(ic, 18)), el("span", {}, (name)))));
   const out = [grid];
-  if (on("obs") && S.obs && S.obs.connected) {
-    out.push(el("div", { class: "row obs" }, el("span", { class: "sub" }, "OBS"),
-      el("button", { class: "btn" + (S.obs.recording ? " danger" : ""), onclick: () => core.try("obs.record", { command: "toggle" }) }, S.obs.recording ? ("Остановить запись") : ("Запись экрана")),
-      el("button", { class: "btn" + (S.obs.streaming ? " danger" : ""), onclick: () => core.try("obs.stream", { command: "toggle" }) }, ("Эфир")),
-      (S.obs.scenes || []).slice(0, 4).map((sc) => el("button", { class: "btn ghost" + (sc === S.obs.scene ? " on" : ""), onclick: () => core.try("obs.set_scene", { name: sc }) }, sc))));
-  }
-  if(on("obs")&&!out[1])out.push(el("button",{class:"widget hint",onclick:()=>invoke("show_main",{tab:"settings"})},wHead("rec","Управление OBS"),el("span",{class:"sub"},("Подключите OBS в настройках интеграций"))));
-  if(S.cfg.island.visual_layout?.tools) return [gridRegion(S.cfg.island,"tools",[
-    ...[...grid.children].map((node,i)=>[visibleTools[i][0],node]),["obs",out[1]]])];
+  if(S.cfg.island.visual_layout?.tools) return [gridRegion(S.cfg.island,"tools",
+    [...grid.children].map((node,i)=>[visibleTools[i][0],node]))];
   return out;
 }
 
@@ -1648,16 +1632,6 @@ async function reportResult(title, promise, quiet = false) {
   render();
 }
 
-// ------------------------------------------------------------------ таймер сна
-
-function sleepTick() {
-  const sl = S.sleep;
-  if (!sl || !sl.endsAt || sl.endsAt - Date.now() / 1000 > 0) return;
-  S.sleep = null;
-  core.try("system.power", { action: "sleep" });
-  pushCard({ title: ("Таймер сна"), text: ("Перевожу компьютер в сон"), kind: "info", icon: "hourglass", timeout: 5 });
-}
-
 async function applyConfig(cfg) {
   S.cfg = Object.assign({ island: {}, hotkeys: {} }, cfg || {});
   S.cfg.island = normalizedIsland(S.cfg.island);
@@ -1865,10 +1839,10 @@ export function mountIsland() {
     S.online = true;
     // S.coreStarting держим true до конца загрузки пачки: все промежуточные рендеры
     // показывают «Ядро запускается», готовые иконки появляются одним плавным кадром.
-    const [cfg, media, status, weather, timers, rec, router, calendar, downloads, ticker, mixer, sysmon, notes, alarms, astate] = await Promise.all([
+    const [cfg, media, status, weather, timers, rec, router, calendar, downloads, mixer, sysmon, notes, alarms, astate] = await Promise.all([
       core.try("settings.get"), core.try("media.state"), core.try("status.state"), core.try("weather.state"),
       core.try("island.timers"), core.try("recorder.state"), core.try("router.status"),
-      core.try("calendar.state"), core.try("downloads.state"), core.try("ticker.state"),
+      core.try("calendar.state"), core.try("downloads.state"),
       core.try("mixer.state"), core.try("sysmon.state"), core.try("notes.list", {}), core.try("alarm.list"),
       core.try("alarm.state")]);
     if (media && !media.error) {S.media=media;loadTrackLyrics();}
@@ -1879,7 +1853,6 @@ export function mountIsland() {
     if (router && !router.error) S.router = router.active_label || router.active || "";
     if (calendar && !calendar.error) S.calendar = calendar;
     if (downloads && !downloads.error) S.downloads = downloads;
-    if (ticker && !ticker.error) S.ticker = ticker;
     if (mixer && !mixer.error) S.mixer = mixer;
     if (sysmon && !sysmon.error) S.sysmon = sysmon;
     if (Array.isArray(notes)) S.notes = notes;
@@ -1998,7 +1971,6 @@ export function mountIsland() {
   core.on("alarm.fired", (a) => { render(); alarmCard(a); });
   core.on("alarm.stopped", (a) => dropCard(`alarm-${a.id}`));
   core.on("recorder.state", (r) => { const was = S.rec.recording; S.rec = r || {}; if (was && !S.rec.recording && S.rec.path) pushCard({ title: ("Запись сохранена"), text: S.rec.path, kind: "ok", icon: "rec" }); render(); });
-  core.on("obs.state", (o) => { S.obs = o || {}; render(); });
   core.on("status.state", (s) => { S.status = s || {}; render(); });
   core.on("status.charging", (s) => {
     S.status = S.status || {};
@@ -2010,7 +1982,12 @@ export function mountIsland() {
   core.on("sysmon.state", (d) => { S.sysmon = d || {}; if (mode() === "idle" || (mode() === "panel" && S.tab === "now")) render(); });
   core.on("calendar.changed", (d) => { S.calendar = d || {}; render(); });
   core.on("downloads.changed", (d) => { S.downloads = Object.assign({}, S.downloads, d); if (mode() === "idle" || (mode() === "panel" && S.tab === "now")) render(); });
-  core.on("ticker.changed", (d) => { S.ticker = d || {}; render(); });
+  core.on("downloads.done", (d) => {
+    if (!d || !d.name) return;
+    S.downloads = Object.assign({}, S.downloads);
+    S.downloads.recent = [d, ...((S.downloads.recent || []).filter((x) => x.name !== d.name))].slice(0, 5);
+    if (mode() === "panel" && S.tab === "now") render();
+  });
   core.on("mixer.changed", (d) => { S.mixer = d || {}; if (mode() === "panel" && S.tab === "now") render(); });
   core.on("notes.changed", (d) => { if (Array.isArray(d && d.items)) S.notes = d.items; if (mode() === "panel" && S.tab === "now") render(); });
   core.on("router.status", (r) => { S.router = (r && (r.active_label || r.active)) || S.router; render(); });
@@ -2036,9 +2013,7 @@ export function mountIsland() {
   // Часы, таймеры и счётчик записи тикают раз в секунду без лишних перерисовок сложных режимов.
   setInterval(() => {
     const m = mode();
-    const ticking = S.sleep && S.sleep.endsAt;
-    if (m === "idle" || m === "timer" || m === "rec" || m === "agent" || (m === "panel" && S.tab === "now") || ticking) {
-      sleepTick();
+    if (m === "idle" || m === "timer" || m === "rec" || m === "agent" || (m === "panel" && S.tab === "now")) {
       // Панель «Сейчас» и шаги агента обновляются тиками (tickNow): DOM не пересобирается,
       // и живой элемент скролла не сносится под колесом.
       // idle тоже тикает (часы/дата), а не перерисовывается: полный render() сносил DOM
@@ -2047,7 +2022,7 @@ export function mountIsland() {
       else render();
       // Раскладка/приватность: страховочный опрос раз в секунду на случай пропущенных
       // событий (обрыв WS, рестарт ядра) — иначе чип раскладки застывает на старом значении.
-      if (on("layout") || on("caps")) core.try("status.indicators", {}, 4000).then((r) => {
+      if (on("layout")) core.try("status.indicators", {}, 4000).then((r) => {
         if (!r || r.error) return;
         const kbd = r.keyboard || {};
         const changed = JSON.stringify(kbd) !== JSON.stringify(S.kbd);

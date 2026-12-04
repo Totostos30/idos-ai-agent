@@ -1,6 +1,6 @@
 """Island features in the core: clipboard history, notes and reminders, media with lyrics, weather, status
 (battery, network, VPN), command bar, capture (screenshots, OCR, QR, colour), screen recorder, downloads, hooks for
-coding agents and OBS.
+coding agents.
 
 Every feature is a small class: optional background work started in `start()`, UI methods from `methods()` and
 `close()`. A feature that cannot load (missing package, wrong OS) is skipped with a logged reason, so the core
@@ -16,7 +16,7 @@ from typing import Any, Callable
 log = logging.getLogger("idos.features")
 
 MODULES = ["clipboard", "notes", "media", "weather", "status", "commandbar", "capture", "recorder", "downloads",
-           "sysmon", "calendar", "ticker", "mixer", "hooks", "obs", "alarm"]
+           "sysmon", "calendar", "mixer", "hooks", "alarm"]
 
 
 class Feature:

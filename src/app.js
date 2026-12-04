@@ -50,6 +50,8 @@ const SETTING_LABELS = {
   "island.music_pill": "Вид музыкальной капсулы", "island.lyrics": "Строка песни", "island.eq_edge": "Эквалайзер на краю",
   "alarm.melody": "Мелодия будильника", "alarm.volume": "Громкость будильника",
   "alarm.repeats": "Повторов мелодии",
+  "timer.melody": "Мелодия таймера", "timer.volume": "Громкость таймера",
+  "timer.repeats": "Повторов мелодии таймера",
   "island.no_activate": "Не перехватывать фокус", "island.open_on_hover": "Раскрывать при наведении",
   "island.hover_delay_ms": "Задержка наведения, мс", "island.edge_open": "Открывать у края",
   "island.show_battery": "Батарея в капсуле", "island.show_weather": "Погода в капсуле", "island.sounds": "Звуки островка",
@@ -67,7 +69,7 @@ const SETTING_LABELS = {
   "capture.record_quality": "Качество записи", "capture.record_format": "Формат записи",
   "capture.record_mic": "Записывать микрофон", "capture.imgbb_key": "Ключ imgbb",
   "notifications.mirror": "Зеркалить уведомления", "notifications.skip_apps": "Пропускать приложения",
-  "integrations.claude_code": "Claude Code", "integrations.codex": "Codex", "integrations.obs": "OBS (настройка)",
+  "integrations.claude_code": "Claude Code", "integrations.codex": "Codex",
   "integrations.vpn_ip_lookup": "Показывать IP VPN", "integrations.downloads": "Следить за загрузками",
   "integrations.calendar_url": "Адрес iCal (Google Календарь)", "integrations.downloads_folder": "Папка загрузок",
   "experimental.alice_profile": "Профиль браузера Алисы", "experimental.alice_headless": "Алиса без окна",
@@ -1023,7 +1025,7 @@ async function renderTools() {
 const SECTION_NAMES = {
   theme: "Тема", island: "Остров", hotkeys: "Горячие клавиши", voice: "Голос", audio: "Звук и микрофон", agent: "Агент",
   models: "Модели", web: "Интернет", capture: "Скриншоты и запись", integrations: "Интеграции", weather: "Погода",
-  clipboard: "Буфер обмена", memory: "Память", mcp: "MCP", obs: "OBS", media: "Музыка", security: "Безопасность",
+  clipboard: "Буфер обмена", memory: "Память", mcp: "MCP", media: "Музыка", security: "Безопасность",
   alarm: "Будильник", experimental: "Экспериментальные",
   browser: "Браузер", alice: "Алиса (Яндекс)",
 };
@@ -1374,8 +1376,9 @@ const GENDER = { "м": "мужской", "ж": "женский" };
 // на экране входа. Обычные настройки — без поиска по расширенному списку.
 function alarmBox(cfg) {
   const cfgA = cfg.alarm || {};
+  const cfgT = cfg.timer || {};
   const box = el("section", { class: "box alarmbox" },
-    el("h3", {}, el("span", { class: "gr", title: "Ὕπνος — бог сна" }, "Ὕπνος ·"), (" Будильник")));
+    el("h3", {}, el("span", { class: "gr", title: "Ὕπνος — бог сна" }, "Ὕπνος ·"), (" Будильник и таймер")));
   const body = el("div", { class: "settings-overview" });
   box.append(body);
   (async () => {
@@ -1390,7 +1393,6 @@ function alarmBox(cfg) {
       const r = await core.try("settings.set", { key, value });
       if (r && r.error) toast(r.error, "error"); else toast(("Сохранено: ") + key, "ok");
     };
-    const current = cfgA.melody || "Alarm01.wav";
     // стандартные мелодии различимы по имени, свои - без расширения
     const niceName = (f) => {
       const base = f.replace(/\.(wav|mp3|wma|m4a)$/i, "");
@@ -1398,11 +1400,14 @@ function alarmBox(cfg) {
       if (m) return { alarm: "Стандартный ", ring: "Звонок ", notify: "Уведомление " }[m[1]] + parseInt(m[2], 10);
       return { chimes: "Перезвон", chord: "Аккорд", ding: "Сигнал" }[base.toLowerCase()] || base;
     };
-    const folder = el("button", { class: "icon square", type: "button", title: ("Открыть папку с мелодиями"),
+    const folder = () => el("button", { class: "icon square", type: "button", title: ("Открыть папку с мелодиями"),
       onclick: () => invoke("open_folder", { path: info.sounds_dir || "" }) }, iconNode("folder", 16));
-    const select = el("select", { class: "field", "aria-label": ("Мелодия будильника") },
-      melodies.map((f) => el("option", { value: f, selected: f === current }, niceName(f))));
-    select.onchange = () => save("alarm.melody", select.value);
+    const melodySelect = (key, current, label) => {
+      const select = el("select", { class: "field", "aria-label": label },
+        melodies.map((f) => el("option", { value: f, selected: f === current }, niceName(f))));
+      select.onchange = () => save(key, select.value);
+      return select;
+    };
     // числовые поля сохраняются по мере ввода (с дебаунсом) и по change — иначе
     // значение терялось, если не увести фокус с поля перед срабатыванием будильника
     const numberSave = (input, key, max) => {
@@ -1416,17 +1421,32 @@ function alarmBox(cfg) {
       input.addEventListener("blur", () => { clearTimeout(timer); commit(); });
       input.addEventListener("keydown", (e) => { if (e.key === "Enter") { clearTimeout(timer); commit(); } });
     };
-    const volume = el("input", { class: "field small", type: "number", min: 0, max: 100,
-      value: String(cfgA.volume ?? 70), "aria-label": ("Громкость будильника") });
-    numberSave(volume, "alarm.volume", 100);
-    const repeats = el("input", { class: "field small", type: "number", min: 0, max: 20,
-      value: String(cfgA.repeats ?? 1), "aria-label": ("Повторов мелодии") });
-    numberSave(repeats, "alarm.repeats", 20);
+    const volume = (value, label, key) => {
+      const input = el("input", { class: "field small", type: "number", min: 0, max: 100,
+        value: String(value ?? 70), "aria-label": label });
+      numberSave(input, key, 100);
+      return input;
+    };
+    const repeats = (value, label, key, max) => {
+      const input = el("input", { class: "field small", type: "number", min: 1, max: String(max),
+        value: String(value ?? 1), "aria-label": label });
+      numberSave(input, key, max);
+      return input;
+    };
     body.replaceChildren(
-      el("label", { class: "row" }, ("Мелодия"), el("span", { class: "row melody-pick" }, select, folder)),
-      el("label", { class: "row" }, ("Громкость"), volume),
-      el("label", { class: "row" }, ("Повторов мелодии"), repeats,
-        el("span", { class: "mut small" }, ("0 — играть, пока не остановите"))));
+      el("label", { class: "row" }, ("Мелодия будильника"),
+        el("span", { class: "row melody-pick" }, melodySelect("alarm.melody", cfgA.melody || "Kalimbells.mp3", ("Мелодия будильника")), folder())),
+      el("label", { class: "row" }, ("Громкость будильника"), volume(cfgA.volume, ("Громкость будильника"), "alarm.volume")),
+      el("label", { class: "row" }, ("Повторов будильника"),
+        repeats(cfgA.repeats, ("Повторов мелодии будильника"), "alarm.repeats", 20),
+        el("span", { class: "mut small" }, ("0 — играть, пока не остановите"))),
+      el("div", { class: "mut small", style: { gridColumn: "1 / -1", marginTop: "10px" } }, ("Звук таймера")),
+      el("label", { class: "row" }, ("Мелодия таймера"),
+        el("span", { class: "row melody-pick" }, melodySelect("timer.melody", cfgT.melody || "Kalimbells.mp3", ("Мелодия таймера")), folder())),
+      el("label", { class: "row" }, ("Громкость таймера"), volume(cfgT.volume, ("Громкость таймера"), "timer.volume")),
+      el("label", { class: "row" }, ("Повторов таймера"),
+        repeats(cfgT.repeats, ("Повторов мелодии таймера"), "timer.repeats", 5),
+        el("span", { class: "mut small" }, ("1–5"))));
   })();
   return box;
 }

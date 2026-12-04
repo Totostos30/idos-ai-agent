@@ -15,7 +15,14 @@ from . import Feature
 
 log = logging.getLogger("idos.downloads")
 PARTIAL = (".crdownload", ".part", ".partial", ".tmp", ".download", ".opdownload", ".!qb", ".aria2")
+# Яндекс Браузер пишет рядом служебный файл «Не подтверждено …» до подтверждения имени.
+# Это не готовая загрузка, поэтому такие имена вообще не попадают в снимок папки.
+IGNORED_PREFIXES = ("не подтверждено", "unconfirmed")
 POLL = 2.0
+
+
+def ignored(name: str) -> bool:
+    return name.strip().lower().startswith(IGNORED_PREFIXES)
 
 
 def snapshot(folder: pathlib.Path) -> dict[str, tuple[int, float]]:
@@ -24,7 +31,7 @@ def snapshot(folder: pathlib.Path) -> dict[str, tuple[int, float]]:
         with os.scandir(folder) as entries:
             for entry in entries:
                 try:
-                    if entry.is_file():
+                    if entry.is_file() and not ignored(entry.name):
                         st = entry.stat()
                         out[entry.name] = (st.st_size, st.st_mtime)
                 except OSError:
@@ -40,7 +47,7 @@ def finished(before: dict, after: dict, pending: dict | None = None) -> list[str
     pending = pending if pending is not None else {}
     done = []
     for name, (size, _mtime) in after.items():
-        if name.lower().endswith(PARTIAL) or name.startswith("~$") or name.lower() == "desktop.ini":
+        if ignored(name) or name.lower().endswith(PARTIAL) or name.startswith("~$") or name.lower() == "desktop.ini":
             continue
         if name in before and name not in pending:
             continue
@@ -127,8 +134,11 @@ class Downloads(Feature):
         Скорость считаем по дельте размера, ETA — когда известен итоговый размер (total)."""
         from .. import bus
         now = time.time()
+        previous = set(self.active)
         seen = {}
         for name, (size, _mtime) in after.items():
+            if ignored(name):
+                continue
             base = name.lower()
             partial = base.endswith(PARTIAL)
             if partial or name in self.active:
@@ -146,8 +156,8 @@ class Downloads(Feature):
                 seen[key] = {"name": key, "size": size, "total": total, "speed": speed,
                              "eta": eta, "updated": now}
         self.active = seen
-        if seen:
-            bus.emit("downloads.changed", {"active": self.active_state(), "recent": self.items[-5:]})
+        if seen or set(seen) != previous:
+            bus.emit("downloads.changed", {"active": self.active_state(), "recent": self.items[:5]})
 
     async def start(self) -> None:
         self._unsubscribe.append(bus.on("island.action", self.on_action))

@@ -15,7 +15,7 @@ export function islandEditor(cfg) {
   let visibleKeys=null;
   let liveData={};
   const refresh=async()=>{
-    const methods={status:'status.state',weather:'weather.state',sysmon:'sysmon.state',calendar:'calendar.state',downloads:'downloads.state',ticker:'ticker.state',mixer:'mixer.state',notes:'notes.list',media:'media.state',obs:'obs.state',agent:'agent.status'};
+    const methods={status:'status.state',weather:'weather.state',sysmon:'sysmon.state',calendar:'calendar.state',downloads:'downloads.state',mixer:'mixer.state',notes:'notes.list',media:'media.state',agent:'agent.status'};
     const results=await Promise.all(Object.entries(methods).map(async([key,method])=>[key,await core.try(method,{},8000)]));
     liveData=Object.fromEntries(results.filter(([,value])=>value&&!value.error));
     liveData.agent={state:'idle',steps:[],lastReply:'',...liveData.agent};
@@ -355,8 +355,8 @@ export function islandEditor(cfg) {
   box.append(el('h3',{},('Настройка островка')),el('p',{class:'mut small'},('Перетащите блок на макете или из списка. Потяните за угол, чтобы изменить размер. Стрелки — перемещение, Shift + стрелки — размер.')),nav,body,inspector,
     el('div',{class:'island-settings-footer'},status,sharing,el('button',{class:'btn ghost',type:'button',onclick:()=>save({...RESET_VALUES,'island.visual_layout':{},'island.layout':{},'island.panel_layout':{},'island.capsule_center':'','island.battery_display':'icon'})},('Вернуть стандартный набор'))));
   draw();refresh();
-  const refreshEvents=['status.state','weather.state','sysmon.state','calendar.changed','downloads.changed','ticker.changed','mixer.changed','notes.changed','media.state','router.status','status.keyboard','status.privacy','media.lyrics'];
-  const fields={ 'status.state':'status','weather.state':'weather','sysmon.state':'sysmon','calendar.changed':'calendar','downloads.changed':'downloads','ticker.changed':'ticker','mixer.changed':'mixer','notes.changed':'notes','media.state':'media','status.keyboard':'kbd','status.privacy':'privacy','media.lyrics':'lyricsData' };
+  const refreshEvents=['status.state','weather.state','sysmon.state','calendar.changed','downloads.changed','mixer.changed','notes.changed','media.state','router.status','status.keyboard','status.privacy','media.lyrics'];
+  const fields={ 'status.state':'status','weather.state':'weather','sysmon.state':'sysmon','calendar.changed':'calendar','downloads.changed':'downloads','mixer.changed':'mixer','notes.changed':'notes','media.state':'media','status.keyboard':'kbd','status.privacy':'privacy','media.lyrics':'lyricsData' };
   const off=refreshEvents.map(event=>core.on(event,data=>{if(!box.isConnected)return;if(event==='router.status')liveData.router=data.active_label||data.active||'';else liveData[fields[event]]=data;if(!drag&&!busy&&!inspector.contains(document.activeElement))draw();}));
   let mounted=false;
   const observer=new MutationObserver(()=>{if(box.isConnected){if(!mounted)fitPalette();mounted=true;}else if(mounted){rowObserver?.disconnect();drag?.cancel?.();document.querySelectorAll('.capsule-drag-ghost,.editor-drag-ghost').forEach(n=>n.remove());off.forEach(fn=>fn());observer.disconnect();}});

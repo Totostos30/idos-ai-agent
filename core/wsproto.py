@@ -1,7 +1,7 @@
 """Minimal RFC 6455 WebSocket implementation on top of asyncio streams.
 
 Used for the UI connection (server side) and for small local clients such as
-OBS. No third-party dependency, so the core starts even on a bare Python.
+No third-party dependency, so the core starts even on a bare Python.
 """
 from __future__ import annotations
 

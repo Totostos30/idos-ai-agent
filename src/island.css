@@ -192,7 +192,7 @@ button:disabled { opacity: 0.35; cursor: default; }
 .tile .ic { font-size: 18px; color: var(--fg); }
 .tile:hover { background: var(--soft2); color: var(--fg); }
 .tile:hover .ic { color: var(--accent); }
-.obs { flex-wrap: wrap; }
+
 .clip-list { display: flex; flex-direction: column; gap: 4px; }
 .clip { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 12px; background: var(--soft); min-height: 30px; }
 .clip:hover { background: var(--soft2); }
@@ -362,7 +362,7 @@ button:disabled { opacity: 0.35; cursor: default; }
 .dot.mic { background: var(--warn); box-shadow: 0 0 6px var(--warn); }
 .dot.mic.muted { background: var(--err); box-shadow: 0 0 6px var(--err); }
 .dot.cam { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
-.chip.caps, .chip.lay, .chip.vpn { padding: 1px 6px; font-weight: 700; font-size: 10.5px; }
+.chip.lay, .chip.vpn { padding: 1px 6px; font-weight: 700; font-size: 10.5px; }
 /* vpn теперь монолинейный щит в общем стиле иконок, а не текстовая плашка;
    цвет — акцент темы (переменной --b3 нет, старый фолбэк давал вечно cyan) */
 .chip.vpn { display: inline-flex; align-items: center; color: var(--accent); opacity: 0.9; }

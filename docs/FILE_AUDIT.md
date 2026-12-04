@@ -2,15 +2,15 @@
 
 Полный разбор **205 отслеживаемых git-файлов** (плюс локальные каталоги, которые в git не входят).
 Дата: 2026-12-03, ветка `main`, версия 2.5.6. Отчёт составлен до очистки: затем файлы раздела 4
-удалены, `src-tauri/gen/` добавлен в `.gitignore`, а агентские каталоги вычищены — в git осталось **202 файла**
-(добавлена инструкция `docs/PROVIDERS_CHECK.md`).
+удалены, `src-tauri/gen/` добавлен в `.gitignore`, а агентские каталоги вычищены — в git осталось **200 файлов**
+(добавлена инструкция `docs/PROVIDERS_CHECK.md`, удалены OBS и курс валют).
 
 ## Как считали
 
 - инвентарь: `git ls-files`; для каждого файла — размер, строки, дата последнего коммита;
 - связи: импорты в Python/JS, списки `MODULES` (инструменты), `FEATURES` (фичи островка),
   ссылки на файлы в документации, батниках и коде;
-- тесты: полный Python-прогон (438 OK) и `node --test tests/frontend/*.test.js` (45 OK);
+- тесты: полный Python-прогон (448 OK) и `node --test tests/frontend/*.test.js` (45 OK);
 - для «мёртвых» файлов вручную проверено, что нет ни одной ссылки в репозитории.
 
 Внутри каждой группы файлы идут по алфавиту; группы — по важности для текущей версии.
@@ -19,7 +19,7 @@
 
 | Категория | Файлов |
 |---|---:|
-| 1. Критично — работает в текущей версии | 110 |
+| 1. Критично — работает в текущей версии | 108 |
 | 2. Важно — тесты, инфраструктура, документация, лаунчеры | 76 |
 | 3. Опционально — локальные инструменты и исторические материалы | 14 |
 | 4. Не используются текущей версией (кандидаты на удаление/архив) | 9 |
@@ -42,25 +42,23 @@
 | `core/api.py` | 727 | Methods the island UI calls over the core WebSocket ({id, method, params} → {id, result  |
 | `core/app.py` | 220 | Wires the IDOS core together and runs it. |
 | `core/bus.py` | 109 | In-process event bus. Core modules emit events; the WebSocket server forwards them to th |
-| `core/config.py` | 629 | Paths, settings and runtime info for the IDOS core. |
+| `core/config.py` | 640 | Paths, settings and runtime info for the IDOS core. |
 | `core/db.py` | 143 | SQLite storage (WAL) for chats, memory, clipboard history, notes, reminders and the acti |
 | `core/demo.py` | 79 | Демо-сцены для проверки интерфейса без Windows и ключей: музыка, текст песни, агент, кар |
-| `core/features/__init__.py` | 71 | Island features in the core: clipboard history, notes and reminders, media with lyrics,  |
-| `core/features/alarm.py` | 2312 | Будильники с пробуждением компьютера: хранение (data/alarms.json), задачи |
+| `core/features/__init__.py` | 70 | Island features in the core: clipboard history, notes and reminders, media with lyrics,  |
+| `core/features/alarm.py` | 2360 | Будильники с пробуждением компьютера: хранение (data/alarms.json), задачи |
 | `core/features/calendar.py` | 149 | Google Calendar on the island: reads the calendar's secret iCal (ICS) URL — no OAuth nee |
 | `core/features/capture.py` | 365 | Capture: screenshots (screen, area, active window), OCR of an area, QR codes, colour pic |
 | `core/features/clipboard.py` | 192 | Clipboard history: watches the Windows clipboard, skips password managers and excluded a |
 | `core/features/commandbar.py` | 311 | Command bar (Alt+Space): one line that launches apps, counts, converts, starts timers, o |
-| `core/features/downloads.py` | 168 | Downloads: watches the Downloads folder and shows a card on the island when a file has f |
+| `core/features/downloads.py` | 177 | Downloads: watches the Downloads folder and shows a card on the island when a file has f |
 | `core/features/hooks.py` | 171 | Hooks for coding agents (Claude Code, Codex CLI): they report "waiting for permission" a |
 | `core/features/media.py` | 613 | Now playing for the island: Windows media sessions (GSMTC) with cover art, accent colour |
-| `core/features/mixer.py` | 146 | Per-app volume mixer for the island panel (in the spirit of EarTrumpet): pycaw audio ses |
+| `core/features/mixer.py` | 145 | Per-app volume mixer for the island panel (in the spirit of EarTrumpet): pycaw audio ses |
 | `core/features/notes.py` | 343 | Notes and reminders: quick notes in the island, reminders from Russian time phrases, rep |
-| `core/features/obs.py` | 179 | OBS Studio over obs-websocket v5 (OBS 28+): record/stream state on the island, start/sto |
 | `core/features/recorder.py` | 181 | Screen recorder: ffmpeg with gdigrab (whole desktop, a monitor, an area or a window), op |
-| `core/features/status.py` | 375 | Status for the island: battery (warnings, charging animation), network (online, Wi-Fi na |
-| `core/features/sysmon.py` | 85 | System monitor for the island: CPU / RAM / disk percentages, once every couple of second |
-| `core/features/ticker.py` | 80 | Currency ticker for the island: USD/EUR rates from the Central Bank of Russia (cbr-xml-d |
+| `core/features/status.py` | 373 | Status for the island: battery (warnings, charging animation), network (online, Wi-Fi na |
+| `core/features/sysmon.py` | 84 | System monitor for the island: CPU / RAM / disk percentages, once every couple of second |
 | `core/features/weather.py` | 458 | Weather for the island with services that work in Russia: Open-Meteo (default, no key),  |
 | `core/hook.py` | 46 | Entry point for coding-agent hooks: `python -m core.hook <source> <event> [--home DIR]`. |
 | `core/keystore.py` | 341 | API keys: data/keys.json (managed from the UI, encrypted at rest with Windows DPAPI) plu |
@@ -79,12 +77,12 @@
 | `core/tools/__init__.py` | 394 | Tool registry: schemas for the model, dispatch, confirmation policy and pill labels. |
 | `core/tools/alarm.py` | 157 | Будильники и сон для агента: установка по голосу («установи будильник на 7 утра»), |
 | `core/tools/alice.py` | 487 | Алиса (Яндекс) — единственный источник ответов из интернета. |
-| `core/tools/apps.py` | 306 | Apps: find and launch anything from the Start menu (classic shortcuts and Store apps) by |
+| `core/tools/apps.py` | 305 | Apps: find and launch anything from the Start menu (classic shortcuts and Store apps) by |
 | `core/tools/browser.py` | 537 | Agent browser on Playwright: open pages or searches, a numbered snapshot of clickable el |
 | `core/tools/computer.py` | 221 | Mouse, keyboard and screen of the whole Windows desktop: screenshots described by the vi |
 | `core/tools/document.py` | 89 | Documents (PDF, Word, Excel, PowerPoint, EPUB, HTML...) as Markdown via MarkItDown. |
 | `core/tools/files.py` | 418 | Files and folders, with automatic backups before anything destructive. |
-| `core/tools/island.py` | 210 | Island cards and timers: the agent shows information and countdowns on the Dynamic Islan |
+| `core/tools/island.py` | 215 | Island cards and timers: the agent shows information and countdowns on the Dynamic Islan |
 | `core/tools/mcp_tool.py` | 78 | Bridge to external MCP servers configured in settings (mcp.servers). |
 | `core/tools/memory_tool.py` | 49 | Long-term memory tool (facts about the user, preferences, agreements). |
 | `core/tools/model.py` | 74 | Model management by voice or text: current model, list, switch, remaining limits. |
@@ -98,14 +96,14 @@
 | `core/tts/__init__.py` | 260 | Speech output with Silero, caches phrases, plays them sentence by sentence |
 | `core/tts/engines.py` | 225 | TTS: only Silero (local neural Russian). Speech speed is applied with a pitch-preserving |
 | `core/tts/lexicon.py` | 488 | Словарь речи для Silero: единицы с согласованием по числу («760 мм рт. ст.» → «семьсот ш |
-| `core/tts/normalize.py` | 396 | Text → speakable Russian for TTS: drops markdown, links, code and emoji; reads numbers,  |
+| `core/tts/normalize.py` | 395 | Text → speakable Russian for TTS: drops markdown, links, code and emoji; reads numbers,  |
 | `core/tts/player.py` | 114 | Audio for TTS: a WAV/MP3 container, a loudness envelope for the island and a stoppable W |
 | `core/util.py` | 212 | Small shared helpers: logging, text clipping, hidden subprocesses, single-thread workers |
 | `core/vision.py` | 119 | Ask the vision model about an image (screenshots, photos, image files). |
 | `core/win/__init__.py` | 598 | Thin ctypes layer over the Win32 API: input, windows, folders, clipboard, layout, power. |
 | `core/win/ocr.py` | 149 | Text recognition on screenshots: Windows.Media.Ocr (built into Windows 10/11, offline) t |
 | `core/win/uia.py` | 337 | UI Automation for any Windows app: a numbered snapshot of the interactive elements of a  |
-| `core/wsproto.py` | 207 | Minimal RFC 6455 WebSocket implementation on top of asyncio streams. |
+| `core/wsproto.py` | 206 | Minimal RFC 6455 WebSocket implementation on top of asyncio streams. |
 | `index.html` | 29 | HTML-каркас Vite для трёх окон: island / main / select |
 | `package-lock.json` | 1404 | lock-файл npm-зависимостей |
 | `package.json` | 17 | npm-манифест и скрипты dev / build / tauri |
@@ -120,20 +118,20 @@
 | `src-tauri/src/main.rs` | 892 | Эйдос (IDOS) — оболочка Tauri 2. |
 | `src-tauri/tauri.conf.json` | 29 | конфиг Tauri: окна, devUrl, CSP, бандл |
 | `src/app.css` | 742 | Главное окно: тот же визуальный язык, что и у острова: чёрный фон, скругления, мягкие пр |
-| `src/app.js` | 1817 | Главное окно Эйдоса: диалоги, память, ключи и модели, инструменты/скиллы/MCP, настройки. |
+| `src/app.js` | 1837 | Главное окно Эйдоса: диалоги, память, ключи и модели, инструменты/скиллы/MCP, настройки. |
 | `src/fluid.js` | 312 | Жидкий край острова в духе Island: капсула «из феррожидкости». |
-| `src/icons.js` | 92 | Monoline SVG-иконки (гайдбук §3): сетка 24, stroke 1.7, currentColor, без эмодзи. |
+| `src/icons.js` | 90 | Monoline SVG-иконки (гайдбук §3): сетка 24, stroke 1.7, currentColor, без эмодзи. |
 | `src/island-actions.js` | 37 | Small state transitions shared by the island and regression tests. |
 | `src/island-design.js` | 37 | Only presentation settings travel with a shared design. |
-| `src/island-editor.js` | 366 | визуальный редактор островка (сетка, перетаскивание блоков) |
+| `src/island-editor.js` | 365 | визуальный редактор островка (сетка, перетаскивание блоков) |
 | `src/island-layout.js` | 118 | Общая сетка редактора и настоящего островка. Координаты — целые ячейки, зазор всегда 8px |
 | `src/island-motion.js` | 7 | Timer events use epoch milliseconds; persisted snapshots use epoch seconds. |
 | `src/island-panel.js` | 31 | размеры и ресайз раскрытой панели островка |
 | `src/island.css` | 724 | Остров Эйдоса: чёрная «жидкая» капсула в стиле Dynamic Island с пружинными переходами. |
-| `src/island.js` | 2087 | Остров Эйдоса: «живая» капсула сверху экрана, которая перетекает между состояниями: |
+| `src/island.js` | 2062 | Остров Эйдоса: «живая» капсула сверху экрана, которая перетекает между состояниями: |
 | `src/main.js` | 16 | Точка входа: один фронтенд на три окна — остров (island), главное окно (main / app) и вы |
 | `src/nous.js` | 247 | Знак Νοῦς (гайдбук §12): морфинг-движок состояний агента. |
-| `src/parts.js` | 123 | Каталог настраиваемых частей островка. Общий для островка (режим «✎ Настроить») и окна н |
+| `src/parts.js` | 118 | Каталог настраиваемых частей островка. Общий для островка (режим «✎ Настроить») и окна н |
 | `src/rpc.js` | 176 | WebSocket-клиент ядра Эйдоса: запросы {id, method, params}, ответы {id, result|error}, с |
 | `src/scenarios.js` | 919 | Конструктор сценариев: блок-схема действий и таблицы входных/runtime-переменных. |
 | `src/select.css` | 6 | body.view-select { margin: 0; height: 100vh; overflow: hidden; background: transparent;  |
@@ -178,7 +176,7 @@
 | `tests/frontend/fluid.test.js` | 27 | JS-тест фронтенда (node --test) |
 | `tests/frontend/island-actions.test.js` | 101 | JS-тест фронтенда (node --test) |
 | `tests/frontend/island-design.test.js` | 15 | JS-тест фронтенда (node --test) |
-| `tests/frontend/island-layout.test.js` | 87 | JS-тест фронтенда (node --test) |
+| `tests/frontend/island-layout.test.js` | 82 | JS-тест фронтенда (node --test) |
 | `tests/frontend/island-motion.test.js` | 11 | JS-тест фронтенда (node --test) |
 | `tests/frontend/island-panel.test.js` | 196 | JS-тест фронтенда (node --test) |
 | `tests/frontend/island-regressions.test.js` | 36 | JS-тест фронтенда (node --test) |
@@ -194,10 +192,10 @@
 | `tests/test_desktop.py` | 390 | Desktop layer without Windows: a fake `uiautomation` module, patched core.win input/wind |
 | `tests/test_fake_actions.py` | 70 | Модель не должна «изображать» вызов инструмента текстом «[Действия: …]». |
 | `tests/test_features.py` | 212 | Island features in the core: clipboard history, notes and reminders, the island tool's r |
-| `tests/test_features_extra.py` | 292 | Command bar, capture helpers, recorder command line, downloads watcher, coding-agent hoo |
+| `tests/test_features_extra.py` | 274 | Command bar, capture helpers, recorder command line, downloads watcher, coding-agent hoo |
 | `tests/test_fixes_254.py` | 73 | Regression tests for the 2.5.4 fixes. |
 | `tests/test_force_model.py` | 98 | — |
-| `tests/test_island_extra.py` | 47 | — |
+| `tests/test_island_extra.py` | 46 | — |
 | `tests/test_island_info.py` | 171 | Island features: now playing — media sessions, covers and accent colour, lyrics, the age |
 | `tests/test_island_parts.py` | 43 | — |
 | `tests/test_island_status.py` | 126 | Island features: weather (MET Norway format via provider=met, rain warning, the «weather |
@@ -214,7 +212,7 @@
 | `tests/test_scenarios.py` | 384 | Сценарии: хранилище, движок блок-схем, триггеры, быстрый путь агента без модели. |
 | `tests/test_selftest.py` | 75 | Self-test report: environment, keys, voices, GigaSTT and tools — without network. |
 | `tests/test_server_auth.py` | 159 | Authentication and hardening of the local HTTP/WebSocket server. |
-| `tests/test_settings_validation.py` | 180 | Settings write validation and redaction. |
+| `tests/test_settings_validation.py` | 184 | Settings write validation and redaction. |
 | `tests/test_silero_speed.py` | 70 | — |
 | `tests/test_speech_lexicon.py` | 110 | Произношение Silero: единицы, сокращения, аббревиатуры, английские слова, порядковые, сл |
 | `tests/test_stt.py` | 193 | Speech recognition: GigaSTT probe/start (fake server), foreign port detection and the Gr |
@@ -243,7 +241,7 @@
 | `docs/redesign/nous.html` | 865 | демонстрационный эталон знака Νοῦς (исторический) |
 | `scripts/Update-CommitTree.ps1` | 57 | пересобирает данные для commit-tree |
 | `scripts/alarm_infinite_probe.py` | 505 | ручная аудио-диагностика бесконечной мелодии |
-| `tools/mock_core.py` | 473 | мок-ядро для превью интерфейса без Windows и ключей |
+| `tools/mock_core.py` | 466 | мок-ядро для превью интерфейса без Windows и ключей |
 
 ## 4. Удалены после отчёта (не использовались текущей версией)
 

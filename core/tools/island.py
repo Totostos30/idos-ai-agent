@@ -60,6 +60,12 @@ async def _finish(timer_id: str, app: Any) -> None:
     bus.emit("island.timer", {"id": timer_id, "label": timer["label"], "state": "done"})
     bus.card("Таймер", f"{timer['label']} — время вышло", kind="alarm", sticky=True, icon="timer",
              actions=[{"id": "dismiss", "label": "Ок"}])
+    alarm = getattr(app, "feature", lambda _name: None)("alarm") if app is not None else None
+    if alarm is not None and hasattr(alarm, "play_timer"):
+        try:
+            alarm.play_timer()
+        except Exception:  # noqa: BLE001 - звук не должен ломать завершение таймера
+            log.warning("timer sound failed", exc_info=True)
     say = getattr(getattr(app, "tts", None), "say", None)
     if say is not None:
         try:

@@ -26,7 +26,7 @@ class IslandIndicatorsTest(unittest.TestCase):
     def test_fast_tick_emits_on_change_only(self):
         st = self.make()
         events = []
-        with mock.patch.object(status, "keyboard_state", return_value={"caps": True, "layout": "RU"}), \
+        with mock.patch.object(status, "keyboard_state", return_value={"layout": "RU"}), \
              mock.patch.object(status, "privacy_state", return_value={"mic": True}), \
              mock.patch.object(bus, "emit", lambda e, d=None, b=None: events.append(e)):
             st.fast_tick(0, idle=0)

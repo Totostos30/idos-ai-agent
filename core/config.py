@@ -49,6 +49,11 @@ DEFAULTS: dict[str, Any] = {
         "volume": 70,  # громкость будильника 0–100
         "repeats": 1,  # сколько раз проиграть мелодию (0 — пока не остановят)
     },
+    "timer": {
+        "melody": "Kalimbells.mp3",  # тот же каталог мелодий, что у будильника
+        "volume": 70,
+        "repeats": 1,  # 1–5: таймер не должен звонить бесконечно
+    },
     "agent": {
         "autonomy": "full",  # full | danger | all
         "max_steps": 40,
@@ -198,7 +203,6 @@ DEFAULTS: dict[str, Any] = {
     "integrations": {
         "claude_code": False,
         "codex": False,
-        "obs": {"enabled": False, "port": 4455, "password": ""},
         "vpn_ip_lookup": True,
         "downloads": True,
     },
@@ -434,34 +438,41 @@ class Settings:
             self.data = deep_merge(DEFAULTS, self._user)
 
     def _drop_removed_features(self) -> None:
-        """Remove settings of deleted island features (health reminders and focus sessions)."""
+        """Remove settings of deleted island features and integrations."""
+        removed = {"focus", "w_health", "caps", "sleep", "ticker", "obs", "battery_percent", "p_eq"}
         island = self._user.get("island")
-        if not isinstance(island, dict):
-            return
-        changed = "health" in island
-        island.pop("health", None)
-        parts = island.get("parts")
-        if isinstance(parts, dict):
-            for key in ("focus", "w_health"):
-                if key in parts:
-                    parts.pop(key, None)
-                    changed = True
-        panel = island.get("panel_layout")
-        if isinstance(panel, dict):
-            for region in panel.values():
-                if isinstance(region, dict):
-                    for key in ("focus", "w_health"):
-                        if key in region:
-                            region.pop(key, None)
+        changed = False
+        if isinstance(island, dict):
+            changed = "health" in island
+            island.pop("health", None)
+            parts = island.get("parts")
+            if isinstance(parts, dict):
+                for key in removed:
+                    if key in parts:
+                        parts.pop(key, None)
+                        changed = True
+            for name in ("panel_layout", "visual_layout"):
+                layout = island.get(name)
+                if isinstance(layout, dict):
+                    for region in layout.values():
+                        if isinstance(region, dict):
+                            for key in removed:
+                                if key in region:
+                                    region.pop(key, None)
+                                    changed = True
+            layout = island.get("layout")
+            if isinstance(layout, dict):
+                for key in ("left", "right"):
+                    values = layout.get(key)
+                    if isinstance(values, list):
+                        cleaned = [item for item in values if item not in removed]
+                        if cleaned != values:
+                            layout[key] = cleaned
                             changed = True
-        layout = island.get("visual_layout")
-        if isinstance(layout, dict):
-            for region in layout.values():
-                if isinstance(region, dict):
-                    for key in ("focus", "w_health"):
-                        if key in region:
-                            region.pop(key, None)
-                            changed = True
+        integrations = self._user.get("integrations")
+        if isinstance(integrations, dict) and "obs" in integrations:
+            integrations.pop("obs", None)
+            changed = True
         if changed:
             try:
                 self.save()
@@ -594,7 +605,7 @@ class Settings:
             return copy.deepcopy(self.data)
 
     def public_snapshot(self) -> dict:
-        """Snapshot for the UI: credentials (capture/weather keys, OBS password) are masked."""
+        """Snapshot for the UI: credential-valued settings are masked."""
         return redact(self.snapshot())
 
 

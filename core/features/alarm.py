@@ -1676,6 +1676,54 @@ class Alarm(Feature):
             return ""
         return buf.value
 
+    def play_timer(self) -> None:
+        """Короткий звук завершения таймера: та же мелодия/громкость, без логики пробуждения."""
+        cfg = self.settings.get("timer") or {}
+        threading.Thread(target=self._play_timer, args=(dict(cfg),), name="timer-sound", daemon=True).start()
+
+    def _play_timer(self, cfg: dict[str, Any]) -> None:
+        try:
+            import comtypes
+            comtypes.CoInitialize()
+        except Exception:  # noqa: BLE001 - без COM громкость не трогаем, звук всё равно играет
+            pass
+        alias = "idtimer"
+        prev_volume = None
+        try:
+            wav = self._convert_to_wav(self._melody_path(str(cfg.get("melody") or "Kalimbells.mp3")))
+            if not wav:
+                return
+            volume = max(0, min(100, _to_int(cfg.get("volume", 70), 70)))
+            repeats = max(1, min(5, _to_int(cfg.get("repeats", 1), 1)))
+            try:
+                prev_volume = self._get_master()
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                self._set_master(volume)
+            except Exception:  # noqa: BLE001
+                pass
+            if self._mci(f'open "{wav}" type waveaudio alias {alias}') != 0:
+                return
+            self._mci(f"play {alias} from 0")
+            done = 0
+            while done < repeats:
+                if self._mci_mode(alias) == "stopped":
+                    done += 1
+                    if done < repeats:
+                        self._mci(f"play {alias} from 0")
+                time.sleep(0.25)
+        except Exception:  # noqa: BLE001 - звук таймера не должен ломать завершение
+            log.warning("timer sound failed", exc_info=True)
+        finally:
+            self._mci(f"stop {alias}")
+            self._mci(f"close {alias}")
+            if prev_volume is not None:
+                try:
+                    self._set_master(prev_volume)
+                except Exception:  # noqa: BLE001
+                    pass
+
     def _play(self, alarm: dict[str, Any]) -> None:
         """Звук будильника силами ядра (разблокированная станция или отказ SYSTEM-плеера):
         старт через 5 с после пробуждения, громкость нарастает ~10 с до целевой,

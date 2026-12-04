@@ -8,7 +8,6 @@ export const PARTS = [
   ["battery", "Значок батареи", "Капсула"],
   ["weather", "Погода", "Капсула"],
   ["privacy", "Микрофон и камера заняты", "Капсула"],
-  ["caps", "Caps Lock", "Капсула"],
   ["layout", "Раскладка клавиатуры", "Капсула"],
   ["vpn", "VPN", "Капсула"],
   ["core_status", "Статус ядра", "Капсула"],
@@ -17,8 +16,6 @@ export const PARTS = [
   ["load", "Загрузка ЦП и ОЗУ", "Капсула"],
   ["event", "Ближайшее событие", "Капсула"],
   ["downloads", "Скачивания", "Капсула"],
-  ["ticker", "Курс валют", "Капсула"],
-  ["sleep", "Таймер сна", "Капсула"],
   ["coreinfo", "Тип модели", "Капсула"],
 
   ["music_cover", "Обложка", "Музыка в капсуле"],
@@ -48,8 +45,6 @@ export const PARTS = [
   ["w_mixer", "Микшер громкости", "Панель: «Сейчас»"],
   ["w_note", "Заметка на лету", "Панель: «Сейчас»"],
 
-  ["obs", "Управление OBS", "Панель: «Инструменты»"],
-
   ["pa_model", "Текущая модель", "Панель: «Агент»"],
   ["pa_steps", "Шаги", "Панель: «Агент»"],
   ["pa_reply", "Последний ответ", "Панель: «Агент»"],
@@ -72,8 +67,8 @@ export const TOOL_LIST = [
 const LEGACY = { battery: "show_battery", weather: "show_weather", lyrics: "lyrics" };
 
 // новые блоки по умолчанию выключены («По умолчанию все иконки и дополнительные панели отключены»)
-export const DEFAULT_OFF = new Set(["load", "event", "downloads", "ticker", "sleep", "coreinfo",
-  "w_days", "w_agenda", "w_sysmon", "w_downloads", "w_mixer", "w_note", "obs"]);
+export const DEFAULT_OFF = new Set(["load", "event", "downloads", "coreinfo",
+  "w_days", "w_agenda", "w_sysmon", "w_downloads", "w_mixer", "w_note"]);
 
 export function partOn(island, key) {
   const I = island || {};

@@ -20,7 +20,7 @@ from .files import resolve
 SPOKEN = {
     "телеграм": "telegram", "телега": "telegram", "дискорд": "discord", "стим": "steam", "спотифай": "spotify",
     "ворд": "word", "эксель": "excel", "пауэрпоинт": "powerpoint", "паверпоинт": "powerpoint", "хром": "chrome",
-    "гугл хром": "chrome", "яндекс браузер": "yandex", "эдж": "edge", "обс": "obs", "вс код": "visual studio code",
+    "гугл хром": "chrome", "яндекс браузер": "yandex", "эдж": "edge", "вс код": "visual studio code",
     "вскод": "visual studio code", "вижуал студио код": "visual studio code", "фотошоп": "photoshop", "зум": "zoom",
     "скайп": "skype", "вайбер": "viber", "ватсап": "whatsapp", "ноушн": "notion", "фигма": "figma", "блендер": "blender",
     "проводник": "explorer", "калькулятор": "calculator", "блокнот": "notepad", "параметры": "settings",

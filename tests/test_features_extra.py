@@ -1,7 +1,5 @@
-"""Command bar, capture helpers, recorder command line, downloads watcher, coding-agent hooks and OBS auth."""
+"""Command bar, capture helpers, recorder command line, downloads watcher and coding-agent hooks."""
 import asyncio
-import base64
-import hashlib
 import json
 import pathlib
 import tempfile
@@ -10,7 +8,7 @@ import unittest
 
 from core import bus
 from core.db import DB
-from core.features import capture, commandbar, downloads, hooks, load_features, obs, recorder
+from core.features import capture, commandbar, downloads, hooks, load_features, recorder
 
 
 class FakeSettings:
@@ -184,6 +182,16 @@ class DownloadsTest(unittest.TestCase):
         self.assertEqual(downloads.finished({}, {"a.bin": (9, 1)}, pending), [])
         self.assertEqual(downloads.finished({}, {"a.bin": (9, 1)}, pending), ["a.bin"])
 
+    def test_yandex_unconfirmed_temp_is_ignored(self):
+        pending = {}
+        after = {"Не подтверждено 12345": (50, 1.0)}
+        self.assertEqual(downloads.finished({}, after, pending), [])
+        self.assertEqual(downloads.finished({}, after, pending), [])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "Не подтверждено 777"
+            path.write_bytes(b"x" * 10)
+            self.assertNotIn(path.name, downloads.snapshot(pathlib.Path(tmp)))
+
     def test_snapshot_and_card(self):
         with tempfile.TemporaryDirectory() as tmp, Events() as ev:
             path = pathlib.Path(tmp) / "file.txt"
@@ -255,35 +263,10 @@ class HooksTest(unittest.TestCase):
             self.assertIn('"core.hook"', text)
 
 
-class ObsTest(unittest.TestCase):
-    def test_auth(self):
-        secret = base64.b64encode(hashlib.sha256(b"pwsalt").digest()).decode()
-        expected = base64.b64encode(hashlib.sha256((secret + "ch").encode()).digest()).decode()
-        self.assertEqual(obs.auth_string("pw", "salt", "ch"), expected)
-        msg = obs.identify_message({"op": 0, "d": {"authentication": {"salt": "salt", "challenge": "ch"}}}, "pw")
-        self.assertEqual(msg["d"]["authentication"], expected)
-        self.assertNotIn("authentication", obs.identify_message({"op": 0, "d": {}}, "")["d"])
-
-    def test_events(self):
-        with Events() as ev:
-            feature = obs.Obs(FakeApp())
-            feature.on_message({"op": 5, "d": {"eventType": "RecordStateChanged",
-                                               "eventData": {"outputState": "OBS_WEBSOCKET_OUTPUT_STARTED"}}})
-            self.assertTrue(feature.state["recording"])
-            feature.on_message({"op": 5, "d": {"eventType": "CurrentProgramSceneChanged",
-                                               "eventData": {"sceneName": "Игра"}}})
-            self.assertEqual(feature.state["scene"], "Игра")
-            self.assertEqual(ev.names().count("obs.state"), 2)
-
-    def test_not_connected(self):
-        with self.assertRaises(RuntimeError):
-            asyncio.run(obs.Obs(FakeApp()).request("GetVersion"))
-
-
 class LoadAllTest(unittest.TestCase):
     def test_all_features_load(self):
         names = [f.name for f in load_features(FakeApp())]
-        for name in ("commandbar", "capture", "recorder", "downloads", "hooks", "obs"):
+        for name in ("commandbar", "capture", "recorder", "downloads", "hooks"):
             self.assertIn(name, names)
 
 

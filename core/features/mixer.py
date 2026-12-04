@@ -33,7 +33,7 @@ def _sessions_impl() -> dict:
     raw = getattr(speaker, "_dev", None) or speaker
     unknown = raw.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
     ep = unknown.QueryInterface(IAudioEndpointVolume)
-    out = {"master": round(ep.GetMasterVolumeLevelScalar() * 100), "apps": []}
+    out = {"master": round(ep.GetMasterVolumeLevelScalar() * 100), "master_mute": bool(ep.GetMute()), "apps": []}
     del unknown, ep
     for session in AudioUtilities.GetAllSessions():
         try:

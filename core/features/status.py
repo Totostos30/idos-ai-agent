@@ -72,7 +72,7 @@ def signature(state: dict) -> tuple:
             wifi.get("ssid"), None if signal is None else signal // 10, vpn.get("on"), vpn.get("name"), ip.get("ip"))
 
 
-# ---- быстрые индикаторы пилюли (как в Island): раскладка, Caps Lock, микрофон/камера, «вас нет» ----
+# ---- быстрые индикаторы пилюли (как в Island): раскладка, микрофон/камера, «вас нет» ----
 # Популярные раскладки (идентификатор языка — младшее слово HKL). Неизвестные показываются hex-кодом.
 LANGS = {
     0x0419: "RU", 0x0409: "EN", 0x0809: "EN", 0x0407: "DE", 0x040C: "FR", 0x0410: "IT", 0x0C0A: "ES",
@@ -93,10 +93,9 @@ def keyboard_state() -> dict:
         return {}
     import ctypes
     user32 = ctypes.windll.user32
-    caps = bool(user32.GetKeyState(0x14) & 1)
     thread = user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None)
     lang = user32.GetKeyboardLayout(thread) & 0xFFFF
-    return {"caps": caps, "layout": LANGS.get(lang, f"{lang:04X}")}
+    return {"layout": LANGS.get(lang, f"{lang:04X}")}
 
 
 def idle_seconds() -> float:
