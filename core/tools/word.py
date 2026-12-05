@@ -15,7 +15,10 @@ def run_sync(action: str, args: dict, ctx: Any) -> str:
     elif action == "insert":
         queue(ctx, {"op": "insert_after", "text": get_str(args, "text")})
     elif action == "paragraph":
+        # A new paragraph without an explicit locator goes to the end of the
+        # document, not to the current selection (which may be mid-sentence).
         queue(ctx, {"op": "insert_paragraph", "text": get_str(args, "text"),
+                    "target": get_str(args, "target") or "document",
                     "location": get_str(args, "location") or "End"})
     elif action in ("delete", "clear"):
         queue(ctx, {"op": "delete_selection" if action == "delete" else "clear",

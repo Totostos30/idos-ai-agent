@@ -330,7 +330,11 @@
     if (host !== "Word") throw new Error("операция Word в другом хосте: " + op.op);
     if (op.op === "insert_paragraph") {
       await Word.run(async (ctx) => {
-        (await wordTarget(ctx, op.target)).insertParagraph(op.text || "", op.location || "End");
+        const target = await wordTarget(ctx, op.target);
+        const location = op.location === "Start" ? "Start" : "End";
+        // insertParagraph at End is rejected by some Word hosts; inserting the
+        // paragraph mark through insertText is consistent in Word 2016–365.
+        target.insertText(String(op.text || "") + "\n", location);
         await ctx.sync();
       });
       return;
