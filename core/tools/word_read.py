@@ -124,8 +124,8 @@ def run_sync(action: str, args: dict, ctx: Any) -> str:
         return f"выделяю: {target}"
     if action == "highlight":
         target = get_str(args, "target") or "selection"
-        queue(ctx, {"op": "highlight", "target": target})
-        return f"подсвечиваю: {target}"
+        queue(ctx, {"op": "highlight", "target": target, "duration_ms": 3000})
+        return f"временно подсвечиваю: {target} (сама снимется через 3 с)"
     raise ToolError(f"неизвестное действие word_read: {action}")
 
 

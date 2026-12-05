@@ -334,12 +334,30 @@
       });
       return;
     }
-    if (op.op === "select" || op.op === "highlight") {
+    if (op.op === "select") {
       await Word.run(async (ctx) => {
         const target = await wordTarget(ctx, op.target);
         const range = target.getRange ? target.getRange() : target;
-        if (op.op === "select") range.select(); else range.highlight();
+        range.select();
         await ctx.sync();
+      });
+      return;
+    }
+    if (op.op === "highlight") {
+      await Word.run(async (ctx) => {
+        const target = await wordTarget(ctx, op.target);
+        const range = target.getRange ? target.getRange() : target;
+        range.load("start,end");
+        await ctx.sync();
+        range.highlight();
+        await ctx.sync();
+        const start = range.start, end = range.end;
+        setTimeout(() => {
+          Word.run(async (inner) => {
+            inner.document.getRange(start, end).removeHighlight();
+            await inner.sync();
+          }).catch(() => {});
+        }, Number(op.duration_ms) || 3000);
       });
       return;
     }
@@ -415,7 +433,21 @@
         }
         const first = items[index || 0];
         if (!first) throw new Error("не найдено: " + query);
-        if (op.op === "search_highlight") first.highlight(); else first.select();
+        if (op.op === "search_highlight") {
+          first.load("start,end");
+          await ctx.sync();
+          first.highlight();
+          await ctx.sync();
+          const start = first.start, end = first.end;
+          setTimeout(() => {
+            Word.run(async (inner) => {
+              inner.document.getRange(start, end).removeHighlight();
+              await inner.sync();
+            }).catch(() => {});
+          }, Number(op.duration_ms) || 3000);
+        } else {
+          first.select();
+        }
         await ctx.sync();
       });
       return;

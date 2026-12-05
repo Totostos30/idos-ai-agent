@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from . import A, B, S, Tool, ToolError, get_bool, get_str
+from . import A, B, I, S, Tool, ToolError, get_str
 from .office import queue, word_session
 
 
@@ -44,7 +44,10 @@ def run_sync(action: str, args: dict, ctx: Any) -> str:
                     "style": get_str(args, "style")})
     elif action in ("search_select", "search_highlight"):
         queue(ctx, {"op": action, "text": get_str(args, "text"),
-                    "options": args.get("options") or {}, "index": args.get("index") or 0})
+                    "options": args.get("options") or {}, "index": args.get("index") or 0,
+                    "duration_ms": args.get("duration_ms") or 3000})
+        if action == "search_highlight":
+            return "временная подсветка добавлена: Word сам снимет её через несколько секунд"
     elif action == "ooxml":
         fragment = get_str(args, "ooxml")
         if not fragment:
@@ -71,16 +74,18 @@ def register(reg: Any, app: Any) -> None:
         "word",
         "Изменение текста и оформления открытого Word. replace/insert/paragraph/delete/clear — текст; "
         "format_text — шрифт, размер, цвет, bold/italic/underline, highlight; format_paragraph — "
-        "выравнивание, отступы, интервалы, keepTogether; style — встроенный стиль; search_select/"
-        "search_highlight — найти и перейти; ooxml — только fallback для того, чего нет в Word API "
+        "выравнивание, отступы, интервалы, keepTogether; style — встроенный стиль; search_select — "
+        "найти и выделить; search_highlight — временная подсветка, сама снимется; не используй "
+        "format_text.highlight для временной; ooxml — только fallback для того, чего нет в Word API "
         "(сложные поля, границы, фигуры). Для таблиц используй word_table, для картинок — word_media.",
         {"replace": A("Заменяю текст Word"), "insert": A("Вставляю текст Word"),
          "paragraph": A("Вставляю абзац Word"), "delete": A("Удаляю выделение Word"),
          "clear": A("Очищаю выделение Word"), "format_text": A("Форматирую текст Word"),
          "format_paragraph": A("Форматирую абзац Word"), "style": A("Применяю стиль Word"),
-         "search_select": A("Ищу и выделяю в Word"), "search_highlight": A("Ищу и подсвечиваю в Word"),
+         "search_select": A("Ищу и выделяю в Word"), "search_highlight": A("Временно подсвечиваю в Word"),
          "ooxml": A("Вставляю OOXML в Word")},
         {"text": S("текст"), "target": S("locator"), "location": S("Start/End"), "style": S("стиль"),
+         "duration_ms": I("временная подсветка, мс (по умолчанию 3000)"),
          "name": S("шрифт"), "size": {"type": "number"}, "bold": B("жирный"),
          "italic": B("курсив"), "underline": S("подчёркивание"), "color": S("цвет #RRGGBB"),
          "highlight": S("цвет выделения"), "strike": B("зачёркивание"),

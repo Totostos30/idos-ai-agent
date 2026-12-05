@@ -36,7 +36,9 @@ def _json(value: Any, default: Any) -> Any:
 
 def run_sync(action: str, args: dict, ctx: Any) -> str:
     word_session(ctx)
-    target = get_str(args, "target") or "selection"
+    # «В конец документа» is the normal request. Only an explicit target
+    # (selection/paragraph) puts media at the current cursor.
+    target = get_str(args, "target") or "document"
     if action == "image":
         path = get_str(args, "path")
         data = get_str(args, "data")
@@ -73,8 +75,9 @@ def register(reg: Any, app: Any) -> None:
         "word_media",
         "Медиа в открытом Word. image — вставить PNG/JPG из agent-workspace (path) или base64; "
         "chart — диаграмма-картинка bar/line/pie по labels/values (это изображение, не нативный объект "
-        "Word); textbox — плавающий текстовый блок (desktop Word; на других платформах может быть "
-        "недоступен). Для обычного абзаца с подписью используй word paragraph.",
+        "Word); textbox — плавающий текстовый блок (desktop Word). По умолчанию image/chart вставляются "
+        "В КОНЕЦ ДОКУМЕНТА (target=document); укажи target=selection только если нужно у курсора. "
+        "Для обычного абзаца с подписью используй word paragraph.",
         {"image": A("Вставляю изображение в Word"), "chart": A("Вставляю диаграмму в Word"),
          "textbox": A("Вставляю текстовый блок Word")},
         {"path": S("путь в agent-workspace"), "data": S("base64"), "target": S("locator"),
