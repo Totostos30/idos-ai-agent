@@ -193,17 +193,26 @@
     });
   }
 
-  function wordTarget(ctx, target) {
+  async function wordTarget(ctx, target) {
     const text = String(target || "selection");
     if (text === "document") return ctx.document.body;
-    if (text.startsWith("paragraph:")) return ctx.document.body.paragraphs.getItemAt(Number(text.split(":")[1]) || 0);
+    if (text.startsWith("paragraph:")) {
+      const paragraphs = ctx.document.body.paragraphs;
+      paragraphs.load("items");
+      await ctx.sync();
+      return (paragraphs.items || [])[Number(text.split(":")[1]) || 0] || ctx.document.getSelection();
+    }
     return ctx.document.getSelection();
   }
 
-  function wordTable(ctx, target) {
-    if (String(target || "").includes("last")) return ctx.document.body.tables.getLast();
+  async function wordTable(ctx, target) {
+    const tables = ctx.document.body.tables;
+    tables.load("items");
+    await ctx.sync();
+    const items = tables.items || [];
+    if (String(target || "").includes("last")) return items[items.length - 1] || tables.getFirst();
     const match = String(target || "table:0").match(/\d+/);
-    return ctx.document.body.tables.getItemAt(match ? Number(match[0]) : 0);
+    return items[match ? Number(match[0]) : 0] || tables.getFirst();
   }
 
   function chartPng(type, labels, values, title) {
@@ -237,8 +246,22 @@
     return canvas.toDataURL("image/png").split(",")[1];
   }
 
+  function styleBuiltInName(value) {
+    const low = String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
+    const aliases = {
+      "заголовок 1": "Heading1", "заголовок1": "Heading1", "heading 1": "Heading1", "heading1": "Heading1",
+      "заголовок 2": "Heading2", "заголовок2": "Heading2", "heading 2": "Heading2", "heading2": "Heading2",
+      "заголовок 3": "Heading3", "заголовок3": "Heading3", "heading 3": "Heading3", "heading3": "Heading3",
+      "обычный": "Normal", "normal": "Normal", "название": "Title", "title": "Title",
+    };
+    return aliases[low] || String(value || "").trim();
+  }
+
   async function applyOperation(operation) {
-    const op = operation || {};
+    const op = { ...(operation || {}) };
+    const aliases = { style: "apply_style", insert: "insert_after", replace: "replace_selection",
+      paragraph: "insert_paragraph" };
+    if (aliases[op.op]) op.op = aliases[op.op];
     if (op.op === "replace_selection") {
       if (host === "Word") await applyWord("replace", op.text || "");
       else if (host === "Excel") await applyExcel("replace", op.text || "");
@@ -269,14 +292,14 @@
     if (host !== "Word") throw new Error("операция Word в другом хосте: " + op.op);
     if (op.op === "insert_paragraph") {
       await Word.run(async (ctx) => {
-        wordTarget(ctx, op.target).insertParagraph(op.text || "", op.location || "End");
+        (await wordTarget(ctx, op.target)).insertParagraph(op.text || "", op.location || "End");
         await ctx.sync();
       });
       return;
     }
     if (op.op === "select" || op.op === "highlight") {
       await Word.run(async (ctx) => {
-        const range = wordTarget(ctx, op.target);
+        const range = (await wordTarget(ctx, op.target));
         if (op.op === "select") range.select(); else range.highlight();
         await ctx.sync();
       });
@@ -284,7 +307,7 @@
     }
     if (op.op === "delete_selection" || op.op === "clear") {
       await Word.run(async (ctx) => {
-        const range = wordTarget(ctx, op.target);
+        const range = (await wordTarget(ctx, op.target));
         if (op.op === "clear") range.clear(); else range.delete();
         await ctx.sync();
       });
@@ -292,7 +315,8 @@
     }
     if (op.op === "format_text") {
       await Word.run(async (ctx) => {
-        const range = wordTarget(ctx, op.target);
+        const target = await wordTarget(ctx, op.target);
+        const range = target.getRange ? target.getRange() : target;
         const font = range.font;
         const attrs = op.attrs || {};
         if (attrs.name != null) font.name = attrs.name;
@@ -311,7 +335,8 @@
     }
     if (op.op === "format_paragraph") {
       await Word.run(async (ctx) => {
-        const paragraph = wordTarget(ctx, op.target).paragraphs.getFirst();
+        const target = await wordTarget(ctx, op.target);
+        const paragraph = target.paragraphs ? target.paragraphs.getFirst() : target;
         const attrs = op.attrs || {};
         for (const key of ["alignment", "leftIndent", "rightIndent", "firstLineIndent",
           "spaceBefore", "spaceAfter", "lineSpacing", "outlineLevel", "keepWithNext", "keepTogether",
@@ -324,7 +349,9 @@
     }
     if (op.op === "apply_style") {
       await Word.run(async (ctx) => {
-        wordTarget(ctx, op.target).styleBuiltIn = op.style;
+        const target = await wordTarget(ctx, op.target);
+        const paragraph = target.paragraphs ? target.paragraphs.getFirst() : target;
+        paragraph.styleBuiltIn = styleBuiltInName(op.style);
         await ctx.sync();
       });
       return;
@@ -352,7 +379,7 @@
     }
     if (op.op === "table_set_cell") {
       await Word.run(async (ctx) => {
-        const table = wordTable(ctx, op.table);
+        const table = (await wordTable(ctx, op.table));
         table.getCell(Number(op.row) || 0, Number(op.col) || 0).body.insertText(op.text || "", "Replace");
         await ctx.sync();
       });
@@ -360,21 +387,21 @@
     }
     if (op.op === "table_add_row") {
       await Word.run(async (ctx) => {
-        wordTable(ctx, op.table).addRows(op.location || "End", Number(op.count) || 1, op.values || undefined);
+        (await wordTable(ctx, op.table)).addRows(op.location || "End", Number(op.count) || 1, op.values || undefined);
         await ctx.sync();
       });
       return;
     }
     if (op.op === "table_add_column") {
       await Word.run(async (ctx) => {
-        wordTable(ctx, op.table).addColumns(op.location || "End", Number(op.count) || 1, op.values || undefined);
+        (await wordTable(ctx, op.table)).addColumns(op.location || "End", Number(op.count) || 1, op.values || undefined);
         await ctx.sync();
       });
       return;
     }
     if (op.op === "table_merge") {
       await Word.run(async (ctx) => {
-        wordTable(ctx, op.table).mergeCells(Number(op.top) || 0, Number(op.left) || 0,
+        (await wordTable(ctx, op.table)).mergeCells(Number(op.top) || 0, Number(op.left) || 0,
           Number(op.bottom) || 0, Number(op.right) || 0);
         await ctx.sync();
       });
@@ -382,7 +409,7 @@
     }
     if (op.op === "table_format") {
       await Word.run(async (ctx) => {
-        const table = wordTable(ctx, op.table);
+        const table = (await wordTable(ctx, op.table));
         if (op.style) table.styleBuiltIn = op.style;
         if (op.shading) table.shadingColor = op.shading;
         if (op.alignment) table.alignment = op.alignment;
@@ -392,7 +419,7 @@
     }
     if (op.op === "delete_table") {
       await Word.run(async (ctx) => {
-        wordTable(ctx, op.table).delete();
+        (await wordTable(ctx, op.table)).delete();
         await ctx.sync();
       });
       return;
@@ -400,7 +427,7 @@
     if (op.op === "insert_image") {
       await Word.run(async (ctx) => {
         const data = String(op.data || "").replace(/^data:[^;]+;base64,/, "");
-        wordTarget(ctx, op.target).insertInlinePictureFromBase64(data, op.location || "End");
+        (await wordTarget(ctx, op.target)).insertInlinePictureFromBase64(data, op.location || "End");
         await ctx.sync();
       });
       return;
@@ -408,28 +435,31 @@
     if (op.op === "insert_chart") {
       const data = chartPng(op.type || "bar", op.labels || [], op.values || [], op.title || "");
       await Word.run(async (ctx) => {
-        wordTarget(ctx, op.target).insertInlinePictureFromBase64(data, op.location || "End");
+        (await wordTarget(ctx, op.target)).insertInlinePictureFromBase64(data, op.location || "End");
         await ctx.sync();
       });
       return;
     }
     if (op.op === "insert_textbox") {
       await Word.run(async (ctx) => {
-        wordTarget(ctx, op.target).insertTextBox(op.text || "", op.options || {});
+        (await wordTarget(ctx, op.target)).insertTextBox(op.text || "", op.options || {});
         await ctx.sync();
       });
       return;
     }
     if (op.op === "insert_ooxml") {
       await Word.run(async (ctx) => {
-        wordTarget(ctx, op.target).insertOoxml(String(op.ooxml || ""), op.location || "End");
+        const target = await wordTarget(ctx, op.target);
+        const raw = String(op.location || "End");
+        const location = raw === "Start" ? "Before" : raw === "Replace" ? "After" : raw === "End" ? "After" : raw;
+        target.insertOoxml(String(op.ooxml || ""), location || "After");
         await ctx.sync();
       });
       return;
     }
     if (op.op === "page_break" || op.op === "section_break") {
       await Word.run(async (ctx) => {
-        wordTarget(ctx, op.target).insertBreak(op.op === "page_break" ? "Page" : "SectionNext", "After");
+        (await wordTarget(ctx, op.target)).insertBreak(op.op === "page_break" ? "Page" : "SectionNext", "After");
         await ctx.sync();
       });
       return;
@@ -447,7 +477,7 @@
     }
     if (op.op === "comment") {
       await Word.run(async (ctx) => {
-        wordTarget(ctx, op.target).insertComment(op.text || "");
+        (await wordTarget(ctx, op.target)).insertComment(op.text || "");
         await ctx.sync();
       });
       return;
