@@ -40,6 +40,7 @@ class Run:
     history_len: int = 0
     actions: list[str] = field(default_factory=list)
     facts: dict[str, str] = field(default_factory=dict)  # name.action -> ok|error: что реально подтвердили инструменты
+    read_results: list[str] = field(default_factory=list)  # данные word_read для ответа, если модель сказала «Готово»
     spoken: bool = False  # ответ уже озвучен инструментом (alice), повторно не читаем
     steer: list[str] = field(default_factory=list)
     enabled: set[str] = field(default_factory=set)
@@ -194,6 +195,12 @@ class Agent:
         ok, final = True, ""
         try:
             final = await self._execute(run)
+            if (ok and run.source == "office" and run.read_results
+                    and final.strip().lower().rstrip(".") in ("готово", "готово, но модель ничего не ответила")):
+                # Weak/fast models sometimes answer «Готово» after a successful
+                # read. Do not lose the data the user explicitly asked for.
+                unique = list(dict.fromkeys(item for item in run.read_results if item.strip()))
+                final = "\n\n".join(unique[-3:])
         except (Aborted, Cancelled, asyncio.CancelledError):
             ok, final = False, "Остановлено."
         except FinalAnswer as exc:
@@ -388,6 +395,10 @@ class Agent:
         max_steps = int(settings.get("agent.max_steps", 40) or 40)
         deadline = run.started + 60 * float(settings.get("agent.max_minutes", 15) or 15)
         result_chars = int(settings.get("agent.tool_result_chars", 3500) or 3500)
+        if run.source == "office":
+            # Office reads/tables may be larger; do not clip the data the agent
+            # must report back to the user.
+            result_chars = max(result_chars, 12000)
         max_out = int(settings.get("models.max_output_tokens", 1200) or 1200)
         fails = {"context": 0, "format": 0, "fake": 0, "enable": 0, "alarm": 0}
         repeats: dict[str, int] = {}
@@ -599,6 +610,11 @@ class Agent:
         acted = action or (next(iter(registered.actions), "") if registered is not None else "")
         # флаг факта: что в этом ходе действительно произошло (по нему же проверяется ответ модели)
         run.facts[f"{name}.{acted}"] = "ok" if result.ok else "error"
+        if name == "word_read" and result.ok and acted in {
+            "selection", "formatting", "outline", "paragraphs", "paragraph", "tables", "table",
+            "table_row", "table_column", "images", "search", "neighbors",
+        }:
+            run.read_results.append(result.text)
         text = clip(result.text, result_chars)
         if name == "alarm" and acted == "set":
             # явный признак для модели: без него нельзя утверждать, что будильник установлен
