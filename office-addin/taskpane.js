@@ -343,24 +343,6 @@
       });
       return;
     }
-    if (op.op === "highlight") {
-      await Word.run(async (ctx) => {
-        const target = await wordTarget(ctx, op.target);
-        const range = target.getRange ? target.getRange() : target;
-        range.load("start,end");
-        await ctx.sync();
-        range.highlight();
-        await ctx.sync();
-        const start = range.start, end = range.end;
-        setTimeout(() => {
-          Word.run(async (inner) => {
-            inner.document.getRange(start, end).removeHighlight();
-            await inner.sync();
-          }).catch(() => {});
-        }, Math.max(15000, Number(op.duration_ms) || 15000));
-      });
-      return;
-    }
     if (op.op === "delete_selection" || op.op === "clear") {
       await Word.run(async (ctx) => {
         const range = (await wordTarget(ctx, op.target));
@@ -381,7 +363,6 @@
         if (attrs.italic != null) font.italic = !!attrs.italic;
         if (attrs.underline != null) font.underline = attrs.underline;
         if (attrs.color != null) font.color = attrs.color;
-        if (attrs.highlight != null) font.highlightColor = attrs.highlight;
         if (attrs.strike != null) font.strikeThrough = !!attrs.strike;
         if (attrs.superscript != null) font.superscript = !!attrs.superscript;
         if (attrs.subscript != null) font.subscript = !!attrs.subscript;
@@ -412,7 +393,7 @@
       });
       return;
     }
-    if (op.op === "search_select" || op.op === "search_highlight") {
+    if (op.op === "search_select") {
       await Word.run(async (ctx) => {
         const query = String(op.text || "");
         let results = ctx.document.body.search(query, op.options || {});
@@ -433,21 +414,7 @@
         }
         const first = items[index || 0];
         if (!first) throw new Error("не найдено: " + query);
-        if (op.op === "search_highlight") {
-          first.load("start,end");
-          await ctx.sync();
-          first.highlight();
-          await ctx.sync();
-          const start = first.start, end = first.end;
-          setTimeout(() => {
-            Word.run(async (inner) => {
-              inner.document.getRange(start, end).removeHighlight();
-              await inner.sync();
-            }).catch(() => {});
-          }, Math.max(15000, Number(op.duration_ms) || 15000));
-        } else {
-          first.select();
-        }
+        first.select();
         await ctx.sync();
       });
       return;

@@ -122,10 +122,6 @@ def run_sync(action: str, args: dict, ctx: Any) -> str:
         target = get_str(args, "target") or "selection"
         queue(ctx, {"op": "select", "target": target})
         return f"выделяю: {target}"
-    if action == "highlight":
-        target = get_str(args, "target") or "selection"
-        queue(ctx, {"op": "highlight", "target": target, "duration_ms": 15000})
-        return f"временно подсвечиваю: {target} (сама снимется через 15 с)"
     raise ToolError(f"неизвестное действие word_read: {action}")
 
 
@@ -146,7 +142,7 @@ def register(reg: Any, app: Any) -> None:
         "понять выделение, формат, структуру или таблицу: selection — текст/шрифт/абзац; formatting — "
         "цвет, размер, bold/italic, отступы; outline/paragraphs — абзацы и стили; tables/table/table_row/"
         "table_column — значения таблиц; search — найти текст с контекстом; neighbors — соседние абзацы; "
-        "select/highlight — перейти к диапазону. Для правки используй word, word_table, word_media, "
+        "select — перейти к диапазону. Для правки используй word, word_table, word_media, "
         "word_layout или word_review.",
         {"selection": A("Читаю выделение Word", "read"), "formatting": A("Читаю форматирование Word", "read"),
          "outline": A("Смотрю структуру Word", "read"), "paragraphs": A("Читаю абзацы Word", "read"),
@@ -154,8 +150,7 @@ def register(reg: Any, app: Any) -> None:
          "table": A("Читаю таблицу {index}", "read"), "images": A("Читаю изображения Word", "read"),
          "table_row": A("Читаю строку таблицы", "read"),
          "table_column": A("Читаю столбец таблицы", "read"), "search": A("Ищу в Word: {text}", "read"),
-         "neighbors": A("Смотрю соседние абзацы", "read"), "select": A("Выделяю в Word"),
-         "highlight": A("Подсвечиваю в Word")},
+         "neighbors": A("Смотрю соседние абзацы", "read"), "select": A("Выделяю в Word")},
         {"index": I("абзац/таблица"), "start": I("начало абзацев"), "end": I("конец абзацев"),
          "row": I("строка"), "column": I("столбец"), "text": S("что искать"),
          "limit": I("сколько результатов"), "target": S("locator: paragraph:3, selection")},
