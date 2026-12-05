@@ -357,7 +357,7 @@
             inner.document.getRange(start, end).removeHighlight();
             await inner.sync();
           }).catch(() => {});
-        }, Number(op.duration_ms) || 3000);
+        }, Math.max(15000, Number(op.duration_ms) || 15000));
       });
       return;
     }
@@ -444,7 +444,7 @@
               inner.document.getRange(start, end).removeHighlight();
               await inner.sync();
             }).catch(() => {});
-          }, Number(op.duration_ms) || 3000);
+          }, Math.max(15000, Number(op.duration_ms) || 15000));
         } else {
           first.select();
         }

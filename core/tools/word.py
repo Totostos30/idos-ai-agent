@@ -45,9 +45,9 @@ def run_sync(action: str, args: dict, ctx: Any) -> str:
     elif action in ("search_select", "search_highlight"):
         queue(ctx, {"op": action, "text": get_str(args, "text"),
                     "options": args.get("options") or {}, "index": args.get("index") or 0,
-                    "duration_ms": args.get("duration_ms") or 3000})
+                    "duration_ms": args.get("duration_ms") or 15000})
         if action == "search_highlight":
-            return "временная подсветка добавлена: Word сам снимет её через несколько секунд"
+            return "временная подсветка добавлена на 15 секунд: Word снимет её сам"
     elif action == "ooxml":
         fragment = get_str(args, "ooxml")
         if not fragment:
@@ -85,7 +85,7 @@ def register(reg: Any, app: Any) -> None:
          "search_select": A("Ищу и выделяю в Word"), "search_highlight": A("Временно подсвечиваю в Word"),
          "ooxml": A("Вставляю OOXML в Word")},
         {"text": S("текст"), "target": S("locator"), "location": S("Start/End"), "style": S("стиль"),
-         "duration_ms": I("временная подсветка, мс (по умолчанию 3000)"),
+         "duration_ms": I("временная подсветка, мс (минимум 15000)"),
          "name": S("шрифт"), "size": {"type": "number"}, "bold": B("жирный"),
          "italic": B("курсив"), "underline": S("подчёркивание"), "color": S("цвет #RRGGBB"),
          "highlight": S("цвет выделения"), "strike": B("зачёркивание"),
