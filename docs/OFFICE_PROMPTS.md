@@ -8,7 +8,7 @@
 4. Вводи промпты по одному; после каждого смотри, какие инструменты вызвал агент
    и что изменилось в документе.
 
-Критерий успеха: агент использует `word_read` / `word*` / `office.apply`,
+Критерий успеха: агент использует `word_read` / `word_text` / `word_format` / `word_table` / `word_media`,
 а не `computer`, `windows`, OCR или скриншоты.
 
 ## 1. Быстрый smoke
@@ -219,7 +219,7 @@
 ```
 
 Ожидается цепочка:
-`word` → `word_read` → `word_table` → `word_media` → `word_layout` →
+`word_text` → `word_format` → `word_read` → `word_table` → `word_media` →
 `word_layout`, без `computer`/`windows`, без дублей и без потери текста.
 
 ## 25. Негативный тест
