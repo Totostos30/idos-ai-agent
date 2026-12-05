@@ -299,7 +299,8 @@
     }
     if (op.op === "select" || op.op === "highlight") {
       await Word.run(async (ctx) => {
-        const range = (await wordTarget(ctx, op.target));
+        const target = await wordTarget(ctx, op.target);
+        const range = target.getRange ? target.getRange() : target;
         if (op.op === "select") range.select(); else range.highlight();
         await ctx.sync();
       });
@@ -358,11 +359,21 @@
     }
     if (op.op === "search_select" || op.op === "search_highlight") {
       await Word.run(async (ctx) => {
-        const results = ctx.document.body.search(op.text || "", op.options || {});
+        const query = String(op.text || "");
+        let results = ctx.document.body.search(query, op.options || {});
         results.load("items");
         await ctx.sync();
-        const first = (results.items || [])[op.index || 0];
-        if (!first) throw new Error("не найдено: " + (op.text || ""));
+        let items = results.items || [];
+        if (!items.length && query.length > 4) {
+          // Russian case forms: «позиция» → «позици*».
+          results = ctx.document.body.search(query.slice(0, -1) + "*",
+            { ...(op.options || {}), matchWildcards: true });
+          results.load("items");
+          await ctx.sync();
+          items = results.items || [];
+        }
+        const first = items[op.index || 0];
+        if (!first) throw new Error("не найдено: " + query);
         if (op.op === "search_highlight") first.highlight(); else first.select();
         await ctx.sync();
       });

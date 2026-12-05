@@ -66,17 +66,27 @@ def run_sync(action: str, args: dict, ctx: Any) -> str:
         needle = get_str(args, "text").lower()
         if not needle:
             raise ToolError("нужен text")
+        # Russian cases: a query like «позиция» must also find «позиции»,
+        # «позицию», «позицией». Exact match first, then a safe stem fallback.
+        candidates = [needle]
+        stem = needle[:max(4, len(needle) - 2)]
+        if stem != needle:
+            candidates.append(stem)
         hits = []
         for para in data.get("paragraphs") or []:
             low = str(para.get("text") or "").lower()
-            if needle in low:
-                pos = low.find(needle)
-                hits.append({"where": "paragraph", "index": para.get("index"), "text": para.get("text"),
-                             "before": low[max(0, pos - 60):pos], "after": low[pos + len(needle):pos + len(needle) + 60]})
+            for candidate in candidates:
+                pos = low.find(candidate)
+                if pos >= 0:
+                    hits.append({"where": "paragraph", "index": para.get("index"), "text": para.get("text"),
+                                 "before": low[max(0, pos - 60):pos],
+                                 "after": low[pos + len(candidate):pos + len(candidate) + 60]})
+                    break
         for table in data.get("tables") or []:
             for r, row in enumerate(table.get("values") or []):
                 for c, cell in enumerate(row):
-                    if needle in str(cell).lower():
+                    low = str(cell).lower()
+                    if any(candidate in low for candidate in candidates):
                         hits.append({"where": "table", "table": table.get("index"), "row": r, "column": c,
                                      "text": cell})
         return _dump(hits[:get_int(args, "limit", 20) or 20])
