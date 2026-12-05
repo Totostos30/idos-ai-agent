@@ -37,7 +37,7 @@ def run_sync(action: str, args: dict, ctx: Any) -> str:
         return _dump(data.get("selection") or {})
     if action == "outline":
         return _dump({"paragraphs": data.get("paragraphs") or [], "tables": data.get("tables") or [],
-                      "sections": data.get("sections", 0)})
+                      "images": data.get("images") or [], "sections": data.get("sections", 0)})
     if action == "paragraphs":
         items = data.get("paragraphs") or []
         start = max(0, get_int(args, "start", 0) or 0)
@@ -54,6 +54,8 @@ def run_sync(action: str, args: dict, ctx: Any) -> str:
         return _dump({"font": selection.get("font") or {}, "paragraph": selection.get("paragraph") or {}})
     if action == "tables":
         return _dump(data.get("tables") or [])
+    if action == "images":
+        return _dump(data.get("images") or [])
     if action == "table":
         index = _locator_index(args)
         tables = data.get("tables") or []
@@ -149,7 +151,8 @@ def register(reg: Any, app: Any) -> None:
         {"selection": A("Читаю выделение Word", "read"), "formatting": A("Читаю форматирование Word", "read"),
          "outline": A("Смотрю структуру Word", "read"), "paragraphs": A("Читаю абзацы Word", "read"),
          "paragraph": A("Читаю абзац {index}", "read"), "tables": A("Читаю таблицы Word", "read"),
-         "table": A("Читаю таблицу {index}", "read"), "table_row": A("Читаю строку таблицы", "read"),
+         "table": A("Читаю таблицу {index}", "read"), "images": A("Читаю изображения Word", "read"),
+         "table_row": A("Читаю строку таблицы", "read"),
          "table_column": A("Читаю столбец таблицы", "read"), "search": A("Ищу в Word: {text}", "read"),
          "neighbors": A("Смотрю соседние абзацы", "read"), "select": A("Выделяю в Word"),
          "highlight": A("Подсвечиваю в Word")},

@@ -46,6 +46,7 @@
       const body = ctx.document.body;
       body.paragraphs.load("items/text,items/style");
       body.tables.load("items/values,items/rowCount,items/styleBuiltIn,items/alignment,items/width");
+      body.inlinePictures.load("items/altTextTitle,items/altTextDescription,items/width,items/height");
       ctx.document.sections.load("items");
       await ctx.sync();
       const paragraphs = (body.paragraphs.items || []).slice(0, 120).map((p, index) => ({
@@ -83,6 +84,10 @@
         data: {
           selection: { text: selection.text || "", start: selection.start, end: selection.end, font, paragraph },
           paragraphs, tables,
+          images: (body.inlinePictures.items || []).map((img, index) => ({
+            index, title: img.altTextTitle || "", alt: img.altTextDescription || "",
+            width: img.width, height: img.height,
+          })),
           sections: (ctx.document.sections.items || []).length,
         },
       };
@@ -200,7 +205,9 @@
       const paragraphs = ctx.document.body.paragraphs;
       paragraphs.load("items");
       await ctx.sync();
-      return (paragraphs.items || [])[Number(text.split(":")[1]) || 0] || ctx.document.getSelection();
+      const paragraph = (paragraphs.items || [])[Number(text.split(":")[1]) || 0];
+      if (!paragraph) throw new Error("абзац не найден: " + text);
+      return paragraph;
     }
     return ctx.document.getSelection();
   }
@@ -210,9 +217,14 @@
     tables.load("items");
     await ctx.sync();
     const items = tables.items || [];
-    if (String(target || "").includes("last")) return items[items.length - 1] || tables.getFirst();
+    if (String(target || "").includes("last")) {
+      if (!items.length) throw new Error("в документе нет таблиц");
+      return items[items.length - 1];
+    }
     const match = String(target || "table:0").match(/\d+/);
-    return items[match ? Number(match[0]) : 0] || tables.getFirst();
+    const index = match ? Number(match[0]) : 0;
+    if (!items[index]) throw new Error(`таблица ${index} не найдена (всего ${items.length})`);
+    return items[index];
   }
 
   function chartPng(type, labels, values, title) {
@@ -255,6 +267,31 @@
       "обычный": "Normal", "normal": "Normal", "название": "Title", "title": "Title",
     };
     return aliases[low] || String(value || "").trim();
+  }
+
+  function tableStyleCandidates(value) {
+    const raw = String(value || "").trim();
+    const low = raw.toLowerCase().replace(/ё/g, "е");
+    if (/grid\s*table\s*4.*accent\s*1|сетка таблицы 4.*акцент 1/.test(low)) {
+      return ["GridTable4_Accent1", "GridTable4-Accent1", "Grid Table 4 - Accent 1", raw];
+    }
+    if (/table\s*grid|сетка таблицы|обычная сетка/.test(low)) {
+      return ["TableGrid", "Table Grid", raw];
+    }
+    return [raw];
+  }
+
+  function applyTableStyle(table, value) {
+    let last = null;
+    for (const candidate of tableStyleCandidates(value)) {
+      try {
+        table.styleBuiltIn = candidate;
+        return;
+      } catch (err) {
+        last = err;
+      }
+    }
+    throw last || new Error("неизвестный стиль таблицы: " + value);
   }
 
   async function applyOperation(operation) {
@@ -387,7 +424,7 @@
       await Word.run(async (ctx) => {
         const table = ctx.document.body.insertTable(Number(op.rows) || 2, Number(op.cols) || 2,
           "End", op.values || undefined);
-        if (op.style) table.styleBuiltIn = op.style;
+        if (op.style) applyTableStyle(table, op.style);
         await ctx.sync();
       });
       return;
@@ -425,7 +462,7 @@
     if (op.op === "table_format") {
       await Word.run(async (ctx) => {
         const table = (await wordTable(ctx, op.table));
-        if (op.style) table.styleBuiltIn = op.style;
+        if (op.style) applyTableStyle(table, op.style);
         if (op.shading) table.shadingColor = op.shading;
         if (op.alignment) table.alignment = op.alignment;
         await ctx.sync();

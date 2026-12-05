@@ -132,6 +132,10 @@ def handler(action: str, args: dict, ctx: Any) -> Result:
 
 
 def register(reg: Any, app: Any) -> None:
+    def available() -> bool:
+        bridge = getattr(app, "office_bridge", None)
+        return not (bridge is not None and bridge.current() is not None)
+
     reg.add(Tool(
         "shell",
         "Команды Windows: PowerShell (по умолчанию) или cmd; python — выполнить код Python. "
@@ -140,4 +144,4 @@ def register(reg: Any, app: Any) -> None:
         {"command": S("команда"), "shell": {"type": "string", "enum": ["powershell", "cmd"]},
          "code": S("код Python"), "cwd": S("рабочая папка"), "timeout": I("секунд, по умолчанию 60"),
          "background": B("запустить и не ждать")},
-        handler, timeout=930))
+        handler, available=available, timeout=930))

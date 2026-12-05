@@ -528,7 +528,7 @@ class Agent:
             # The live document is edited through Office.js; screen automation
             # only distracts the model and can type into the wrong window.
             schemas = [s for s in schemas
-                       if s.get("function", {}).get("name") not in ("computer", "windows")]
+                       if s.get("function", {}).get("name") not in ("computer", "windows", "shell")]
         return schemas
 
     def _enable_tools(self, run: Run, args: dict) -> Result:
