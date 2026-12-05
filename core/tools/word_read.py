@@ -42,6 +42,11 @@ def run_sync(action: str, args: dict, ctx: Any) -> str:
         for image in data.get("images") or []:
             lines.append(f"[изображение {image.get('index')}] {round(image.get('width') or 0, 1)}×"
                          f"{round(image.get('height') or 0, 1)} pt")
+        header_footer = data.get("headerFooters") or {}
+        for item in header_footer.get("headers", []) or []:
+            lines.append(f"[верхний колонтитул {item.get('section')}] {item.get('text') or '(пусто)'}")
+        for item in header_footer.get("footers", []) or []:
+            lines.append(f"[нижний колонтитул {item.get('section')}] {item.get('text') or '(пусто)'}")
         return "\n".join(lines) or "документ пуст"
     if action == "paragraphs":
         items = data.get("paragraphs") or []
@@ -108,12 +113,28 @@ def run_sync(action: str, args: dict, ctx: Any) -> str:
                     if any(candidate in original.lower() for candidate in candidates):
                         hits.append(("table", table.get("index"), f"строка {r + 1}, столбец {c + 1}", original,
                                      candidates[0]))
+        header_footer = data.get("headerFooters") or {}
+        for group in ("headers", "footers"):
+            for item in header_footer.get(group, []) or []:
+                original = str(item.get("text") or "")
+                low = original.lower()
+                for candidate in candidates:
+                    pos = low.find(candidate)
+                    if pos >= 0:
+                        hits.append((group, item.get("section"), original[max(0, pos - 60):pos],
+                                     original[pos + len(candidate):pos + len(candidate) + 60],
+                                     original[pos:pos + len(candidate)]))
+                        break
         if not hits:
             return "ничего не найдено"
         lines = []
         for kind, index, before, after, match in hits[:get_int(args, "limit", 20) or 20]:
             if kind == "paragraph":
                 lines.append(f"[абзац {index}] …{before}🔎 {match} {after}…")
+            elif kind == "headers":
+                lines.append(f"[верхний колонтитул {index}] …{before}🔎 {match} {after}…")
+            elif kind == "footers":
+                lines.append(f"[нижний колонтитул {index}] …{before}🔎 {match} {after}…")
             else:
                 lines.append(f"[таблица {index}, {before}] {after}")
         return "\n".join(lines)

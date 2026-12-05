@@ -13,7 +13,7 @@ os.environ.setdefault("IDOS_HOME", TMP)
 import asyncio  # noqa: E402
 
 from core.office_bridge import OfficeBridge  # noqa: E402
-from core.tools import office, sheet, word_format, word_read  # noqa: E402
+from core.tools import office, sheet, slides, word_format, word_read, word_text  # noqa: E402
 
 
 class FakeBridge:
@@ -35,26 +35,26 @@ class OfficeToolTest(unittest.TestCase):
     def test_word_replace_and_insert_queue_operations(self):
         bridge = FakeBridge("word")
         ctx = self.ctx(bridge)
-        office.run_sync("replace_selection", {"text": "Привет"}, ctx)
-        office.run_sync("insert", {"text": "после"}, ctx)
+        word_text.run_sync("replace", {"text": "Привет"}, ctx)
+        word_text.run_sync("insert", {"text": "после"}, ctx)
         self.assertEqual(bridge.ops, [
-            {"op": "replace_selection", "text": "Привет"},
-            {"op": "insert_after", "text": "после"},
+            {"op": "replace_selection", "target": "selection", "text": "Привет"},
+            {"op": "insert_after", "target": "selection", "text": "после"},
         ])
         self.assertIn("старый", office.run_sync("read", {}, ctx))
 
     def test_excel_cell_and_powerpoint_slide(self):
         excel = FakeBridge("excel")
-        office.run_sync("set_cell", {"cell": "B2", "value": "42"}, self.ctx(excel))
+        sheet.run_sync("set_cell", {"cell": "B2", "value": "42"}, self.ctx(excel))
         self.assertEqual(excel.ops, [{"op": "set_cell", "cell": "B2", "value": "42"}])
         ppt = FakeBridge("powerpoint")
-        office.run_sync("add_slide_text", {"text": "Итог"}, self.ctx(ppt))
+        slides.run_sync("add_text", {"text": "Итог"}, self.ctx(ppt))
         self.assertEqual(ppt.ops, [{"op": "add_slide_text", "text": "Итог"}])
 
     def test_without_a_live_session_it_fails(self):
         with self.assertRaises(Exception):
-            office.run_sync("replace_selection", {"text": "x"},
-                            SimpleNamespace(app=SimpleNamespace(office_bridge=None)))
+            word_text.run_sync("replace", {"text": "x"},
+                              SimpleNamespace(app=SimpleNamespace(office_bridge=None)))
         with self.assertRaises(Exception):
             sheet.run_sync("set_cell", {"cell": "A1", "value": "x"}, self.ctx(FakeBridge("word")))
 
@@ -68,6 +68,7 @@ class WordToolsTest(unittest.TestCase):
                 {"index": 1, "text": "Привет мир", "style": "Normal"},
             ],
             "tables": [{"index": 0, "values": [["A", "B"], ["1", "2"]], "rows": 2}],
+            "headerFooters": {"headers": [], "footers": [{"section": 0, "text": "Эйдос · черновик"}]},
             "selection": {"font": {"name": "Arial"}, "paragraph": {"alignment": "Left"}},
         }
         return bridge
@@ -75,6 +76,8 @@ class WordToolsTest(unittest.TestCase):
     def test_read_search_and_table_row(self):
         ctx = SimpleNamespace(app=SimpleNamespace(office_bridge=self.bridge()))
         self.assertIn("Привет", word_read.run_sync("search", {"text": "привет"}, ctx))
+        footer = word_read.run_sync("search", {"text": "черновик"}, ctx)
+        self.assertIn("нижний колонтитул", footer)
         self.assertIn("1", word_read.run_sync("table_row", {"index": 0, "row": 1}, ctx))
         self.assertIn("Arial", word_read.run_sync("formatting", {}, ctx))
 

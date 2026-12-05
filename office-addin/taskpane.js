@@ -37,8 +37,36 @@
     return text.length > limit ? text.slice(0, limit) + "\n…" : text;
   }
 
+  async function readWordHeaderFooters() {
+    try {
+      return await Word.run(async (ctx) => {
+        const sections = ctx.document.sections;
+        sections.load("items");
+        await ctx.sync();
+        const pairs = [];
+        for (let i = 0; i < (sections.items || []).length; i += 1) {
+          const section = sections.items[i];
+          // Section.getHeader/getFooter return Word.Body directly.
+          const header = section.getHeader("Primary");
+          const footer = section.getFooter("Primary");
+          header.load("text");
+          footer.load("text");
+          pairs.push({ section: i, header, footer });
+        }
+        await ctx.sync();
+        return {
+          headers: pairs.map((p) => ({ section: p.section, type: "Primary", text: p.header.text || "" })),
+          footers: pairs.map((p) => ({ section: p.section, type: "Primary", text: p.footer.text || "" })),
+        };
+      });
+    } catch (_) {
+      // Older Word hosts may not expose Header.body; keep the document usable.
+      return { headers: [], footers: [] };
+    }
+  }
+
   async function readWord() {
-    return Word.run(async (ctx) => {
+    const result = await Word.run(async (ctx) => {
       const selection = ctx.document.getSelection();
       selection.load("text,start,end");
       selection.font.load("name,size,bold,italic,underline,color,highlightColor,strikeThrough,superscript,subscript");
@@ -93,6 +121,12 @@
         },
       };
     });
+    try {
+      result.data.headerFooters = await readWordHeaderFooters();
+    } catch (_) {
+      result.data.headerFooters = { headers: [], footers: [] };
+    }
+    return result;
   }
 
   async function readExcel() {
