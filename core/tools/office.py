@@ -18,8 +18,8 @@ SUPPORTED_OPS = {
     "search_select", "create_table", "table_set_cell", "table_add_row", "table_add_column",
     "table_merge", "table_format", "delete_table", "insert_image", "insert_image_block", "resize_image",
     "insert_chart",
-    "insert_textbox", "insert_ooxml", "page_break", "section_break", "header_footer", "comment",
-    "track_changes", "style", "insert", "replace", "paragraph",
+    "insert_textbox", "insert_ooxml", "page_break", "section_break", "header_footer",
+    "style", "insert", "replace", "paragraph",
 }
 
 

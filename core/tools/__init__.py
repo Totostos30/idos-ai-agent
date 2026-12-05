@@ -22,7 +22,7 @@ log = logging.getLogger("tools")
 
 MODULES = ["computer", "windows", "apps", "files", "shell", "browser", "alice", "memory_tool", "system", "island",
            "model", "skill", "mcp_tool", "document", "graph", "office", "word_read", "word_text", "word_format", "word_ooxml", "word_table",
-           "word_media", "word_layout", "word_review", "sheet", "slides", "help", "voice_tool", "scenario", "alarm"]
+           "word_media", "word_layout", "sheet", "slides", "help", "voice_tool", "scenario", "alarm"]
 
 
 class ToolError(Exception):
@@ -279,7 +279,7 @@ class Registry:
                 return Result(f"Ошибка: у {name} нет действия «{action}». Доступны: {', '.join(tool.actions)}",
                               ok=False)
         if name in {"office", "word", "word_read", "word_text", "word_format", "word_ooxml",
-                    "word_table", "word_media", "word_layout", "word_review"}:
+                    "word_table", "word_media", "word_layout"}:
             unknown = set(args or {}) - {"action"} - set(tool.params)
             if unknown:
                 return Result(
@@ -327,7 +327,7 @@ class Registry:
 META_TOOL = "tools"
 PRIORITY = ["computer", "apps", "windows", "files", "system", "island", "alarm", "voice", "memory", "browser",
             "alice", "shell", "document", "graph", "office", "word_read", "word_text", "word_format", "word_ooxml", "word_table", "word_media",
-            "word_layout", "word_review", "sheet", "slides", "tool_help", "model", "skill", "mcp"]
+            "word_layout", "sheet", "slides", "tool_help", "model", "skill", "mcp"]
 SUMMARY = {
     "computer": "мышь, клавиатура, снимок и распознавание экрана", "windows": "окна и их элементы: кнопки, поля, меню",
     "apps": "запуск и закрытие программ, открытие файлов и ссылок", "files": "файлы и папки",
@@ -345,7 +345,6 @@ SUMMARY = {
     "word_table": "таблицы открытого Word",
     "word_media": "изображения и диаграммы Word",
     "word_layout": "колонтитулы и разрывы Word",
-    "word_review": "комментарии и правки Word",
     "sheet": "Excel: запись в ячейку", "slides": "PowerPoint: текст на слайд",
     "tool_help": "полная справка по действиям и аргументам инструмента",
 }
@@ -386,7 +385,6 @@ HINTS: dict[str, tuple[str, ...]] = {
     "word_table": ("таблиц", "ячейк", "строк", "столбец", "word"),
     "word_media": ("картинк", "изображен", "диаграмм", "график", "word"),
     "word_layout": ("колонтитул", "разрыв", "секци", "word"),
-    "word_review": ("коммент", "правк", "word"),
     "sheet": ("excel", "ячейк", "таблиц", "лист"),
     "slides": ("powerpoint", "слайд", "презентац"),
     "tool_help": ("справк", "описан", "как пользоваться", "инструмент"),

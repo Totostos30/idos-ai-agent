@@ -533,7 +533,7 @@ class Agent:
             # An Office request must always see Word tools, even for a short
             # phrase that contains no hint words.
             sticky += [name for name in ("office", "word_read", "word_text", "word_format", "word_ooxml",
-                                         "word_table", "word_media", "word_layout", "word_review",
+                                         "word_table", "word_media", "word_layout",
                                          "sheet", "slides", "tool_help") if name in registry.tools]
         schemas = select(" ".join([run.text, *run.steer]), sticky, max(700, int(budget * share)))
         if run.source == "office":

@@ -585,7 +585,15 @@
     }
     if (op.op === "page_break" || op.op === "section_break") {
       await Word.run(async (ctx) => {
-        (await wordTarget(ctx, op.target)).insertBreak(op.op === "page_break" ? "Page" : "SectionNext", "After");
+        const target = await wordTarget(ctx, op.target);
+        const range = target.getRange ? target.getRange() : target;
+        if (op.op === "page_break") {
+          // insertBreak("Page") throws GeneralException in some Word hosts,
+          // especially when the target already ends with a page break.
+          range.insertText("\f", "End");
+        } else {
+          range.insertBreak("SectionNext", "After");
+        }
         await ctx.sync();
       });
       return;
@@ -601,20 +609,7 @@
       });
       return;
     }
-    if (op.op === "comment") {
-      await Word.run(async (ctx) => {
-        (await wordTarget(ctx, op.target)).insertComment(op.text || "");
-        await ctx.sync();
-      });
-      return;
-    }
-    if (op.op === "track_changes") {
-      await Word.run(async (ctx) => {
-        ctx.document.changeTrackingMode = op.mode || "TrackAll";
-        await ctx.sync();
-      });
-      return;
-    }
+
     throw new Error("неизвестная операция: " + op.op);
   }
 
