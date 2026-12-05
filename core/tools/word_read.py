@@ -36,8 +36,13 @@ def run_sync(action: str, args: dict, ctx: Any) -> str:
     if action == "selection":
         return _dump(data.get("selection") or {})
     if action == "outline":
-        return _dump({"paragraphs": data.get("paragraphs") or [], "tables": data.get("tables") or [],
-                      "images": data.get("images") or [], "sections": data.get("sections", 0)})
+        lines = [f"[{p.get('index')}] {p.get('text') or '(пусто)'}" for p in (data.get("paragraphs") or [])]
+        for table in data.get("tables") or []:
+            lines.append(f"[таблица {table.get('index')}] {table.get('rows')}×{table.get('cols')}")
+        for image in data.get("images") or []:
+            lines.append(f"[изображение {image.get('index')}] {round(image.get('width') or 0, 1)}×"
+                         f"{round(image.get('height') or 0, 1)} pt")
+        return "\n".join(lines) or "документ пуст"
     if action == "paragraphs":
         items = data.get("paragraphs") or []
         start = max(0, get_int(args, "start", 0) or 0)
