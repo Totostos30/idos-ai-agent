@@ -13,7 +13,7 @@ os.environ.setdefault("IDOS_HOME", TMP)
 import asyncio  # noqa: E402
 
 from core.office_bridge import OfficeBridge  # noqa: E402
-from core.tools import office, word, word_read  # noqa: E402
+from core.tools import office, sheet, word_format, word_read  # noqa: E402
 
 
 class FakeBridge:
@@ -56,7 +56,7 @@ class OfficeToolTest(unittest.TestCase):
             office.run_sync("replace_selection", {"text": "x"},
                             SimpleNamespace(app=SimpleNamespace(office_bridge=None)))
         with self.assertRaises(Exception):
-            office.run_sync("set_cell", {"cell": "A1", "value": "x"}, self.ctx(FakeBridge("word")))
+            sheet.run_sync("set_cell", {"cell": "A1", "value": "x"}, self.ctx(FakeBridge("word")))
 
 
 class WordToolsTest(unittest.TestCase):
@@ -81,7 +81,7 @@ class WordToolsTest(unittest.TestCase):
     def test_word_format_queues_operation(self):
         bridge = self.bridge()
         ctx = SimpleNamespace(app=SimpleNamespace(office_bridge=bridge))
-        word.run_sync("format_text", {"bold": True, "color": "#FF0000"}, ctx)
+        word_format.run_sync("text", {"bold": True, "color": "#FF0000"}, ctx)
         self.assertEqual(bridge.ops[0]["op"], "format_text")
         self.assertTrue(bridge.ops[0]["attrs"]["bold"])
 

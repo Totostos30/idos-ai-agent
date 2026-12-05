@@ -21,8 +21,8 @@ from ..util import clip
 log = logging.getLogger("tools")
 
 MODULES = ["computer", "windows", "apps", "files", "shell", "browser", "alice", "memory_tool", "system", "island",
-           "model", "skill", "mcp_tool", "document", "graph", "office", "word_read", "word", "word_table",
-           "word_media", "word_layout", "word_review", "help", "voice_tool", "scenario", "alarm"]
+           "model", "skill", "mcp_tool", "document", "graph", "office", "word_read", "word_text", "word_format", "word_ooxml", "word_table",
+           "word_media", "word_layout", "word_review", "sheet", "slides", "help", "voice_tool", "scenario", "alarm"]
 
 
 class ToolError(Exception):
@@ -278,7 +278,8 @@ class Registry:
             else:
                 return Result(f"Ошибка: у {name} нет действия «{action}». Доступны: {', '.join(tool.actions)}",
                               ok=False)
-        if name in {"office", "word", "word_read", "word_table", "word_media", "word_layout", "word_review"}:
+        if name in {"office", "word", "word_read", "word_text", "word_format", "word_ooxml",
+                    "word_table", "word_media", "word_layout", "word_review"}:
             unknown = set(args or {}) - {"action"} - set(tool.params)
             if unknown:
                 return Result(
@@ -325,8 +326,8 @@ class Registry:
 
 META_TOOL = "tools"
 PRIORITY = ["computer", "apps", "windows", "files", "system", "island", "alarm", "voice", "memory", "browser",
-            "alice", "shell", "document", "graph", "office", "word_read", "word", "word_table", "word_media",
-            "word_layout", "word_review", "tool_help", "model", "skill", "mcp"]
+            "alice", "shell", "document", "graph", "office", "word_read", "word_text", "word_format", "word_ooxml", "word_table", "word_media",
+            "word_layout", "word_review", "sheet", "slides", "tool_help", "model", "skill", "mcp"]
 SUMMARY = {
     "computer": "мышь, клавиатура, снимок и распознавание экрана", "windows": "окна и их элементы: кнопки, поля, меню",
     "apps": "запуск и закрытие программ, открытие файлов и ссылок", "files": "файлы и папки",
@@ -339,11 +340,13 @@ SUMMARY = {
     "graph": "граф workspace: структура скриптов, библиотек и проектов агента",
     "office": "открытый документ Word/Excel/PowerPoint через надстройку",
     "word_read": "чтение открытого Word: выделение, формат, абзацы, таблицы",
-    "word": "текст и формат открытого Word",
+    "word_text": "текст открытого Word", "word_format": "формат открытого Word",
+    "word_ooxml": "OOXML-вставка в Word",
     "word_table": "таблицы открытого Word",
     "word_media": "изображения и диаграммы Word",
     "word_layout": "колонтитулы и разрывы Word",
     "word_review": "комментарии и правки Word",
+    "sheet": "Excel: запись в ячейку", "slides": "PowerPoint: текст на слайд",
     "tool_help": "полная справка по действиям и аргументам инструмента",
 }
 # Lower-case stems (ё written as е) that make a tool part of the step even when it does not fit the budget.
@@ -377,11 +380,15 @@ HINTS: dict[str, tuple[str, ...]] = {
     "graph": ("граф", "graphify", "зависимост", "связ", "архитектур", "graph"),
     "office": ("word", "excel", "powerpoint", "надстройк", "выделен", "слайд", "ячейк"),
     "word_read": ("абзац", "строк", "формат", "цвет", "таблиц", "найди", "выдели", "word"),
-    "word": ("word", "абзац", "шрифт", "курсив", "жирн", "стиль", "формат"),
+    "word_text": ("вставь", "замени", "абзац", "удали", "найди", "word"),
+    "word_format": ("шрифт", "курсив", "жирн", "цвет", "выравниван", "стиль", "word"),
+    "word_ooxml": ("ooxml", "wordprocessingml", "фигур", "границ", "word"),
     "word_table": ("таблиц", "ячейк", "строк", "столбец", "word"),
     "word_media": ("картинк", "изображен", "диаграмм", "график", "word"),
     "word_layout": ("колонтитул", "разрыв", "секци", "word"),
     "word_review": ("коммент", "правк", "word"),
+    "sheet": ("excel", "ячейк", "таблиц", "лист"),
+    "slides": ("powerpoint", "слайд", "презентац"),
     "tool_help": ("справк", "описан", "как пользоваться", "инструмент"),
     "shell": ("команд", "powershell", "терминал", "консол", "cmd", "скрипт", "winget", "pip ", "git ", "python", "реестр"),
     "browser": ("браузер", "сайт", "страниц", "вкладк", "войди", "логин", "авториз", "ссылк", "youtube", "ютуб", "http",

@@ -492,6 +492,21 @@
       });
       return;
     }
+    if (op.op === "insert_image_block") {
+      await Word.run(async (ctx) => {
+        const data = String(op.data || "").replace(/^data:[^;]+;base64,/, "");
+        const body = ctx.document.body;
+        const imageParagraph = body.insertParagraph("", "End");
+        const range = imageParagraph.getRange ? imageParagraph.getRange() : imageParagraph;
+        const picture = range.insertInlinePictureFromBase64(data, "End");
+        if (op.width_cm) picture.width = Number(op.width_cm) * CM_TO_PT;
+        if (op.height_cm) picture.height = Number(op.height_cm) * CM_TO_PT;
+        if (op.width_cm || op.height_cm) picture.lockAspectRatio = !(op.width_cm && op.height_cm);
+        if (op.caption) body.insertParagraph(String(op.caption), "End");
+        await ctx.sync();
+      });
+      return;
+    }
     if (op.op === "resize_image") {
       await Word.run(async (ctx) => {
         const pictures = ctx.document.body.inlinePictures;

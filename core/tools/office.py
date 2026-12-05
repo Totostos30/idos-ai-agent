@@ -16,7 +16,8 @@ SUPPORTED_OPS = {
     "replace_selection", "insert_after", "set_cell", "add_slide_text", "insert_paragraph",
     "delete_selection", "clear", "select", "format_text", "format_paragraph", "apply_style",
     "search_select", "create_table", "table_set_cell", "table_add_row", "table_add_column",
-    "table_merge", "table_format", "delete_table", "insert_image", "resize_image", "insert_chart",
+    "table_merge", "table_format", "delete_table", "insert_image", "insert_image_block", "resize_image",
+    "insert_chart",
     "insert_textbox", "insert_ooxml", "page_break", "section_break", "header_footer", "comment",
     "track_changes", "style", "insert", "replace", "paragraph",
 }
@@ -69,6 +70,8 @@ def run_sync(action: str, args: dict, ctx: Any) -> str:
                     + ". Для точного описания вызови tool_help describe name=word_media или другой инструмент.")
             bridge.queue(op)
         return f"добавлено операций: {len(ops)}"
+    if action == "status":
+        return f"host: {getattr(session, 'host', '')}\nactive: true"
     if action == "read":
         context = getattr(session, "context", {}) or {}
         return (f"host: {getattr(session, 'host', '')}\n"
@@ -126,18 +129,13 @@ def register(reg: Any, app: Any) -> None:
 
     reg.add(Tool(
         "office",
-        "Открытый документ Office через боковую панель. read — вернуть контекст панели; "
-        "apply — выполнить пакет операций (нужен для нескольких зависимых действий: создать таблицу, "
-        "заполнить её и оформить в одном Word.run; для одной правки используй word/word_table); "
-        "replace_selection/insert — текст, set_cell — Excel, add_slide_text — PowerPoint. "
-        "Не используй computer, windows, OCR или скриншоты для правки Office.",
-        {"read": A("Читаю контекст Office", "read"), "apply": A("Применяю пакет операций Office"),
-         "replace_selection": A("Заменяю выделение в Office"),
-         "insert": A("Вставляю текст в Office"),
-         "set_cell": A("Пишу в ячейку {cell}"),
-         "add_slide_text": A("Добавляю текст на слайд")},
-        {"text": S("текст"), "cell": S("ячейка Excel, напр. A1"), "value": S("значение ячейки"),
-         "ops": S("JSON-массив операций. Пример: [{\"op\":\"create_table\",\"rows\":2,\"cols\":2},"
+        "Сессия открытого документа Office. read — контекст панели; status — хост/активность; "
+        "apply — типизированный пакет операций для сложных зависимых изменений (например, таблица + "
+        "значения + стиль). Обычные Word-правки — word_text/word_format/word_table, Excel — sheet, "
+        "PowerPoint — slides. Не используй computer, windows, OCR или скриншоты для Office.",
+        {"read": A("Читаю контекст Office", "read"), "status": A("Смотрю сессию Office", "read"),
+         "apply": A("Применяю пакет операций Office")},
+        {"ops": S("JSON-массив операций. Пример: [{\"op\":\"create_table\",\"rows\":2,\"cols\":2},"
                  "{\"op\":\"table_set_cell\",\"table\":\"last_table\",\"row\":0,\"col\":0,\"text\":\"A\"}]. "
                  "Порядок операций сохраняется.")},
         handler, available=available, timeout=30))
