@@ -372,7 +372,11 @@
           await ctx.sync();
           items = results.items || [];
         }
-        const first = items[op.index || 0];
+        let index = op.index;
+        if (index == null && op.options && op.options.occurrence != null) {
+          index = Math.max(0, Number(op.options.occurrence) - 1);
+        }
+        const first = items[index || 0];
         if (!first) throw new Error("не найдено: " + query);
         if (op.op === "search_highlight") first.highlight(); else first.select();
         await ctx.sync();

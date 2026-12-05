@@ -20,6 +20,17 @@ def _dump(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, indent=2, default=str)
 
 
+def _locator_index(args: dict) -> int:
+    target = get_str(args, "target").lower()
+    for prefix in ("paragraph:", "table:"):
+        if target.startswith(prefix):
+            try:
+                return int(target.split(":", 1)[1])
+            except ValueError:
+                pass
+    return get_int(args, "index", 0) or 0
+
+
 def run_sync(action: str, args: dict, ctx: Any) -> str:
     data = _data(ctx)
     if action == "selection":
@@ -33,7 +44,7 @@ def run_sync(action: str, args: dict, ctx: Any) -> str:
         end = max(start + 1, get_int(args, "end", start + 20) or start + 20)
         return _dump(items[start:end])
     if action == "paragraph":
-        index = get_int(args, "index", 0) or 0
+        index = _locator_index(args)
         items = data.get("paragraphs") or []
         if index < 0 or index >= len(items):
             raise ToolError(f"абзаца {index} нет (всего {len(items)})")
@@ -44,13 +55,13 @@ def run_sync(action: str, args: dict, ctx: Any) -> str:
     if action == "tables":
         return _dump(data.get("tables") or [])
     if action == "table":
-        index = get_int(args, "index", 0) or 0
+        index = _locator_index(args)
         tables = data.get("tables") or []
         if index < 0 or index >= len(tables):
             raise ToolError(f"таблицы {index} нет (всего {len(tables)})")
         return _dump(tables[index])
     if action in ("table_row", "table_column"):
-        index = get_int(args, "index", 0) or 0
+        index = _locator_index(args)
         tables = data.get("tables") or []
         if index < 0 or index >= len(tables):
             raise ToolError(f"таблицы {index} нет")
@@ -74,24 +85,33 @@ def run_sync(action: str, args: dict, ctx: Any) -> str:
             candidates.append(stem)
         hits = []
         for para in data.get("paragraphs") or []:
-            low = str(para.get("text") or "").lower()
+            original = str(para.get("text") or "")
+            low = original.lower()
             for candidate in candidates:
                 pos = low.find(candidate)
                 if pos >= 0:
-                    hits.append({"where": "paragraph", "index": para.get("index"), "text": para.get("text"),
-                                 "before": low[max(0, pos - 60):pos],
-                                 "after": low[pos + len(candidate):pos + len(candidate) + 60]})
+                    hits.append(("paragraph", para.get("index"), original[max(0, pos - 60):pos],
+                                 original[pos + len(candidate):pos + len(candidate) + 60],
+                                 original[pos:pos + len(candidate)]))
                     break
         for table in data.get("tables") or []:
             for r, row in enumerate(table.get("values") or []):
                 for c, cell in enumerate(row):
-                    low = str(cell).lower()
-                    if any(candidate in low for candidate in candidates):
-                        hits.append({"where": "table", "table": table.get("index"), "row": r, "column": c,
-                                     "text": cell})
-        return _dump(hits[:get_int(args, "limit", 20) or 20])
+                    original = str(cell)
+                    if any(candidate in original.lower() for candidate in candidates):
+                        hits.append(("table", table.get("index"), f"строка {r + 1}, столбец {c + 1}", original,
+                                     candidates[0]))
+        if not hits:
+            return "ничего не найдено"
+        lines = []
+        for kind, index, before, after, match in hits[:get_int(args, "limit", 20) or 20]:
+            if kind == "paragraph":
+                lines.append(f"[абзац {index}] …{before}🔎 {match} {after}…")
+            else:
+                lines.append(f"[таблица {index}, {before}] {after}")
+        return "\n".join(lines)
     if action == "neighbors":
-        index = get_int(args, "index", 0) or 0
+        index = _locator_index(args)
         items = data.get("paragraphs") or []
         return _dump({"before": items[index - 1] if 0 < index <= len(items) else None,
                       "current": items[index] if 0 <= index < len(items) else None,
