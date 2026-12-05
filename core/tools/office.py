@@ -12,6 +12,15 @@ from typing import Any
 
 from . import A, S, Tool, ToolError, get_str, need
 
+SUPPORTED_OPS = {
+    "replace_selection", "insert_after", "set_cell", "add_slide_text", "insert_paragraph",
+    "delete_selection", "clear", "select", "format_text", "format_paragraph", "apply_style",
+    "search_select", "create_table", "table_set_cell", "table_add_row", "table_add_column",
+    "table_merge", "table_format", "delete_table", "insert_image", "resize_image", "insert_chart",
+    "insert_textbox", "insert_ooxml", "page_break", "section_break", "header_footer", "comment",
+    "track_changes", "style", "insert", "replace", "paragraph",
+}
+
 
 def _session(ctx: Any):
     bridge = getattr(getattr(ctx, "app", None), "office_bridge", None)
@@ -53,6 +62,11 @@ def run_sync(action: str, args: dict, ctx: Any) -> str:
         for op in ops:
             if not isinstance(op, dict) or not op.get("op"):
                 raise ToolError("каждая операция должна быть объектом с op")
+            if op["op"] not in SUPPORTED_OPS:
+                raise ToolError(
+                    f"неизвестная операция «{op['op']}». Не придумывай её. Доступны: "
+                    + ", ".join(sorted(SUPPORTED_OPS))
+                    + ". Для точного описания вызови tool_help describe name=word_media или другой инструмент.")
             bridge.queue(op)
         return f"добавлено операций: {len(ops)}"
     if action == "read":

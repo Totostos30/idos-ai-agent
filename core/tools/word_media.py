@@ -47,12 +47,17 @@ def run_sync(action: str, args: dict, ctx: Any) -> str:
         if not data:
             raise ToolError("нужен path (в agent-workspace) или data base64")
         queue(ctx, {"op": "insert_image", "target": target, "data": data,
-                    "location": get_str(args, "location") or "End"})
+                    "location": get_str(args, "location") or "End",
+                    "width_cm": args.get("width_cm"), "height_cm": args.get("height_cm")})
+    elif action == "resize":
+        queue(ctx, {"op": "resize_image", "index": args.get("index", 0),
+                    "width_cm": args.get("width_cm"), "height_cm": args.get("height_cm")})
     elif action == "chart":
         queue(ctx, {"op": "insert_chart", "target": target, "type": get_str(args, "type") or "bar",
                     "title": get_str(args, "title"), "labels": _json(args.get("labels"), []),
                     "values": _json(args.get("values"), []),
-                    "location": get_str(args, "location") or "End"})
+                    "location": get_str(args, "location") or "End",
+                    "width_cm": args.get("width_cm"), "height_cm": args.get("height_cm")})
     elif action == "textbox":
         queue(ctx, {"op": "insert_textbox", "target": target, "text": get_str(args, "text")})
     else:
@@ -74,13 +79,17 @@ def register(reg: Any, app: Any) -> None:
     reg.add(Tool(
         "word_media",
         "Медиа в открытом Word. image — вставить PNG/JPG из agent-workspace (path) или base64; "
-        "chart — диаграмма-картинка bar/line/pie по labels/values (это изображение, не нативный объект "
-        "Word); textbox — плавающий текстовый блок (desktop Word). По умолчанию image/chart вставляются "
-        "В КОНЕЦ ДОКУМЕНТА (target=document); укажи target=selection только если нужно у курсора. "
-        "Для обычного абзаца с подписью используй word paragraph.",
-        {"image": A("Вставляю изображение в Word"), "chart": A("Вставляю диаграмму в Word"),
-         "textbox": A("Вставляю текстовый блок Word")},
+        "width_cm/height_cm задают размер в сантиметрах (при только width_cm пропорции сохраняются); "
+        "resize — изменить размер уже вставленного изображения по index; chart — диаграмма-картинка "
+        "bar/line/pie по labels/values (это изображение, не нативный объект Word); textbox — плавающий "
+        "текстовый блок (desktop Word). По умолчанию image/chart вставляются В КОНЕЦ ДОКУМЕНТА "
+        "(target=document); укажи target=selection только если нужно у курсора.",
+        {"image": A("Вставляю изображение в Word"), "resize": A("Меняю размер изображения Word"),
+         "chart": A("Вставляю диаграмму в Word"), "textbox": A("Вставляю текстовый блок Word")},
         {"path": S("путь в agent-workspace"), "data": S("base64"), "target": S("locator"),
-         "location": S("Start/End"), "type": S("bar/line/pie"), "title": S("заголовок"),
+         "location": S("Start/End"), "width_cm": {"type": "number", "description": "ширина, см"},
+         "height_cm": {"type": "number", "description": "высота, см"},
+         "index": {"type": "number", "description": "индекс изображения для resize (с 0)"},
+         "type": S("bar/line/pie"), "title": S("заголовок"),
          "labels": S("JSON-массив подписей"), "values": S("JSON-массив чисел"), "text": S("текст")},
         handler, available=available, timeout=30))

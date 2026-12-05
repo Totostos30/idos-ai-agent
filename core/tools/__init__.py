@@ -22,7 +22,7 @@ log = logging.getLogger("tools")
 
 MODULES = ["computer", "windows", "apps", "files", "shell", "browser", "alice", "memory_tool", "system", "island",
            "model", "skill", "mcp_tool", "document", "graph", "office", "word_read", "word", "word_table",
-           "word_media", "word_layout", "word_review", "voice_tool", "scenario", "alarm"]
+           "word_media", "word_layout", "word_review", "help", "voice_tool", "scenario", "alarm"]
 
 
 class ToolError(Exception):
@@ -278,6 +278,12 @@ class Registry:
             else:
                 return Result(f"Ошибка: у {name} нет действия «{action}». Доступны: {', '.join(tool.actions)}",
                               ok=False)
+        if name in {"office", "word", "word_read", "word_table", "word_media", "word_layout", "word_review"}:
+            unknown = set(args or {}) - {"action"} - set(tool.params)
+            if unknown:
+                return Result(
+                    f"Ошибка: неизвестные аргументы {', '.join(sorted(unknown))}. Не придумывай имена; "
+                    f"вызови tool_help describe name={name}.", ok=False)
         ctx.check()
         try:
             out = await self._call(tool, action, args, ctx)
@@ -320,7 +326,7 @@ class Registry:
 META_TOOL = "tools"
 PRIORITY = ["computer", "apps", "windows", "files", "system", "island", "alarm", "voice", "memory", "browser",
             "alice", "shell", "document", "graph", "office", "word_read", "word", "word_table", "word_media",
-            "word_layout", "word_review", "model", "skill", "mcp"]
+            "word_layout", "word_review", "tool_help", "model", "skill", "mcp"]
 SUMMARY = {
     "computer": "мышь, клавиатура, снимок и распознавание экрана", "windows": "окна и их элементы: кнопки, поля, меню",
     "apps": "запуск и закрытие программ, открытие файлов и ссылок", "files": "файлы и папки",
@@ -338,6 +344,7 @@ SUMMARY = {
     "word_media": "изображения и диаграммы Word",
     "word_layout": "колонтитулы и разрывы Word",
     "word_review": "комментарии и правки Word",
+    "tool_help": "полная справка по действиям и аргументам инструмента",
 }
 # Lower-case stems (ё written as е) that make a tool part of the step even when it does not fit the budget.
 SHORT_HINT = 4
@@ -375,6 +382,7 @@ HINTS: dict[str, tuple[str, ...]] = {
     "word_media": ("картинк", "изображен", "диаграмм", "график", "word"),
     "word_layout": ("колонтитул", "разрыв", "секци", "word"),
     "word_review": ("коммент", "правк", "word"),
+    "tool_help": ("справк", "описан", "как пользоваться", "инструмент"),
     "shell": ("команд", "powershell", "терминал", "консол", "cmd", "скрипт", "winget", "pip ", "git ", "python", "реестр"),
     "browser": ("браузер", "сайт", "страниц", "вкладк", "войди", "логин", "авториз", "ссылк", "youtube", "ютуб", "http",
                 "browser"),

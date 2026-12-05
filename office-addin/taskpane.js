@@ -13,6 +13,7 @@
   let host = "Unknown";
   let context = { text: "", title: "", meta: "", kind: "Unknown" };
   let lastAnswer = "";
+  const CM_TO_PT = 28.3464567;
 
   function esc(value) {
     return String(value ?? "");
@@ -478,7 +479,25 @@
     if (op.op === "insert_image") {
       await Word.run(async (ctx) => {
         const data = String(op.data || "").replace(/^data:[^;]+;base64,/, "");
-        (await wordTarget(ctx, op.target)).insertInlinePictureFromBase64(data, op.location || "End");
+        const target = await wordTarget(ctx, op.target);
+        const picture = target.insertInlinePictureFromBase64(data, op.location || "End");
+        if (op.width_cm) picture.width = Number(op.width_cm) * CM_TO_PT;
+        if (op.height_cm) picture.height = Number(op.height_cm) * CM_TO_PT;
+        if (op.width_cm || op.height_cm) picture.lockAspectRatio = !(op.width_cm && op.height_cm);
+        await ctx.sync();
+      });
+      return;
+    }
+    if (op.op === "resize_image") {
+      await Word.run(async (ctx) => {
+        const pictures = ctx.document.body.inlinePictures;
+        pictures.load("items");
+        await ctx.sync();
+        const picture = (pictures.items || [])[Number(op.index) || 0];
+        if (!picture) throw new Error("изображение " + (op.index || 0) + " не найдено");
+        if (op.width_cm) picture.width = Number(op.width_cm) * CM_TO_PT;
+        if (op.height_cm) picture.height = Number(op.height_cm) * CM_TO_PT;
+        if (op.width_cm || op.height_cm) picture.lockAspectRatio = !(op.width_cm && op.height_cm);
         await ctx.sync();
       });
       return;
@@ -486,7 +505,10 @@
     if (op.op === "insert_chart") {
       const data = chartPng(op.type || "bar", op.labels || [], op.values || [], op.title || "");
       await Word.run(async (ctx) => {
-        (await wordTarget(ctx, op.target)).insertInlinePictureFromBase64(data, op.location || "End");
+        const target = await wordTarget(ctx, op.target);
+        const picture = target.insertInlinePictureFromBase64(data, op.location || "End");
+        if (op.width_cm) picture.width = Number(op.width_cm) * CM_TO_PT;
+        if (op.height_cm) picture.height = Number(op.height_cm) * CM_TO_PT;
         await ctx.sync();
       });
       return;
