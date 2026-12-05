@@ -55,6 +55,7 @@ class OfficeBridge:
         self.running = False
         self._lock = threading.Lock()
         self.active: OfficeSession | None = None
+        self._pane_chats: dict[str, str] = {}
         self.test_log = OfficeTestLog()
         self._unsubscribe: list[Any] = []
 
@@ -198,8 +199,33 @@ class OfficeBridge:
         text += (("Структура документа (JSON):\n" + outline + "\n\n") if outline else "") + prompt
         self.test_log.start(prompt, dict(ctx), kind)
         try:
+            # Do not steer a GUI/voice/scenario run with a Word prompt. That
+            # would put the document prompt into an unrelated chat and return
+            # the other task's answer to the pane.
+            agent = self.app.agent
+            if getattr(agent, "run", None) is not None:
+                raise RuntimeError("Эйдос занят другой задачей; повторите запрос после её завершения")
+            scenarios = getattr(self.app, "scenarios", None)
+            engine = getattr(scenarios, "engine", None)
+            if engine is not None and hasattr(engine, "question") and engine.question():
+                raise RuntimeError("Эйдос ждёт ответа в сценарии; завершите его перед запросом из Word")
+            # Each task-pane instance starts with a fresh Eidos chat. The
+            # session id is generated when taskpane.js loads, so reopening Word
+            # (or reloading the pane) does not inherit the previous chat.
+            pane_id = str((payload or {}).get("session_id") or "").strip()[:200]
+            chat_id = None
+            if pane_id:
+                with self._lock:
+                    chat_id = self._pane_chats.get(pane_id)
+                    if not chat_id:
+                        # Do not switch the main window's current chat: the
+                        # Word pane owns this chat, main GUI keeps its own.
+                        chat_id = self.app.agent.new_chat("Word", activate=False)
+                        self._pane_chats[pane_id] = chat_id
+                        while len(self._pane_chats) > 100:
+                            self._pane_chats.pop(next(iter(self._pane_chats)))
             future = asyncio.run_coroutine_threadsafe(
-                self.app.agent.ask_wait(text, source="office"), self.loop)
+                self.app.agent.ask_wait(text, source="office", chat_id=chat_id), self.loop)
             result = future.result(timeout=ASK_TIMEOUT)
             answer = str((result or {}).get("text") or "").strip()
             if not answer:

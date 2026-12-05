@@ -4,6 +4,9 @@
   "use strict";
 
   const token = document.querySelector('meta[name="idos-office-token"]')?.content || "";
+  const OFFICE_SESSION_ID = (globalThis.crypto && crypto.randomUUID)
+    ? crypto.randomUUID()
+    : String(Date.now()) + "-" + Math.random().toString(16).slice(2);
   const $ = (id) => document.getElementById(id);
   const els = {
     host: $("host"), title: $("ctxTitle"), meta: $("ctxMeta"), preview: $("ctxPreview"),
@@ -684,7 +687,8 @@
       const response = await fetch("/api/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-IDOS-Office-Token": token },
-        body: JSON.stringify({ prompt, live: true, context: { ...context, text: clip(context.text, 12000) } }),
+        body: JSON.stringify({ prompt, live: true, session_id: OFFICE_SESSION_ID,
+          context: { ...context, text: clip(context.text, 12000) } }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || ("HTTP " + response.status));

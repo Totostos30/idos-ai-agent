@@ -84,12 +84,13 @@ class Agent:
             return chat
         return self.new_chat()
 
-    def new_chat(self, title: str = "") -> str:
+    def new_chat(self, title: str = "", activate: bool = True) -> str:
         chat_id = uuid.uuid4().hex[:12]
         now = time.time()
         self.db.execute("INSERT INTO chats(id, title, created, updated) VALUES(?,?,?,?)", (chat_id, title, now, now))
-        self.db.kv_set("agent.current_chat", chat_id)
-        bus.emit("agent.chats", {"current": chat_id})
+        if activate:
+            self.db.kv_set("agent.current_chat", chat_id)
+            bus.emit("agent.chats", {"current": chat_id})
         return chat_id
 
     def select_chat(self, chat_id: str) -> str:

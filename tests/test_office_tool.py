@@ -90,6 +90,70 @@ class WordToolsTest(unittest.TestCase):
 
 
 class OfficeBridgeTest(unittest.IsolatedAsyncioTestCase):
+    async def test_new_chat_once_per_word_pane_session(self):
+        class Agent:
+            def __init__(self):
+                self.created = []
+                self.calls = []
+
+            def new_chat(self, title="", activate=True):
+                self.created.append((title, activate))
+                return f"word-{len(self.created)}"
+
+            async def ask_wait(self, text, **kwargs):
+                self.calls.append(kwargs)
+                return {"ok": True, "text": "ok", "run_id": "r"}
+
+        agent = Agent()
+        bridge = OfficeBridge(SimpleNamespace(agent=agent))
+        payload = {"prompt": "Первый", "session_id": "pane-1",
+                   "context": {"kind": "Word", "text": ""}}
+        await asyncio.to_thread(bridge.ask, payload)
+        payload["prompt"] = "Второй"
+        await asyncio.to_thread(bridge.ask, payload)
+        self.assertEqual(agent.created, [("Word", False)])
+        self.assertEqual([c["chat_id"] for c in agent.calls], ["word-1", "word-1"])
+        self.assertEqual(bridge._pane_chats, {"pane-1": "word-1"})
+
+    async def test_different_panes_get_different_chats_and_missing_id_is_legacy(self):
+        class Agent:
+            def __init__(self):
+                self.created = []
+                self.calls = []
+
+            def new_chat(self, title="", activate=True):
+                self.created.append(title)
+                return f"word-{len(self.created)}"
+
+            async def ask_wait(self, text, **kwargs):
+                self.calls.append(kwargs)
+                return {"ok": True, "text": "ok", "run_id": "r"}
+
+        agent = Agent()
+        bridge = OfficeBridge(SimpleNamespace(agent=agent))
+        await asyncio.to_thread(bridge.ask, {"prompt": "a", "session_id": "pane-a",
+                                             "context": {"kind": "Word", "text": ""}})
+        await asyncio.to_thread(bridge.ask, {"prompt": "b", "session_id": "pane-b",
+                                             "context": {"kind": "Word", "text": ""}})
+        await asyncio.to_thread(bridge.ask, {"prompt": "legacy",
+                                             "context": {"kind": "Word", "text": ""}})
+        self.assertEqual(agent.created, ["Word", "Word"])
+        self.assertEqual([c["chat_id"] for c in agent.calls], ["word-1", "word-2", None])
+
+    async def test_busy_agent_does_not_receive_word_prompt(self):
+        class Agent:
+            run = SimpleNamespace(task=None)
+
+            async def ask_wait(self, text, **kwargs):
+                raise AssertionError("busy agent must not be called")
+
+        bridge = OfficeBridge(SimpleNamespace(agent=Agent()))
+        with self.assertRaises(RuntimeError):
+            await asyncio.to_thread(bridge.ask, {
+                "prompt": "Word prompt", "session_id": "pane-busy",
+                "context": {"kind": "Word", "text": ""},
+            })
+
     async def test_ask_collects_operations_for_the_pane(self):
         class Agent:
             async def ask_wait(self, text, **kwargs):
