@@ -599,8 +599,15 @@
         if (!text) throw err;
         await Word.run(async (ctx) => {
           const target = await wordTarget(ctx, op.target);
-          const range = target.getRange ? target.getRange() : target;
-          range.insertText(text + "\n", "End");
+          const before = location === "Before" || raw === "Start";
+          if (target.insertParagraph) {
+            // Paragraph/Body/Range: insert a real paragraph, not text glued
+            // to the end of P11.
+            target.insertParagraph(text, target === ctx.document.body
+              ? (before ? "Start" : "End") : (before ? "Before" : "After"));
+          } else {
+            throw err;
+          }
           await ctx.sync();
         });
         return;
