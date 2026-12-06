@@ -475,7 +475,6 @@ const VIEWS = {
     return [
       el("div", { class: "row" }, orb("big"), el("span", { class: "label" }, ("Разрешить действие?"))),
       el("div", { class: "confirm-text" }, c.label || c.tool || ""),
-      c.preview ? el("pre", { class: "preview" }, typeof c.preview === "string" ? c.preview : JSON.stringify(c.preview, null, 1)) : null,
       el("div", { class: "row actions" },
         el("button", { class: "btn ghost", onclick: () => answerConfirm(false) }, ("Отклонить")),
         el("button", { class: "btn primary", onclick: () => answerConfirm(true) }, ("Разрешить"))),
@@ -544,8 +543,7 @@ function msLabel(ms) {
   return ms < 1000 ? Math.round(ms) + " " + ("мс") : (ms / 1000).toFixed(1) + " " + ("с");
 }
 
-function agentStepRow(s, mode = "capsule") {
-  const err = s.status === "error" || s.status === "denied";
+function agentStepRow(s) {
   const ms = s.status === "running"
     ? el("span", { class: "ms mono live", "data-tick": "agentms", "data-t0": String(s.t0 || Date.now()) }, msLabel(Date.now() - (s.t0 || Date.now())))
     : s.ms != null ? el("span", { class: "ms mono" }, msLabel(s.ms)) : null;
@@ -556,10 +554,8 @@ function agentStepRow(s, mode = "capsule") {
       el("span", { class: "tool-mono" }, s.tool + (s.action ? "." + s.action : "")),
       el("span", { class: "t" }, s.label || ""),
       ms));
-  if (s.preview) {
-    if (mode === "panel" && !err) row.append(el("details", {}, el("summary", {}, ("результат")), el("pre", {}, s.preview)));
-    else row.append(el("div", { class: "prev" + (err ? " err" : "") }, s.preview));
-  }
+  // Tool arguments/results stay in the core log: the island only shows the
+  // tool name, human label, status and duration.
   return row;
 }
 
