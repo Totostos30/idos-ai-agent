@@ -33,9 +33,9 @@ def register(reg: Any, app: Any) -> None:
 
     reg.add(Tool(
         "word_ooxml",
-        "Продвинутая вставка OOXML в Word. Это fallback для того, чего нет в Word API: "
-        "сложные поля, границы, фигуры. Обычный текст/формат/таблицы — через word_text, "
-        "word_format, word_table. Сложный OOXML может быть отклонён Word.",
+        "Вставка OOXML в Word. Принимает полный flat OPC-пакет (pkg:package) или "
+        "WordprocessingML-фрагмент w:p/w:tbl/w:r; фрагмент упаковывается в пакет текущего "
+        "документа. Обычный текст/формат/таблицы — через word_text, word_format, word_table.",
         {"insert": A("Вставляю OOXML в Word")},
         {"ooxml": S("WordprocessingML-фрагмент"), "target": S("locator"),
          "location": S("Start/End")},

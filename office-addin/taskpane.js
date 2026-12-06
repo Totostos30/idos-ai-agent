@@ -332,6 +332,42 @@
     throw last || new Error("неизвестный стиль таблицы: " + value);
   }
 
+  const W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+  const PKG_NS = "http://schemas.microsoft.com/office/2006/xmlPackage";
+
+  async function wrapOoxmlFragment(ctx, fragment) {
+    fragment = String(fragment || "").replace(/^\s*<\?xml[^>]*\?>/i, "").trim();
+    if (/^<w:r[\s>]/i.test(fragment)) fragment = "<w:p>" + fragment + "</w:p>";
+    const packageResult = ctx.document.body.getRange().getOoxml();
+    await ctx.sync();
+    const packageXml = packageResult.value;
+    if (!packageXml || !packageXml.includes("pkg:package")) {
+      throw new Error("Word не вернул OOXML-пакет документа");
+    }
+    const parser = new DOMParser();
+    const pkgDoc = parser.parseFromString(packageXml, "application/xml");
+    const parts = Array.from(pkgDoc.getElementsByTagNameNS(PKG_NS, "part"));
+    const part = parts.find((node) => node.getAttributeNS(PKG_NS, "name") === "/word/document.xml");
+    if (!part) throw new Error("в OOXML-пакете нет word/document.xml");
+    const xmlData = part.getElementsByTagNameNS(PKG_NS, "xmlData")[0];
+    const docElement = xmlData && xmlData.firstElementChild;
+    const body = docElement && docElement.getElementsByTagNameNS(W_NS, "body")[0];
+    if (!body) throw new Error("в word/document.xml нет w:body");
+
+    const fragmentDoc = parser.parseFromString(
+      `<w:body xmlns:w="${W_NS}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+      fragment + "</w:body>", "application/xml");
+    if (fragmentDoc.getElementsByTagName("parsererror").length) {
+      throw new Error("OOXML-фрагмент не является корректным XML");
+    }
+    const sectPr = body.lastElementChild && body.lastElementChild.localName === "sectPr"
+      ? body.lastElementChild : null;
+    for (const child of Array.from(fragmentDoc.documentElement.childNodes)) {
+      body.insertBefore(body.ownerDocument.importNode(child, true), sectPr);
+    }
+    return new XMLSerializer().serializeToString(pkgDoc);
+  }
+
   async function applyOperation(operation) {
     const op = { ...(operation || {}) };
     const aliases = { style: "apply_style", insert: "insert_after", replace: "replace_selection",
@@ -579,39 +615,20 @@
     if (op.op === "insert_ooxml") {
       const raw = String(op.location || "End");
       const location = raw === "Start" ? "Before" : raw === "Replace" ? "After" : raw === "End" ? "After" : raw;
-      try {
-        await Word.run(async (ctx) => {
-          const target = await wordTarget(ctx, op.target);
-          target.insertOoxml(String(op.ooxml || ""), location || "After");
-          await ctx.sync();
-        });
-        return;
-      } catch (err) {
-        // Word often rejects a bare <w:p> fragment: insertOoxml expects a
-        // complete OOXML package. Keep the requested text rather than losing
-        // the whole operation; the result is reported by the bridge.
-        const text = String(op.ooxml || "")
-          .replace(/<w:tab[^>]*\/>/gi, "\t")
-          .replace(/<w:br[^>]*\/>/gi, "\n")
-          .replace(/<[^>]+>/g, "")
-          .replace(/&lt;/g, "<").replace(/&gt;/g, ">")
-          .replace(/&amp;/g, "&").trim();
-        if (!text) throw err;
-        await Word.run(async (ctx) => {
-          const target = await wordTarget(ctx, op.target);
-          const before = location === "Before" || raw === "Start";
-          if (target.insertParagraph) {
-            // Paragraph/Body/Range: insert a real paragraph, not text glued
-            // to the end of P11.
-            target.insertParagraph(text, target === ctx.document.body
-              ? (before ? "Start" : "End") : (before ? "Before" : "After"));
-          } else {
-            throw err;
-          }
-          await ctx.sync();
-        });
-        return;
-      }
+      await Word.run(async (ctx) => {
+        const source = String(op.ooxml || "").trim();
+        if (!source) throw new Error("нужен OOXML-пакет или фрагмент");
+        const fullPackage = /<pkg:package[\s>]/i.test(source) ||
+          /^<\?xml[\s\S]*<pkg:package[\s>]/i.test(source);
+        if (!fullPackage && !/^<w:(p|tbl|r|sectPr)[\s>]/i.test(source)) {
+          throw new Error("нужен полный pkg:package или WordprocessingML-фрагмент w:p/w:tbl");
+        }
+        const ooxml = fullPackage ? source : await wrapOoxmlFragment(ctx, source);
+        const target = await wordTarget(ctx, op.target);
+        target.insertOoxml(ooxml, location || "After");
+        await ctx.sync();
+      });
+      return;
     }
     if (op.op === "page_break" || op.op === "section_break") {
       await Word.run(async (ctx) => {
