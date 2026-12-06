@@ -577,14 +577,34 @@
       return;
     }
     if (op.op === "insert_ooxml") {
-      await Word.run(async (ctx) => {
-        const target = await wordTarget(ctx, op.target);
-        const raw = String(op.location || "End");
-        const location = raw === "Start" ? "Before" : raw === "Replace" ? "After" : raw === "End" ? "After" : raw;
-        target.insertOoxml(String(op.ooxml || ""), location || "After");
-        await ctx.sync();
-      });
-      return;
+      const raw = String(op.location || "End");
+      const location = raw === "Start" ? "Before" : raw === "Replace" ? "After" : raw === "End" ? "After" : raw;
+      try {
+        await Word.run(async (ctx) => {
+          const target = await wordTarget(ctx, op.target);
+          target.insertOoxml(String(op.ooxml || ""), location || "After");
+          await ctx.sync();
+        });
+        return;
+      } catch (err) {
+        // Word often rejects a bare <w:p> fragment: insertOoxml expects a
+        // complete OOXML package. Keep the requested text rather than losing
+        // the whole operation; the result is reported by the bridge.
+        const text = String(op.ooxml || "")
+          .replace(/<w:tab[^>]*\/>/gi, "\t")
+          .replace(/<w:br[^>]*\/>/gi, "\n")
+          .replace(/<[^>]+>/g, "")
+          .replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+          .replace(/&amp;/g, "&").trim();
+        if (!text) throw err;
+        await Word.run(async (ctx) => {
+          const target = await wordTarget(ctx, op.target);
+          const range = target.getRange ? target.getRange() : target;
+          range.insertText(text + "\n", "End");
+          await ctx.sync();
+        });
+        return;
+      }
     }
     if (op.op === "page_break" || op.op === "section_break") {
       await Word.run(async (ctx) => {
