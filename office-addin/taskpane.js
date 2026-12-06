@@ -362,9 +362,14 @@
     }
     const sectPr = body.lastElementChild && body.lastElementChild.localName === "sectPr"
       ? body.lastElementChild : null;
+    // Replace the document body, do not append to the existing document:
+    // otherwise insertOoxml receives a package containing the whole document.
+    const newBody = body.cloneNode(false);
     for (const child of Array.from(fragmentDoc.documentElement.childNodes)) {
-      body.insertBefore(body.ownerDocument.importNode(child, true), sectPr);
+      newBody.appendChild(body.ownerDocument.importNode(child, true));
     }
+    if (sectPr) newBody.appendChild(body.ownerDocument.importNode(sectPr, true));
+    body.parentNode.replaceChild(newBody, body);
     return new XMLSerializer().serializeToString(pkgDoc);
   }
 
