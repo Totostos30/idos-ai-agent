@@ -95,24 +95,35 @@ def run_sync(action: str, args: dict, ctx: Any) -> str:
         stem = needle[:max(4, len(needle) - 2)]
         if stem != needle:
             candidates.append(stem)
+        context = max(10, min(int(args.get("context") or 40), 100))
         hits = []
+        seen = set()
+
+        def add_hit(kind, index, original, pos, candidate):
+            key = (kind, index, original[max(0, pos - context):pos],
+                   original[pos + len(candidate):pos + len(candidate) + context], candidate)
+            if key in seen:
+                return
+            seen.add(key)
+            hits.append((kind, index, key[2], key[3], original[pos:pos + len(candidate)]))
+
         for para in data.get("paragraphs") or []:
             original = str(para.get("text") or "")
             low = original.lower()
             for candidate in candidates:
                 pos = low.find(candidate)
                 if pos >= 0:
-                    hits.append(("paragraph", para.get("index"), original[max(0, pos - 60):pos],
-                                 original[pos + len(candidate):pos + len(candidate) + 60],
-                                 original[pos:pos + len(candidate)]))
+                    add_hit("paragraph", para.get("index"), original, pos, candidate)
                     break
         for table in data.get("tables") or []:
             for r, row in enumerate(table.get("values") or []):
                 for c, cell in enumerate(row):
                     original = str(cell)
-                    if any(candidate in original.lower() for candidate in candidates):
-                        hits.append(("table", table.get("index"), f"строка {r + 1}, столбец {c + 1}", original,
-                                     candidates[0]))
+                    for candidate in candidates:
+                        if candidate in original.lower():
+                            add_hit("table", table.get("index"),
+                                    f"строка {r + 1}, столбец {c + 1}", original, 0, candidate)
+                            break
         header_footer = data.get("headerFooters") or {}
         for group in ("headers", "footers"):
             for item in header_footer.get(group, []) or []:
@@ -121,9 +132,7 @@ def run_sync(action: str, args: dict, ctx: Any) -> str:
                 for candidate in candidates:
                     pos = low.find(candidate)
                     if pos >= 0:
-                        hits.append((group, item.get("section"), original[max(0, pos - 60):pos],
-                                     original[pos + len(candidate):pos + len(candidate) + 60],
-                                     original[pos:pos + len(candidate)]))
+                        add_hit(group, item.get("section"), original, pos, candidate)
                         break
         if not hits:
             return "ничего не найдено"
@@ -167,7 +176,9 @@ def register(reg: Any, app: Any) -> None:
         "Только чтение открытого Word, без изменения документа. Используй ПЕРЕД правкой, если нужно "
         "понять выделение, формат, структуру или таблицу: selection — текст/шрифт/абзац; formatting — "
         "цвет, размер, bold/italic, отступы; outline/paragraphs — абзацы и стили; tables/table/table_row/"
-        "table_column — значения таблиц; search — найти текст с контекстом; neighbors — соседние абзацы; "
+        "table_column — значения таблиц; search — найти текст; один вызов по основе уже ищет падежи, "
+        "не повторяй его для каждой словоформы, а в ответе дай краткий список без копирования всего вывода; "
+        "neighbors — соседние абзацы; "
         "select — перейти к диапазону. Для правки используй word, word_table, word_media, "
         "word_layout или word_review.",
         {"selection": A("Читаю выделение Word", "read"), "formatting": A("Читаю форматирование Word", "read"),
@@ -179,5 +190,6 @@ def register(reg: Any, app: Any) -> None:
          "neighbors": A("Смотрю соседние абзацы", "read"), "select": A("Выделяю в Word")},
         {"index": I("абзац/таблица"), "start": I("начало абзацев"), "end": I("конец абзацев"),
          "row": I("строка"), "column": I("столбец"), "text": S("что искать"),
-         "limit": I("сколько результатов"), "target": S("locator: paragraph:3, selection")},
+         "limit": I("сколько результатов"), "context": I("символов до/после, по умолчанию 40"),
+         "target": S("locator: paragraph:3, selection")},
         handler, available=available, timeout=30))
