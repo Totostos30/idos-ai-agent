@@ -49,6 +49,32 @@ class Run:
     retry_at: float = 0.0
 
 
+def _compact_search_dump(text: str) -> str:
+    """Collapse repeated search-result blocks from a weak model.
+
+    A model may call search for every word form and paste all answers. Keep the
+    first occurrence of each paragraph/table/header/footer, preserving a short
+    preface, so the user gets one result set instead of a wall of duplicates.
+    """
+    lines = (text or "").splitlines()
+    result_lines = [line for line in lines if line.startswith(("[абзац ", "[таблица ", "[верхний колонтитул ",
+                                                             "[нижний колонтитул "))]
+    if len(result_lines) < 20:
+        return text
+    out: list[str] = []
+    seen: set[str] = set()
+    for line in lines:
+        if line.startswith(("[абзац ", "[таблица ", "[верхний колонтитул ", "[нижний колонтитул ")):
+            key = line.split("]", 1)[0]
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(line)
+        elif not out:
+            out.append(line)
+    return "\n".join(out).strip() or text
+
+
 class Agent:
     def __init__(self, app: Any) -> None:
         self.app = app
@@ -202,6 +228,8 @@ class Agent:
                 # read. Do not lose the data the user explicitly asked for.
                 unique = list(dict.fromkeys(item for item in run.read_results if item.strip()))
                 final = "\n\n".join(unique[-3:])
+            if run.source == "office":
+                final = _compact_search_dump(final)
         except (Aborted, Cancelled, asyncio.CancelledError):
             ok, final = False, "Остановлено."
         except FinalAnswer as exc:
