@@ -25,7 +25,7 @@ def run_sync(action: str, args: dict, ctx: Any) -> str:
     elif action == "search_select":
         queue(ctx, {"op": "search_select", "text": get_str(args, "text"),
                     "options": args.get("options") or {}, "index": args.get("index") or 0,
-                    "forms": bool(args.get("forms")), "occurrence": args.get("occurrence")})
+                    "forms": bool(args.get("forms", True)), "occurrence": args.get("occurrence")})
     else:
         raise ToolError(f"неизвестное действие word_text: {action}")
     return "операция текста Word добавлена"
@@ -52,8 +52,8 @@ def register(reg: Any, app: Any) -> None:
          "paragraph": A("Добавляю абзац Word"), "delete": A("Удаляю выделение Word"),
          "clear": A("Очищаю выделение Word"), "search_select": A("Ищу и выделяю в Word")},
         {"text": S("текст"), "target": S("locator: selection, document, paragraph:N"),
-         "location": S("Start/End"), "index": I("номер найденного вхождения, с 0"),
+         "location": S("Start/End"), "index": I("номер вхождения, с 1; для «второго» — 2"),
          "occurrence": I("номер вхождения, с 1; для «второго» — 2"),
-         "forms": {"type": "boolean", "description": "искать словоформы по основе и выделять слово целиком"},
+         "forms": {"type": "boolean", "description": "искать словоформы по основе (по умолчанию true)"},
          "options": {"type": "object", "description": "параметры Word search"}},
         handler, available=available, timeout=30))

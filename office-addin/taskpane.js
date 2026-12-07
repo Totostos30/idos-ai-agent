@@ -481,9 +481,10 @@
         let query = String(op.text || "");
         const options = { ...(op.options || {}) };
         const forms = !!(op.forms || options.forms);
-        if (forms && query && !/[*?]/.test(query) && query.length > 4) {
-          // «позиция» → «позици*»: Word выделит слово целиком, а не основу.
-          query = query.slice(0, -2) + "*";
+        if (forms && query && !/[*?]/.test(query) && query.length > 3) {
+          // «позиция» → «позици*», «позиц» → «позиц*»:
+          // Word выделит слово целиком, а не основу.
+          query = (query.length <= 5 ? query : query.slice(0, -2)) + "*";
           options.matchWildcards = true;
         }
         if (!options.matchWildcards) options.matchWholeWord = true;
@@ -500,7 +501,11 @@
         }
         let index = op.index;
         if (op.occurrence != null) index = Math.max(0, Number(op.occurrence) - 1);
-        else if (index == null && options.occurrence != null) {
+        else if (index != null) {
+          // The public word_text API uses 1-based occurrence numbers. Keep
+          // index=0 for old callers, but index=2 means "second".
+          index = Number(index) > 0 ? Number(index) - 1 : 0;
+        } else if (options.occurrence != null) {
           index = Math.max(0, Number(options.occurrence) - 1);
         }
         const first = items[index || 0];
