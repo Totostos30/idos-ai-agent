@@ -65,7 +65,7 @@ class WordToolsTest(unittest.TestCase):
         bridge.active.context["data"] = {
             "paragraphs": [
                 {"index": 0, "text": "Первый абзац", "style": "Normal"},
-                {"index": 1, "text": "Привет мир", "style": "Normal"},
+                {"index": 1, "text": "Привет мир. Позиция и позиция.", "style": "Normal"},
             ],
             "tables": [{"index": 0, "values": [["A", "Позиция A"], ["1", "2"]], "rows": 2}],
             "headerFooters": {"headers": [], "footers": [{"section": 0, "text": "Эйдос · черновик"}]},
@@ -79,6 +79,7 @@ class WordToolsTest(unittest.TestCase):
         table = word_read.run_sync("search", {"text": "позиция"}, ctx)
         self.assertIn("Позиция", table)
         self.assertIn("таблица", table)
+        self.assertEqual(table.count("[абзац 1]"), 2)
         footer = word_read.run_sync("search", {"text": "черновик"}, ctx)
         self.assertIn("нижний колонтитул", footer)
         self.assertIn("1", word_read.run_sync("table_row", {"index": 0, "row": 1}, ctx))

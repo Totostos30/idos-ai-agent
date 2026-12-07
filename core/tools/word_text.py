@@ -24,7 +24,8 @@ def run_sync(action: str, args: dict, ctx: Any) -> str:
                     "target": get_str(args, "target") or "selection"})
     elif action == "search_select":
         queue(ctx, {"op": "search_select", "text": get_str(args, "text"),
-                    "options": args.get("options") or {}, "index": args.get("index") or 0})
+                    "options": args.get("options") or {}, "index": args.get("index") or 0,
+                    "forms": bool(args.get("forms")), "occurrence": args.get("occurrence")})
     else:
         raise ToolError(f"неизвестное действие word_text: {action}")
     return "операция текста Word добавлена"
@@ -45,11 +46,14 @@ def register(reg: Any, app: Any) -> None:
         "word_text",
         "Текст открытого Word: replace/insert/paragraph/delete/clear, поиск и выделение. "
         "paragraph без target пишет в конец документа; insert/replace работают с target или выделением. "
+        "search_select: для падежей передай forms=true и occurrence=N (с 1); он выделяет слово целиком. "
         "Для шрифта/цвета используй word_format, для OOXML — word_ooxml.",
         {"replace": A("Заменяю текст Word"), "insert": A("Вставляю текст Word"),
          "paragraph": A("Добавляю абзац Word"), "delete": A("Удаляю выделение Word"),
          "clear": A("Очищаю выделение Word"), "search_select": A("Ищу и выделяю в Word")},
         {"text": S("текст"), "target": S("locator: selection, document, paragraph:N"),
-         "location": S("Start/End"), "index": I("номер найденного вхождения"),
+         "location": S("Start/End"), "index": I("номер найденного вхождения, с 0"),
+         "occurrence": I("номер вхождения, с 1; для «второго» — 2"),
+         "forms": {"type": "boolean", "description": "искать словоформы по основе и выделять слово целиком"},
          "options": {"type": "object", "description": "параметры Word search"}},
         handler, available=available, timeout=30))

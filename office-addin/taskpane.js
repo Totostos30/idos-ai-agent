@@ -478,22 +478,30 @@
     }
     if (op.op === "search_select") {
       await Word.run(async (ctx) => {
-        const query = String(op.text || "");
-        let results = ctx.document.body.search(query, op.options || {});
+        let query = String(op.text || "");
+        const options = { ...(op.options || {}) };
+        const forms = !!(op.forms || options.forms);
+        if (forms && query && !/[*?]/.test(query) && query.length > 4) {
+          // «позиция» → «позици*»: Word выделит слово целиком, а не основу.
+          query = query.slice(0, -2) + "*";
+          options.matchWildcards = true;
+        }
+        if (!options.matchWildcards) options.matchWholeWord = true;
+        let results = ctx.document.body.search(query, options);
         results.load("items");
         await ctx.sync();
         let items = results.items || [];
-        if (!items.length && query.length > 4) {
-          // Russian case forms: «позиция» → «позици*».
-          results = ctx.document.body.search(query.slice(0, -1) + "*",
-            { ...(op.options || {}), matchWildcards: true });
+        if (!items.length && query.length > 3 && !/[*?]/.test(query)) {
+          results = ctx.document.body.search(query + "*",
+            { ...options, matchWildcards: true });
           results.load("items");
           await ctx.sync();
           items = results.items || [];
         }
         let index = op.index;
-        if (index == null && op.options && op.options.occurrence != null) {
-          index = Math.max(0, Number(op.options.occurrence) - 1);
+        if (op.occurrence != null) index = Math.max(0, Number(op.occurrence) - 1);
+        else if (index == null && options.occurrence != null) {
+          index = Math.max(0, Number(options.occurrence) - 1);
         }
         const first = items[index || 0];
         if (!first) throw new Error("не найдено: " + query);

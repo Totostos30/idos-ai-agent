@@ -103,39 +103,34 @@ def run_sync(action: str, args: dict, ctx: Any) -> str:
             before = label if label is not None else original[max(0, pos - context):pos]
             after = original if label is not None else original[
                 pos + len(candidate):pos + len(candidate) + context]
-            key = (kind, index, before, after, candidate)
+            key = (kind, index, pos)
             if key in seen:
                 return
             seen.add(key)
             hits.append((kind, index, before, after, original[pos:pos + len(candidate)]))
 
-        for para in data.get("paragraphs") or []:
-            original = str(para.get("text") or "")
+        def scan_original(kind, index, original, label=None):
             low = original.lower()
             for candidate in candidates:
-                pos = low.find(candidate)
-                if pos >= 0:
-                    add_hit("paragraph", para.get("index"), original, pos, candidate)
-                    break
+                start = 0
+                while True:
+                    pos = low.find(candidate, start)
+                    if pos < 0:
+                        break
+                    add_hit(kind, index, original, pos, candidate, label)
+                    start = pos + max(1, len(candidate))
+
+        for para in data.get("paragraphs") or []:
+            scan_original("paragraph", para.get("index"), str(para.get("text") or ""))
         for table in data.get("tables") or []:
             for r, row in enumerate(table.get("values") or []):
                 for c, cell in enumerate(row):
-                    original = str(cell)
-                    for candidate in candidates:
-                        if candidate in original.lower():
-                            add_hit("table", table.get("index"), original, 0, candidate,
-                                    f"строка {r + 1}, столбец {c + 1}")
-                            break
+                    scan_original("table", table.get("index"), str(cell),
+                                  f"строка {r + 1}, столбец {c + 1}")
         header_footer = data.get("headerFooters") or {}
         for group in ("headers", "footers"):
             for item in header_footer.get(group, []) or []:
-                original = str(item.get("text") or "")
-                low = original.lower()
-                for candidate in candidates:
-                    pos = low.find(candidate)
-                    if pos >= 0:
-                        add_hit(group, item.get("section"), original, pos, candidate)
-                        break
+                scan_original(group, item.get("section"), str(item.get("text") or ""))
         if not hits:
             return "ничего не найдено"
         lines = []
