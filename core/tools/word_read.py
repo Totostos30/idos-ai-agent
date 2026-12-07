@@ -99,13 +99,15 @@ def run_sync(action: str, args: dict, ctx: Any) -> str:
         hits = []
         seen = set()
 
-        def add_hit(kind, index, original, pos, candidate):
-            key = (kind, index, original[max(0, pos - context):pos],
-                   original[pos + len(candidate):pos + len(candidate) + context], candidate)
+        def add_hit(kind, index, original, pos, candidate, label=None):
+            before = label if label is not None else original[max(0, pos - context):pos]
+            after = original if label is not None else original[
+                pos + len(candidate):pos + len(candidate) + context]
+            key = (kind, index, before, after, candidate)
             if key in seen:
                 return
             seen.add(key)
-            hits.append((kind, index, key[2], key[3], original[pos:pos + len(candidate)]))
+            hits.append((kind, index, before, after, original[pos:pos + len(candidate)]))
 
         for para in data.get("paragraphs") or []:
             original = str(para.get("text") or "")
@@ -121,8 +123,8 @@ def run_sync(action: str, args: dict, ctx: Any) -> str:
                     original = str(cell)
                     for candidate in candidates:
                         if candidate in original.lower():
-                            add_hit("table", table.get("index"),
-                                    f"строка {r + 1}, столбец {c + 1}", original, 0, candidate)
+                            add_hit("table", table.get("index"), original, 0, candidate,
+                                    f"строка {r + 1}, столбец {c + 1}")
                             break
         header_footer = data.get("headerFooters") or {}
         for group in ("headers", "footers"):
